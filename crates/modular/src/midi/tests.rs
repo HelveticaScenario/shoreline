@@ -1,6 +1,8 @@
-use super::devices::{plan_deferrals, plan_prunes, plan_reconnects, wanted_devices};
+use super::devices::{
+    plan_deferrals, plan_prunes, plan_reconnects, plan_unplugged, wanted_devices,
+};
 use super::parse::{MidiParseState, parse_midi_message};
-use super::{MIDI_BUFFER_SIZE, MidiInputManager};
+use super::{MIDI_BUFFER_SIZE, MidiInputManager, play_local};
 use modular_core::types::{DeviceName, Message};
 use std::collections::{HashMap, HashSet};
 
@@ -238,7 +240,7 @@ fn synthesized_note_offs_survive_a_full_buffer() {
         &last.message,
         Message::MidiNoteOff(off) if off.channel == 0 && off.note == 60
     ));
-    assert!(!state.held_notes.contains_key("Keystep"));
+    assert!(state.devices.is_empty());
 }
 
 #[test]
@@ -273,21 +275,21 @@ fn prune_synthesizes_note_offs_for_held_notes() {
     assert_eq!(offs.len(), 2);
     assert!(offs.contains(&(12, 0, 60)));
     assert!(offs.contains(&(12, 1, 64)));
-    assert!(!state.held_notes.contains_key("Keystep"));
+    assert!(state.devices.is_empty());
 }
 
 #[test]
 fn keyboard_messages_sort_after_queued_traffic() {
     let manager = MidiInputManager::new();
-    {
-        let mut state = manager.parse_state.lock();
-        parse_midi_message(
-            &[0x90, 48, 100],
-            &DeviceName::intern("Keystep"),
-            40,
-            &mut state,
-        );
-    }
+    let device = DeviceName::intern("Keystep");
+    let note = &[0x90, 48, 100];
+    play_local(
+        &manager.capture,
+        &manager.parse_state,
+        note,
+        &device,
+        Some(40),
+    );
     manager.push_keyboard(&[0x90, 60, 100]);
 
     let state = manager.parse_state.lock();
@@ -345,4 +347,15 @@ fn a_module_naming_no_device_wants_them_all() {
     let (devices, wants_all) = wanted_devices([("$midiCV", None), ("$midiCC", Some(""))]);
     assert!(devices.is_empty());
     assert!(wants_all);
+}
+
+#[test]
+fn unplugged_ports_are_the_open_ones_no_longer_listed() {
+    // A second Keystep, with an id of its own, is still plugged in.
+    let listed = HashSet::from(["arturia-1", "keystep-2"]);
+    let unplugged = plan_unplugged(
+        &listed,
+        [("Keystep", "keystep-1"), ("Arturia", "arturia-1")],
+    );
+    assert_eq!(unplugged, names(&["Keystep"]));
 }

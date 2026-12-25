@@ -39,7 +39,9 @@ export function makeBridge(
         onPlaybackCommand: vi.fn(),
         onStateChange: vi.fn(),
         onYjsUpdate: vi.fn(),
+        playPeerMidi: vi.fn(),
         prepareSessionPatch: async () => {},
+        releasePeerMidi: vi.fn(),
         validatePlaybackCandidate: async (_path, source) => ({
             transport: literalTransport(source),
         }),

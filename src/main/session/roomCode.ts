@@ -55,7 +55,7 @@ const NOUNS = [
 ];
 
 /** Changes with the session protocol, so only peers that speak the same one meet. */
-const TOPIC_NAMESPACE = 'shoreline-session-v2:';
+const TOPIC_NAMESPACE = 'shoreline-session-v5:';
 const GUEST_KEY_NAMESPACE = 'shoreline-guest-v1:';
 
 /**

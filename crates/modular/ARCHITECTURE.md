@@ -122,7 +122,20 @@ callback leaves in a ring buffer (`src/recording.rs`). A full ring drops samples
 Each open device adds its messages to a shared list, which the callback takes
 whole and sorts by time (`src/midi/mod.rs`). Devices the patch needs open when
 it is committed. Ones it drops close only after it has swapped in, so the
-playing patch keeps hearing them.
+playing patch keeps hearing them. A device that closes or is unplugged lets go
+of the notes, pedal, wheels and pressure it holds (`src/midi/held.rs`). Modules
+hear that apart from a control moved to rest by hand: a wheel, bend or pressure
+returns to rest only if the device that went away was the last to set it.
+
+In a session, main also takes a copy of what the devices play
+(`src/midi/capture.rs`), and adds what other people play to the same list
+(`src/midi/peers.rs`). A message's device carries who plays it, so two people
+with the same controller do not mix, neither in what is held nor in a module. A
+key that a module hears go down comes up exactly once, whatever the device
+sends.
+
+A device's name is never freed, as its last message may be dropped in the
+callback, so only so many names are taken from the network.
 
 ## Devices
 

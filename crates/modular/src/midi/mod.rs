@@ -6,13 +6,18 @@
 //! Messages are timestamped and sorted to ensure correct ordering.
 //! Supports 14-bit CC messages (CC 0-31 MSB + CC 32-63 LSB).
 
+mod capture;
 mod devices;
+mod held;
+mod movements;
 mod parse;
+mod peers;
 
+use capture::MidiCapture;
 pub(crate) use devices::wanted_devices;
-use devices::{plan_deferrals, plan_prunes, plan_reconnects};
+use devices::{plan_deferrals, plan_prunes, plan_reconnects, plan_unplugged};
 use midir::{MidiInput, MidiInputConnection};
-use modular_core::types::{DeviceName, Message, MidiNoteOff};
+use modular_core::types::{DeviceName, Message};
 use parking_lot::Mutex;
 use parse::{MidiParseState, parse_midi_message};
 use std::collections::{HashMap, HashSet};
@@ -50,15 +55,43 @@ pub(crate) struct TimestampedMessage {
 #[derive(Debug, Clone)]
 pub(crate) struct MidiPortInfo {
     pub name: String,
+    /// The system's id for the port, which no other port shares
+    pub id: String,
     pub index: usize,
+}
+
+/// A connection to a port, closed when dropped
+struct OpenPort {
+    id: String,
+    _connection: MidiInputConnection<()>,
+}
+
+/// Play a message from one of this computer's devices, here and for the other
+/// people in a session. One without a timestamp takes the newest pending one,
+/// so that it sorts after anything already queued.
+fn play_local(
+    capture: &Mutex<MidiCapture>,
+    parse_state: &Mutex<MidiParseState>,
+    data: &[u8],
+    device: &DeviceName,
+    timestamp_us: Option<u64>,
+) {
+    capture.lock().record(data, device);
+    let mut state = parse_state.lock();
+    let timestamp_us = timestamp_us.unwrap_or_else(|| state.newest_timestamp());
+    parse_midi_message(data, device, timestamp_us, &mut state);
 }
 
 /// Manages multiple MIDI input connections
 pub(crate) struct MidiInputManager {
     /// Active connections keyed by device name
-    connections: Mutex<HashMap<String, MidiInputConnection<()>>>,
-    /// Shared parse state (messages, 14-bit CC and held-note tracking)
+    connections: Mutex<HashMap<String, OpenPort>>,
+    /// Shared parse state (messages, 14-bit CC and held-input tracking)
     parse_state: Arc<Mutex<MidiParseState>>,
+    /// What this computer's devices play, for the other people in a session
+    capture: Arc<Mutex<MidiCapture>>,
+    /// Every device name the network has brought, which stays interned
+    peer_device_names: Mutex<HashSet<String>>,
     /// Device names we want to be connected to (for reconnection)
     desired_devices: Mutex<HashSet<String>>,
     /// Devices a patch update stopped referencing, mapped to the update_id whose
@@ -79,30 +112,30 @@ impl MidiInputManager {
         Self {
             connections: Mutex::new(HashMap::new()),
             parse_state: Arc::new(Mutex::new(MidiParseState::new())),
+            capture: Arc::default(),
+            peer_device_names: Mutex::default(),
             desired_devices: Mutex::new(HashSet::new()),
             deferred_disconnects: Mutex::new(HashMap::new()),
             wants_all_devices: AtomicBool::new(false),
         }
     }
 
-    /// List available MIDI input ports
-    pub(crate) fn list_ports() -> Vec<MidiPortInfo> {
-        let midi_in = match MidiInput::new("modular-list") {
-            Ok(m) => m,
-            Err(_) => return Vec::new(),
-        };
-
-        midi_in
+    /// List available MIDI input ports, or `None` when the system cannot say
+    pub(crate) fn list_ports() -> Option<Vec<MidiPortInfo>> {
+        let midi_in = MidiInput::new("modular-list").ok()?;
+        let ports = midi_in
             .ports()
             .iter()
             .enumerate()
             .filter_map(|(index, port)| {
-                midi_in
-                    .port_name(port)
-                    .ok()
-                    .map(|name| MidiPortInfo { name, index })
+                midi_in.port_name(port).ok().map(|name| MidiPortInfo {
+                    name,
+                    id: port.id(),
+                    index,
+                })
             })
-            .collect()
+            .collect();
+        Some(ports)
     }
 
     /// Connect to a MIDI input port by name.
@@ -135,6 +168,7 @@ impl MidiInputManager {
             .ok_or_else(|| format!("MIDI port '{}' not found", port_name))?;
 
         let parse_state = self.parse_state.clone();
+        let capture = self.capture.clone();
         // Interned once per connection; per-message clones are refcount-only,
         // so dropping dispatched messages on the audio thread never frees heap.
         let device_name = DeviceName::intern(port_name);
@@ -144,18 +178,25 @@ impl MidiInputManager {
                 &port,
                 "modular-input",
                 move |timestamp_us, data, _| {
-                    let mut state = parse_state.lock();
-                    if state.messages.len() < MIDI_BUFFER_SIZE {
-                        parse_midi_message(data, &device_name, timestamp_us, &mut state);
-                    }
+                    play_local(
+                        &capture,
+                        &parse_state,
+                        data,
+                        &device_name,
+                        Some(timestamp_us),
+                    );
                 },
                 (),
             )
             .map_err(|e| format!("Failed to connect to MIDI port '{}': {}", port_name, e))?;
 
-        self.connections
-            .lock()
-            .insert(port_name.to_string(), connection);
+        self.connections.lock().insert(
+            port_name.to_string(),
+            OpenPort {
+                id: port.id(),
+                _connection: connection,
+            },
+        );
         println!("[MIDI] Connected to: {}", port_name);
 
         Ok(())
@@ -166,47 +207,31 @@ impl MidiInputManager {
         self.wants_all_devices.store(false, Ordering::Relaxed);
         self.desired_devices.lock().clear();
         self.deferred_disconnects.lock().clear();
-        let connections = std::mem::take(&mut *self.connections.lock());
-        let mut closed: Vec<String> = Vec::new();
-        for (name, _conn) in connections {
-            println!("[MIDI] Disconnected from: {}", name);
-            closed.push(name);
-        }
-        // All connections are torn down, so no more messages can arrive from
-        // them and the synthesized offs are guaranteed to sort last.
-        for name in &closed {
-            self.push_note_offs_for_device(name);
-        }
+        self.close(&self.connected_ports());
     }
 
-    /// Synthesize note-offs for every note held on `device`, delivered through
-    /// the pending-message queue — the same path real device messages take —
-    /// so a closed device cannot leave notes latched in modules. Timestamped
-    /// at the newest pending message so the offs sort after anything the
-    /// device already queued.
-    fn push_note_offs_for_device(&self, device: &str) {
-        let mut state = self.parse_state.lock();
-        let Some(held) = state.held_notes.remove(device) else {
-            return;
+    /// Close the connections to `names`, and let go of what is held on each of
+    /// them, including one whose connection has already gone, so that it cannot
+    /// leave notes latched in modules, here or on the other computers in a
+    /// session.
+    fn close(&self, names: &[String]) {
+        let closed: Vec<(String, OpenPort)> = {
+            let mut connections = self.connections.lock();
+            names
+                .iter()
+                .filter_map(|name| connections.remove_entry(name))
+                .collect()
         };
-        if held.is_empty() {
-            return;
+        // Dropping a connection tears down its port and can block, so it
+        // happens with no manager lock held. Nothing more can arrive from the
+        // port after that, so the releases sort last.
+        for (name, _connection) in closed {
+            println!("[MIDI] Disconnected from: {}", name);
         }
-        let timestamp_us = state.newest_timestamp();
-        let device_name = DeviceName::intern(device);
-        for (channel, note) in held {
-            // The held-notes entry is already consumed, so these offs get no
-            // retry: deliver past the capacity cap rather than dropping them
-            // when a stalled consumer has the buffer full.
-            state.push_unchecked(
-                timestamp_us,
-                Message::MidiNoteOff(MidiNoteOff {
-                    device: Some(device_name.clone()),
-                    channel,
-                    note,
-                    velocity: 0,
-                }),
-            );
+        for name in names {
+            let device = DeviceName::intern(name);
+            self.parse_state.lock().release(&device);
+            self.capture.lock().record_closed(&device);
         }
     }
 
@@ -262,61 +287,52 @@ impl MidiInputManager {
     /// Close devices whose deferred disconnect is now safe: the update that
     /// stopped referencing them has been applied (`uid <= applied_update_id`) and
     /// they are not wanted by the current patch. Runs on the main thread.
-    /// Handles are removed under the `connections` lock but dropped after it is
-    /// released — dropping a `MidiInputConnection` tears down the port and can
-    /// block, so it must not happen while holding the lock.
     pub(crate) fn prune_disconnects(&self, applied_update_id: u64) {
         let to_close = {
             let mut deferred = self.deferred_disconnects.lock();
             let desired = self.desired_devices.lock();
             plan_prunes(&mut deferred, &desired, applied_update_id)
         };
-        if to_close.is_empty() {
-            return;
-        }
-
-        let mut doomed: Vec<(String, MidiInputConnection<()>)> = Vec::new();
-        {
-            let mut connections = self.connections.lock();
-            for name in &to_close {
-                if let Some(conn) = connections.remove(name) {
-                    doomed.push((name.clone(), conn));
-                }
-            }
-        }
-        // Connections drop here, with no manager lock held.
-        for (name, _conn) in doomed {
-            println!(
-                "[MIDI] Disconnected from: {} (deferred close applied)",
-                name
-            );
-        }
-        // Clear held notes for every pruned device, including ones whose
-        // connection had already vanished (e.g. unplugged before the prune).
-        for name in &to_close {
-            self.push_note_offs_for_device(name);
-        }
+        self.close(&to_close);
     }
 
-    /// Queue raw MIDI bytes played on the computer keyboard. They take the
-    /// newest pending timestamp, so they sort after anything already queued.
+    /// Queue raw MIDI bytes played on the computer keyboard.
     pub(crate) fn push_keyboard(&self, data: &[u8]) {
         let device = DeviceName::intern(KEYBOARD_DEVICE);
-        let mut state = self.parse_state.lock();
-        let timestamp_us = state.newest_timestamp();
-        parse_midi_message(data, &device, timestamp_us, &mut state);
+        play_local(&self.capture, &self.parse_state, data, &device, None);
     }
 
-    /// Open available ports the patch wants that aren't connected: the
-    /// devices it names, or every port while it has a deviceless module. A
+    /// Close connections to ports that are gone, letting go of what was held
+    /// on them, so that the device opens again when it is plugged back in.
+    fn close_unplugged(&self, ports: &[MidiPortInfo]) {
+        let available: HashSet<&str> = ports.iter().map(|port| port.id.as_str()).collect();
+        let unplugged = {
+            let connections = self.connections.lock();
+            plan_unplugged(
+                &available,
+                connections
+                    .iter()
+                    .map(|(name, open)| (name.as_str(), open.id.as_str())),
+            )
+        };
+        self.close(&unplugged);
+    }
+
+    /// Match the open ports to what is plugged in: close the ones that are
+    /// gone, then open those the patch wants that aren't connected, which are
+    /// the devices it names, or every port while it has a deviceless module. A
     /// port that fails to open is tried again on the next call, silently. Call
-    /// this periodically to pick up hot-plugged devices.
+    /// this periodically.
     pub(crate) fn try_reconnect(&self) {
         let wants_all_devices = OPENS_EVERY_PORT && self.wants_all_devices.load(Ordering::Relaxed);
         if !wants_all_devices && self.desired_devices.lock().is_empty() {
             return;
         }
-        let available: Vec<String> = Self::list_ports().into_iter().map(|p| p.name).collect();
+        let Some(ports) = Self::list_ports() else {
+            return;
+        };
+        self.close_unplugged(&ports);
+        let available: Vec<String> = ports.into_iter().map(|p| p.name).collect();
         let to_open = {
             let connected: HashSet<String> = self.connections.lock().keys().cloned().collect();
             let desired = self.desired_devices.lock();
@@ -354,5 +370,11 @@ impl Default for MidiInputManager {
     }
 }
 
+#[cfg(test)]
+mod capture_tests;
+#[cfg(test)]
+mod module_tests;
+#[cfg(test)]
+mod peer_tests;
 #[cfg(test)]
 mod tests;

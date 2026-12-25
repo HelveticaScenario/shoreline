@@ -3835,20 +3835,25 @@ pub enum ClockMessages {
     Stop,
 }
 
-/// Interned MIDI device name carried inside [`Message`]s.
+/// Interned MIDI device name carried inside [`Message`]s, with the person who
+/// plays the device. Two people's devices of one name are different devices.
 ///
 /// Messages are dispatched — and then dropped — on the audio thread, so the
 /// device field must never own its heap memory. Interning gives every distinct
 /// name one shared `Arc<str>` that a process-wide table keeps alive for the
 /// process lifetime: clones and drops of a `DeviceName` anywhere (including the
 /// audio thread) are pure refcount traffic, never a heap (de)allocation.
-#[derive(Clone, PartialEq, Eq)]
-pub struct DeviceName(Arc<str>);
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct DeviceName {
+    name: Arc<str>,
+    /// 0 on this computer, or the number of someone else in a session.
+    player: u32,
+}
 
 impl DeviceName {
-    /// Intern `name`. Allocates and locks the intern table on first sight of a
-    /// name, so this must never run on the audio thread — device names are born
-    /// on the MIDI and main threads only.
+    /// Intern `name`, played on this computer. Allocates and locks the intern
+    /// table on first sight of a name, so this must never run on the audio
+    /// thread — device names are born on the MIDI and main threads only.
     pub fn intern(name: &str) -> Self {
         use std::collections::HashSet;
         use std::sync::{Mutex, OnceLock};
@@ -3857,24 +3862,34 @@ impl DeviceName {
             .get_or_init(|| Mutex::new(HashSet::new()))
             .lock()
             .unwrap();
-        match table.get(name) {
-            Some(interned) => Self(Arc::clone(interned)),
+        let name = match table.get(name) {
+            Some(interned) => Arc::clone(interned),
             None => {
                 let interned: Arc<str> = Arc::from(name);
                 table.insert(Arc::clone(&interned));
-                Self(interned)
+                interned
             }
-        }
+        };
+        Self { name, player: 0 }
+    }
+
+    /// The device of this name that `player` plays.
+    pub fn played_by(self, player: u32) -> Self {
+        Self { player, ..self }
+    }
+
+    pub fn player(&self) -> u32 {
+        self.player
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.name
     }
 }
 
 impl std::fmt::Debug for DeviceName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.0, f)
+        std::fmt::Debug::fmt(&self.name, f)
     }
 }
 
@@ -3883,7 +3898,7 @@ impl Serialize for DeviceName {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
+        serializer.serialize_str(&self.name)
     }
 }
 
@@ -3956,6 +3971,27 @@ pub struct MidiPitchBend {
     pub value: i16,
 }
 
+/// A control of a MIDI device, apart from the channel it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MidiControl {
+    /// A controller, by its number. A 14-bit one goes by its coarse number.
+    ControlChange(u8),
+    PitchBend,
+    ChannelPressure,
+    /// The pressure on one key, by its note.
+    PolyPressure(u8),
+}
+
+/// One control on one channel of one device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiControlSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceName>,
+    pub channel: u8,
+    pub control: MidiControl,
+}
+
 /// MIDI channel pressure (aftertouch) message
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MidiChannelPressure {
@@ -3993,6 +4029,10 @@ pub enum Message {
     MidiPitchBend(MidiPitchBend),
     MidiChannelPressure(MidiChannelPressure),
     MidiPolyPressure(MidiPolyPressure),
+    /// A device closed, or its player left, with this control away from rest.
+    /// Whatever the control was the last to set goes back to rest; a control
+    /// moved to rest by hand arrives as any other movement.
+    MidiControlRelease(MidiControlSource),
     /// MIDI panic - all notes off
     MidiPanic,
     /// A queued patch update closes this track gate after this many more
@@ -4012,6 +4052,7 @@ pub enum MessageTag {
     MidiPitchBend,
     MidiChannelPressure,
     MidiPolyPressure,
+    MidiControlRelease,
     MidiPanic,
     CloseGate,
 }
@@ -4028,6 +4069,7 @@ impl Message {
             Self::MidiPitchBend(..) => MessageTag::MidiPitchBend,
             Self::MidiChannelPressure(..) => MessageTag::MidiChannelPressure,
             Self::MidiPolyPressure(..) => MessageTag::MidiPolyPressure,
+            Self::MidiControlRelease(..) => MessageTag::MidiControlRelease,
             Self::MidiPanic => MessageTag::MidiPanic,
             Self::CloseGate(..) => MessageTag::CloseGate,
         }

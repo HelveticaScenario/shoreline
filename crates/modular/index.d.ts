@@ -17,6 +17,21 @@ export declare class Synthesizer {
    */
   preloadDrawing(path: string, blend: boolean): Promise<DrawingLoadInfo>
   /**
+   * Collect what the open MIDI inputs and the computer keyboard play.
+   * `onPending` runs when messages start to wait; `takeCapturedMidi` takes
+   * them. Null stops collecting and drops what waits.
+   */
+  captureMidi(onPending?: (() => void) | null): void
+  /** Take the MIDI collected since the last call, in the order it was played. */
+  takeCapturedMidi(): Array<DeviceMidiMessage>
+  /** Play MIDI from another person in the session beside this computer's own. */
+  playPeerMidi(peerId: string, messages: Array<DeviceMidiMessage>): void
+  /**
+   * Let go of the notes, pedal, wheels and pressure a person in the session
+   * holds, or that all of them hold when none is named.
+   */
+  releasePeerMidi(peerId?: string | undefined | null): void
+  /**
    * Phase 1 of 2-phase session patch commit (off-thread): validates,
    * constructs modules, and runs `prepare_resources` (FFT mipmaps,
    * convolution IRs) on a background worker thread so the Electron main
@@ -244,10 +259,10 @@ export declare class Synthesizer {
   /** Connect to a MIDI input port by name (for manual/backward-compatible use) */
   setMidiInput(portName?: string | undefined | null): void
   /**
-   * Open MIDI inputs the patch wants that aren't open: the devices it
-   * names, or every input while a MIDI module names none (except on
-   * Windows). Call it periodically to pick up controllers as they are
-   * plugged in.
+   * Close MIDI inputs that were unplugged and open those the patch wants
+   * that aren't open: the devices it names, or every input while a MIDI
+   * module names none (except on Windows). Call it periodically to pick up
+   * controllers as they are plugged in and out.
    */
   tryReconnectMidi(): void
   /** Play a note on the computer keyboard device; velocity 0 ends it. */
@@ -428,6 +443,15 @@ export type DeviceEvent = /** The output moved to a new system default device. *
  * output.
  */
 'InputReopened';
+
+/**
+ * A MIDI message as a device sent it: its status byte, then its data bytes. One
+ * without any bytes means the device closed, letting go of what was held on it.
+ */
+export interface DeviceMidiMessage {
+  device: string
+  data: Array<number>
+}
 
 /** What a device poll changed. */
 export interface DeviceReport {

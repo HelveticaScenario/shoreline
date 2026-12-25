@@ -21,6 +21,7 @@ mod link;
 mod linux_hosts_tests;
 mod media_audio;
 mod midi;
+mod midi_sharing;
 mod mixer_gates;
 mod output_choice;
 mod panic_log;
@@ -1420,6 +1421,7 @@ impl Synthesizer {
     #[napi]
     pub fn list_midi_inputs(&self) -> Vec<MidiInputInfo> {
         MidiInputManager::list_ports()
+            .unwrap_or_default()
             .into_iter()
             .map(|p| MidiInputInfo {
                 name: p.name,
@@ -1458,10 +1460,10 @@ impl Synthesizer {
         }
     }
 
-    /// Open MIDI inputs the patch wants that aren't open: the devices it
-    /// names, or every input while a MIDI module names none (except on
-    /// Windows). Call it periodically to pick up controllers as they are
-    /// plugged in.
+    /// Close MIDI inputs that were unplugged and open those the patch wants
+    /// that aren't open: the devices it names, or every input while a MIDI
+    /// module names none (except on Windows). Call it periodically to pick up
+    /// controllers as they are plugged in and out.
     #[napi]
     pub fn try_reconnect_midi(&self) {
         self.midi_manager.try_reconnect();

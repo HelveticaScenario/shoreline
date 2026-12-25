@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
+import type { HyperswarmSocket } from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
     PendingJoinRequest,
@@ -12,6 +13,7 @@ import type {
 import { sanitizeDisplayName } from './clockSync';
 import type { HostAssetStore } from './hostAssetStore';
 import { flushAndDestroySockets, HostJoinGate } from './hostJoinGate';
+import { MidiOutbox } from './midiFlow';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
@@ -31,6 +33,16 @@ export interface ConnectedGuest {
     peer: SessionPeer;
     openFiles: Set<string>;
     activeAssetStreams: Map<string, AbortController>;
+    midiOutbox: MidiOutbox;
+}
+
+/** Ends what is still on its way to a guest. */
+function stopSending({ activeAssetStreams, midiOutbox }: ConnectedGuest): void {
+    for (const ac of activeAssetStreams.values()) {
+        ac.abort();
+    }
+    activeAssetStreams.clear();
+    midiOutbox.dispose();
 }
 
 export interface HostPeerCallbacks {
@@ -206,6 +218,7 @@ export class HostPeerRegistry {
         const guest: ConnectedGuest = {
             activeAssetStreams: new Map(),
             channels: entry.channels,
+            midiOutbox: new MidiOutbox(entry.channels),
             openFiles: new Set(),
             peer,
         };
@@ -238,10 +251,7 @@ export class HostPeerRegistry {
     }
 
     private removeGuest(peerId: string, guest: ConnectedGuest): void {
-        for (const ac of guest.activeAssetStreams.values()) {
-            ac.abort();
-        }
-        guest.activeAssetStreams.clear();
+        stopSending(guest);
         this.guests.delete(peerId);
         this.peers = this.peers.filter((p) => p.id !== peerId);
         this.callbacks.onPeerDisconnected(peerId);
@@ -258,7 +268,7 @@ export class HostPeerRegistry {
         return this.joinGate.deny(requestId, reason);
     }
 
-    handleConnection(socket: Duplex): void {
+    handleConnection(socket: HyperswarmSocket): void {
         if (this.callbacks.isDisposed() || socket.destroyed) {
             socket.destroy();
             return;
@@ -391,10 +401,7 @@ export class HostPeerRegistry {
         const endingSockets = this.joinGate.closeAllForShutdown();
 
         for (const guest of this.guests.values()) {
-            for (const ac of guest.activeAssetStreams.values()) {
-                ac.abort();
-            }
-            guest.activeAssetStreams.clear();
+            stopSending(guest);
             guest.channels.rpc.destroy(new Error('Host ended the session'));
             guest.channels.sendControl({ type: 'hostLeaving' });
             if (!guest.channels.socket.destroyed) {

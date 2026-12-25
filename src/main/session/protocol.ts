@@ -1,5 +1,5 @@
-import type { Duplex } from 'node:stream';
 import c, { type Encoder } from 'compact-encoding';
+import type { HyperswarmSocket } from 'hyperswarm';
 import Protomux, { type ProtomuxChannel } from 'protomux';
 import ProtomuxRPC from 'protomux-rpc';
 import { MAX_CONTROL_MESSAGE_BYTES } from './protocolControlSchemas';
@@ -179,7 +179,7 @@ export interface SessionChannelHandlers {
 
 export interface SessionChannels {
     readonly mux: Protomux;
-    readonly socket: Duplex;
+    readonly socket: HyperswarmSocket;
     readonly controlChannel: ProtomuxChannel;
     readonly yjsChannel: ProtomuxChannel;
     readonly assetsChannel: ProtomuxChannel;
@@ -189,30 +189,20 @@ export interface SessionChannels {
     sendControlBestEffort: (msg: ControlMessage) => boolean;
     sendYjs: (msg: YjsWireMessage) => boolean;
     sendAssetChunk: (msg: AssetChunkMessage) => boolean;
-    waitForDrain: (signal?: AbortSignal) => Promise<boolean>;
 }
 
 /**
  * Attach Shoreline's four `protomux` channels (`shoreline/yjs`, `shoreline/assets`,
- * `shoreline/control`, and `shoreline/rpc`) onto a Hyperswarm secret-stream (or
- * any message-framed Duplex).
+ * `shoreline/control`, and `shoreline/rpc`) onto a Hyperswarm secret-stream.
  *
  * Opens `yjs` and `assets` before `control` and `rpc` so binary frames always
  * arrive on an opened channel in exact stream order ahead of RPC replies.
  */
 export function attachSessionChannels(
-    socket: Duplex,
+    socket: HyperswarmSocket,
     handlers: SessionChannelHandlers,
 ): SessionChannels {
     const mux = Protomux.from(socket);
-    const drainWaiters = new Set<() => void>();
-
-    const notifyDrain = () => {
-        for (const waiter of [...drainWaiters]) {
-            drainWaiters.delete(waiter);
-            waiter();
-        }
-    };
 
     let closed = false;
     let closeError: Error | undefined;
@@ -230,7 +220,6 @@ export function attachSessionChannels(
         }
         closed = true;
         chunkAssembler.clear();
-        notifyDrain();
         handlers.onClose?.(closeError);
     };
 
@@ -241,17 +230,12 @@ export function attachSessionChannels(
     });
 
     const yjsChannel = mux.createChannel({
-        onclose: () => {},
         protocol: PROTOCOL_YJS,
     });
     const assetsChannel = mux.createChannel({
-        onclose: notifyDrain,
-        ondrain: notifyDrain,
         protocol: PROTOCOL_ASSETS,
     });
     const controlChannel = mux.createChannel({
-        onclose: notifyDrain,
-        ondrain: notifyDrain,
         protocol: PROTOCOL_CONTROL,
     });
 
@@ -348,28 +332,6 @@ export function attachSessionChannels(
         return assetMsg.send(msg);
     };
 
-    const waitForDrain = (signal?: AbortSignal): Promise<boolean> => {
-        if (!canSend(assetsChannel) || signal?.aborted) {
-            return Promise.resolve(false);
-        }
-        if (assetsChannel.drained) {
-            return Promise.resolve(true);
-        }
-        return new Promise<boolean>((resolve) => {
-            const onDone = () => {
-                signal?.removeEventListener('abort', onAbort);
-                drainWaiters.delete(onDone);
-                resolve(canSend(assetsChannel) && !signal?.aborted);
-            };
-            const onAbort = () => {
-                drainWaiters.delete(onDone);
-                resolve(false);
-            };
-            drainWaiters.add(onDone);
-            signal?.addEventListener('abort', onAbort, { once: true });
-        });
-    };
-
     return {
         assetsChannel,
         controlChannel,
@@ -380,7 +342,6 @@ export function attachSessionChannels(
         sendControlBestEffort,
         sendYjs,
         socket,
-        waitForDrain,
         yjsChannel,
     };
 }

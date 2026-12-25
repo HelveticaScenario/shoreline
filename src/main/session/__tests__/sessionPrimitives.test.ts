@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Duplex } from 'node:stream';
+import { Duplex, type DuplexOptions } from 'node:stream';
+import type { HyperswarmSocket } from 'hyperswarm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { StreamBlobToWriter } from '../assetBlobWriter';
@@ -38,9 +39,11 @@ import {
 import { WorkspaceDocStore } from '../workspaceDoc';
 
 /** Create a message-framed in-memory Duplex pair mimicking `@hyperswarm/secret-stream`. */
-function createFramedPair(): [Duplex, Duplex] {
-    let b!: Duplex;
-    const a = new Duplex({
+function createFramedPair(): [HyperswarmSocket, HyperswarmSocket] {
+    const socket = (options: DuplexOptions) =>
+        Object.assign(new Duplex(options), { flush: async () => true });
+    let b!: HyperswarmSocket;
+    const a = socket({
         objectMode: true,
         read() {},
         write(chunk, _enc, cb) {
@@ -48,7 +51,7 @@ function createFramedPair(): [Duplex, Duplex] {
             cb();
         },
     });
-    b = new Duplex({
+    b = socket({
         objectMode: true,
         read() {},
         write(chunk, _enc, cb) {
@@ -411,23 +414,6 @@ describe('protomux protocol & zod schemas', () => {
                 trackKey: 'bass',
             }).success,
         ).toBe(false);
-    });
-
-    it('resolves waitForDrain to false if the stream closes mid-transfer', async () => {
-        const [a, b] = createFramedPair();
-        const chA = attachSessionChannels(a, {
-            acceptsLargeControl: () => true,
-            onControl: () => {},
-            onYjs: () => {},
-        });
-        attachSessionChannels(b, {
-            acceptsLargeControl: () => true,
-            onControl: () => {},
-            onYjs: () => {},
-        });
-        a.destroy();
-        b.destroy();
-        expect(await chA.waitForDrain()).toBe(false);
     });
 });
 

@@ -6,8 +6,8 @@ import { parseShoreline, stringLiteral, walkAst } from '@shoreline/lang';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { AssetManifestEntry } from '../../shared/sessionTypes';
 
-/** Size of each binary chunk streamed over Hyperswarm (256 KiB). */
-export const ASSET_CHUNK_SIZE = 256 * 1024;
+/** Size of each binary chunk streamed over Hyperswarm (64 KiB). */
+export const ASSET_CHUNK_SIZE = 64 * 1024;
 
 /** Maximum single asset download size (2 GiB). */
 export const MAX_ASSET_BYTES = 2 * 1024 * 1024 * 1024;

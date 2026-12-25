@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { QueuedTrigger } from '@modular/core';
+import type { DeviceMidiMessage, QueuedTrigger } from '@modular/core';
 import type Hyperswarm from 'hyperswarm';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
@@ -37,6 +37,7 @@ import {
     requestUntitledBuffer,
 } from './guestOpenEditors';
 import type { GuestPrepareRequest } from './guestPrepareAssets';
+import { GuestMidi } from './guestMidi';
 import { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { sanitizeControlApplyEvent } from './protocolControlSchemas';
@@ -72,6 +73,7 @@ export class GuestSession implements GuestMessageContext {
     readonly assetCache: GuestAssetCache;
     readonly docs: WorkspaceDocStore;
     readonly clockSync = new GuestClockSync();
+    readonly midi: GuestMidi;
     readonly transport: GuestTransport;
     private readonly connection: GuestConnection;
     private readonly files: GuestFileClient;
@@ -89,6 +91,7 @@ export class GuestSession implements GuestMessageContext {
     ) {
         this.roomCode = normalizeRoomCode(options.roomCode);
         this.selfName = sanitizeDisplayName(options.displayName, 'Guest');
+        this.midi = new GuestMidi(this.bridge);
         this.assetCache = new GuestAssetCache(
             this.bridge.cacheRoot,
             this.selfId,
@@ -249,6 +252,7 @@ export class GuestSession implements GuestMessageContext {
     }
 
     private async runDispose(): Promise<void> {
+        this.midi.dispose();
         this.localAssets.dispose();
         this.bridge.discardPreparedSessionPatch();
         this.clockSync.dispose();
@@ -330,6 +334,13 @@ export class GuestSession implements GuestMessageContext {
             });
         } else {
             ch.sendControl({ event: sanitized, type: 'controlApply' });
+        }
+    }
+
+    sendMidi(messages: readonly DeviceMidiMessage[]): void {
+        const ch = this.connection.channels;
+        if (this.isConnected() && ch) {
+            this.midi.send(ch, this.selfId, messages);
         }
     }
 

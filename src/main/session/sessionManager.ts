@@ -1,4 +1,4 @@
-import type { QueuedTrigger } from '@modular/core';
+import type { DeviceMidiMessage, QueuedTrigger } from '@modular/core';
 import Hyperswarm from 'hyperswarm';
 import type {
     ControlCommitResult,
@@ -16,6 +16,7 @@ import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { askForLocalNetwork } from './localNetworkPermission';
+import { sendableMidi } from './midiFlow';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
 export { normalizeRelativePath };
@@ -392,6 +393,11 @@ export class SessionManager {
 
     sendLiveControl(event: SessionControlApplyEvent): void {
         this.active?.sendLiveControl(event);
+    }
+
+    /** Sends everyone else what this computer's MIDI devices play. */
+    sendMidi(messages: readonly DeviceMidiMessage[]): void {
+        this.active?.sendMidi(sendableMidi(messages));
     }
 
     setControlLock(

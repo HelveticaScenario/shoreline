@@ -77,6 +77,19 @@ pub(super) fn plan_reconnects(
         .collect()
 }
 
+/// The names of the open ports that are no longer plugged in, given the id of
+/// each port. Two controllers can share a name, but not an id.
+pub(super) fn plan_unplugged<'a>(
+    available: &HashSet<&str>,
+    connected: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<String> {
+    connected
+        .into_iter()
+        .filter(|(_, id)| !available.contains(id))
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
 /// Pure bookkeeping for `prune_disconnects`: drain and return deferred devices
 /// whose dropping update has applied (`uid <= applied`) and that the current
 /// patch does not want. The `desired` guard covers the explicit `connect()`

@@ -6,7 +6,7 @@
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { Duplex } from 'node:stream';
+import type { HyperswarmSocket } from 'hyperswarm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { InMemorySwarm } from '../../../renderer/session/__tests__/inMemorySwarm';
@@ -167,7 +167,7 @@ describe('a peer the host has not let in', () => {
 
         const swarm = new InMemorySwarm();
         cleanups.push(() => swarm.destroy());
-        swarm.on('connection', (socket: Duplex) => {
+        swarm.on('connection', (socket: HyperswarmSocket) => {
             const channels = attachSessionChannels(socket, {
                 acceptsLargeControl: () => true,
                 onControl: () => {},

@@ -1,3 +1,4 @@
+import type { DeviceMidiMessage } from '@modular/core';
 import { z } from 'zod';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type {
@@ -103,6 +104,30 @@ const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
     z.record(z.string(), SessionControlLockSchema),
 );
 
+/** The most MIDI messages in one control message. */
+export const MAX_MIDI_BATCH = 256;
+/** The longest MIDI device name, in UTF-16 code units. */
+export const MAX_MIDI_DEVICE_NAME = 256;
+
+const MidiDataByteSchema = z.number().int().min(0).max(0x7f);
+
+/**
+ * A channel-voice message, as system messages stay on the computer they reach,
+ * or no bytes when the device closed.
+ */
+const DeviceMidiMessageSchema: z.ZodType<DeviceMidiMessage> = z.object({
+    data: z.union([
+        z.tuple([
+            z.number().int().min(0x80).max(0xef),
+            MidiDataByteSchema,
+            MidiDataByteSchema,
+        ]),
+        z.tuple([z.number().int().min(0xc0).max(0xdf), MidiDataByteSchema]),
+        z.tuple([]),
+    ]),
+    device: z.string().min(1).max(MAX_MIDI_DEVICE_NAME),
+});
+
 const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
         z.object({
@@ -202,6 +227,12 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         cursor: RemoteCursorStateSchema.nullable(),
         peerId: z.string().max(128),
         type: z.literal('cursor'),
+    }),
+    z.object({
+        messages: z.array(DeviceMidiMessageSchema).min(1).max(MAX_MIDI_BATCH),
+        /** Who played it. The host goes by the connection instead. */
+        peerId: z.string().min(1).max(128),
+        type: z.literal('midi'),
     }),
     z.object({
         name: z.string().max(128),

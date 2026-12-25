@@ -211,6 +211,13 @@ export class HostAssetStore {
             if (!this.resolvePathByHash(sha256)) {
                 await this.waitReady();
             }
+            // A link delivers in order, so a note someone plays waits behind the
+            // chunks still in the network. More go out at once while they arrive
+            // as fast as the fastest did, and fewer as they slow each other
+            // down, which leaves about one of them waiting there.
+            let atOnce = 1;
+            let fastest = Infinity;
+            const onTheWay: Array<Promise<boolean>> = [];
             for await (const chunk of this.readChunks(sha256, ac.signal)) {
                 if (
                     ac.signal.aborted ||
@@ -219,22 +226,22 @@ export class HostAssetStore {
                 ) {
                     return;
                 }
-                const drained = channels.sendAssetChunk({
+                channels.sendAssetChunk({
                     data: chunk.data,
                     offset: chunk.offset,
                     reqId,
                 });
-                if (!drained) {
-                    const ok = await channels.waitForDrain(ac.signal);
-                    if (!ok) {
-                        if (!ac.signal.aborted && !isDisposed()) {
-                            channels.sendControl({
-                                error: 'Asset stream closed before drain',
-                                ok: false,
-                                reqId,
-                                type: 'assetEnd',
-                            });
-                        }
+                const sentAt = performance.now();
+                onTheWay.push(
+                    channels.socket.flush().then((arrived) => {
+                        const took = performance.now() - sentAt;
+                        fastest = Math.min(fastest, took);
+                        atOnce += 1 / atOnce + fastest / took - 1;
+                        return arrived;
+                    }),
+                );
+                while (onTheWay.length + 1 > atOnce) {
+                    if (!(await onTheWay.shift())) {
                         return;
                     }
                 }

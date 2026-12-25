@@ -22,6 +22,15 @@ declare module 'hyperswarm' {
         server?: boolean;
     }
 
+    /** An encrypted connection to a peer. */
+    export interface HyperswarmSocket extends Duplex {
+        /**
+         * Settles once everything written so far has arrived, or to false if
+         * the connection closes first.
+         */
+        flush(): Promise<boolean>;
+    }
+
     export default class Hyperswarm extends EventEmitter {
         /** Every peer found or connected, by hex public key. */
         readonly peers: ReadonlyMap<string, unknown>;
@@ -32,7 +41,10 @@ declare module 'hyperswarm' {
         ): HyperswarmDiscovery;
         flush(): Promise<void>;
         destroy(): Promise<void>;
-        on(event: 'connection', listener: (socket: Duplex) => void): this;
+        on(
+            event: 'connection',
+            listener: (socket: HyperswarmSocket) => void,
+        ): this;
         on(
             event: string | symbol,
             listener: (...args: unknown[]) => void,

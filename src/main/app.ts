@@ -47,6 +47,7 @@ import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { createPlayingPatchReader } from './playingPatch';
 import { readInstallIdentity } from './session/installIdentity';
 import { SessionManager } from './session/sessionManager';
+import { LocalMidiCapture } from './session/localMidiCapture';
 import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
     isSessionUntitledPath,
@@ -2917,6 +2918,9 @@ function sendToMainWindow(channel: string, ...args: unknown[]): void {
     }
 }
 
+const localMidiCapture = new LocalMidiCapture(synth, (messages) =>
+    sessionManager.sendMidi(messages),
+);
 const sessionManager = new SessionManager({
     cacheRoot: path.join(app.getPath('userData'), 'session-cache'),
     getInstallIdentity: () => readInstallIdentity(app.getPath('userData')),
@@ -2961,6 +2965,7 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PLAYBACK, command);
     },
     onStateChange: (snapshot) => {
+        localMidiCapture.setConnected(snapshot.status === 'connected');
         if (snapshot.status === 'connecting') {
             try {
                 synth.enableLink(false);
@@ -2976,8 +2981,14 @@ const sessionManager = new SessionManager({
     onYjsUpdate: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_YJS_UPDATE, event);
     },
+    playPeerMidi: (peerId, messages) => {
+        synth.playPeerMidi(peerId, [...messages]);
+    },
     prepareSessionPatch,
     readFileForEditor: async (absPath) => readEditorContent(absPath),
+    releasePeerMidi: (peerId) => {
+        synth.releasePeerMidi(peerId);
+    },
     trashPath: async (absPath) => {
         await shell.trashItem(absPath);
     },

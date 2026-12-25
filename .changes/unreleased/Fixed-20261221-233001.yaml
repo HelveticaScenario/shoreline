@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Editing `$midiCV` while you hold keys no longer goes wrong: a new `device` or `channel` ends the notes it leaves out and lets go of their bend, mod wheel and pressure, and fewer `lanes` no longer stops the sound when you play on.'
+time: 2026-12-21T23:30:00.000000-05:00

@@ -45,6 +45,26 @@ everyone.
 Ableton Link is off while you are in a session and becomes available again once
 you leave.
 
+## Playing MIDI
+
+What anyone plays on a MIDI controller or the computer keyboard plays for
+everyone. You hear your own notes at once, and the others hear them as soon as
+they cross the network. A note sounds until everyone holding it lets go, and a
+sustain pedal holds everyone's notes on its MIDI channel until the last pedal on
+that channel comes up. When someone leaves, the notes they hold end. Someone who
+joins hears a knob, fader, wheel or pedal only once it next moves, and at zero
+until then.
+
+A `$midiCV` or `$midiCC` with no `device` hears everyone together. One that names
+a `device` hears everyone whose controller has exactly that name. The same
+controller can have a different name on another computer, mostly between macOS,
+Windows and Linux, so leave `device` out to hear everybody. The exception is a
+controller on Windows, which plays only while something in the patch names it as
+its `device`. Once it does, a `$midiCV` with no `device` hears it too.
+
+When two people play a one-lane `$midiCV` at the same moment, each computer can
+settle on a different note. Give it more `lanes` to hear both.
+
 ## Moving controls
 
 Everyone hears you move a slider, button, mixer fader, EQ band or keyframe:

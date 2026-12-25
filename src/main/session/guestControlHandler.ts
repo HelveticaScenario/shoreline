@@ -10,6 +10,7 @@ import type {
 import { sanitizeCursor } from './clockSync';
 import type { GuestAssetCache } from './guestAssetCache';
 import type { GuestClockSync } from './guestClockSync';
+import type { GuestMidi } from './guestMidi';
 import type { GuestPrepareRequest } from './guestPrepareAssets';
 import type { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
@@ -45,6 +46,7 @@ export interface GuestMessageContext {
     readonly assetCache: GuestAssetCache;
     readonly docs: WorkspaceDocStore;
     readonly clockSync: GuestClockSync;
+    readonly midi: GuestMidi;
     readonly transport: GuestTransport;
     emitState: (treeChanged?: boolean) => void;
     startClockSync: () => void;
@@ -101,6 +103,7 @@ export function handleGuestHostMessage(
             ctx.selfId = msg.assignedPeerId;
             ctx.hostName = msg.hostName;
             ctx.peers = msg.peers;
+            ctx.midi.setPeers(msg.peers, ctx.selfId);
             ctx.claims = msg.claims;
             ctx.controlLocks = msg.controlLocks;
             ctx.fileTree = msg.fileTree;
@@ -134,6 +137,7 @@ export function handleGuestHostMessage(
         }
         case 'peers': {
             ctx.peers = msg.peers;
+            ctx.midi.setPeers(msg.peers, ctx.selfId);
             const hostPeer = msg.peers.find((p) => p.role === 'host');
             if (hostPeer) {
                 ctx.hostName = hostPeer.name;
@@ -186,6 +190,9 @@ export function handleGuestHostMessage(
                     ctx.bridge.onControlApply?.(sanitized);
                 }
             }
+            break;
+        case 'midi':
+            ctx.midi.onPeerMidi(msg.peerId, msg.messages);
             break;
         case 'cursor':
             ctx.bridge.onCursor?.({
