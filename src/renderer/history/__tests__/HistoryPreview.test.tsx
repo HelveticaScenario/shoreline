@@ -94,6 +94,11 @@ vi.mock('../../components/monaco/dirtyMarks', () => ({
     createDirtyMarks: (ed: { show: unknown }) => ({ show: ed.show }),
 }));
 
+import {
+    DEFAULT_KEYMAP,
+    type DefaultKeybinding,
+} from '../../keybindings/defaultKeymap';
+import { installKeymap, mergeKeymap } from '../../keybindings/keymap';
 import { runSurfaceCommand } from '../../keybindings/surfaceCommands';
 import { HistoryPreview } from '../HistoryPreview';
 import {
@@ -209,6 +214,20 @@ describe('HistoryPreview', () => {
         );
     });
 
+    test('names the key that closes it, if one does', async () => {
+        const { editor: ed } = liveEditor();
+        mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
+        await open();
+        const bind = (keymap: readonly DefaultKeybinding[]) =>
+            act(() =>
+                installKeymap(mergeKeymap(keymap, [], 'other')).dispose(),
+            );
+        bind(DEFAULT_KEYMAP);
+        expect(banner()!.textContent).toMatch(/Esc\w* returns to the buffer/);
+        bind([]);
+        expect(banner()!.textContent).not.toContain('returns to the buffer');
+    });
+
     test('Close returns to the buffer too', async () => {
         const { editor: ed, focus, live } = liveEditor();
         mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
@@ -283,20 +302,50 @@ describe('HistoryPreview', () => {
         expect(banner()).toBeNull();
     });
 
-    test('says so when a Restore finds no such update, and lets it be tried again', async () => {
+    test.each([
+        ['finds no such update', () => Promise.resolve(null)],
+        ['fails', () => Promise.reject(new Error('timed out'))],
+    ])(
+        'says so when a Restore %s, and lets it be tried again',
+        async (_, answer) => {
+            const error = vi
+                .spyOn(console, 'error')
+                .mockImplementation(() => {});
+            const { editor: ed, live } = liveEditor();
+            fakes.api.history.holds.mockResolvedValue(true);
+            fakes.api.history.restore.mockImplementationOnce(answer);
+            mount(
+                <HistoryPreview liveEditor={ed} shared={false} guest={false} />,
+            );
+            await open();
+            await act(async () => button('Restore')!.click());
+            expect(
+                document.querySelector('[role="alert"]')?.textContent,
+            ).toContain("Couldn't restore");
+            expect(live.text()).toBe(LIVE);
+
+            fakes.api.history.restore.mockResolvedValue(NODE);
+            await act(async () => button('Restore')!.click());
+            expect(live.text()).toBe(NODE);
+            expect(banner()).toBeNull();
+            error.mockRestore();
+        },
+    );
+
+    test('opening the same update again leaves a Restore on its way', async () => {
         const { editor: ed, live } = liveEditor();
         fakes.api.history.holds.mockResolvedValue(true);
-        fakes.api.history.restore.mockResolvedValue(null);
+        let answer: (text: string) => void = () => {};
+        fakes.api.history.restore.mockReturnValueOnce(
+            new Promise<string>((resolve) => {
+                answer = resolve;
+            }),
+        );
         mount(<HistoryPreview liveEditor={ed} shared={false} guest={false} />);
         await open();
         await act(async () => button('Restore')!.click());
-        expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-            "Couldn't restore",
-        );
-        expect(live.text()).toBe(LIVE);
-
-        fakes.api.history.restore.mockResolvedValue(NODE);
-        await act(async () => button('Restore')!.click());
+        await open();
+        await act(async () => answer(NODE));
         expect(live.text()).toBe(NODE);
         expect(banner()).toBeNull();
     });

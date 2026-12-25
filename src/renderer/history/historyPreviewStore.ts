@@ -33,27 +33,30 @@ export function useHistoryPreview(): HistoryPreviewState | null {
     return useSyncExternalStore(subscribe, () => current);
 }
 
-/** Whether `preview` is still what shows over the editor. */
-export const isPreviewOpen = (preview: HistoryPreviewState): boolean =>
-    current === preview;
-
 /**
- * Shows update `row` of `filePath`'s history once its text arrives. Rejects
- * when the history has no such update.
+ * Shows update `row` of `filePath`'s history once its text arrives, unless
+ * another was opened, or the preview closed, by then. Rejects when the history
+ * has no such update.
  */
 export async function openHistoryPreview(
     filePath: string,
     row: HistoryRow,
 ): Promise<void> {
     const opened = ++generation;
-    const text = await electronAPI.history.source(filePath, row.id);
-    if (opened !== generation) {
-        return;
+    const isNewest = () => opened === generation;
+    try {
+        const text = await electronAPI.history.source(filePath, row.id);
+        if (text === null) {
+            throw new Error('No such history update');
+        }
+        if (isNewest()) {
+            show({ filePath, row, text });
+        }
+    } catch (error) {
+        if (isNewest()) {
+            throw error;
+        }
     }
-    if (text === null) {
-        throw new Error('No such history update');
-    }
-    show({ filePath, row, text });
 }
 
 /** Returns the editor to the live buffer, dropping any open still loading. */

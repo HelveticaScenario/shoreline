@@ -27,7 +27,6 @@ import { formatTime } from './historyFormat';
 import {
     closeHistoryPreview,
     type HistoryPreviewState,
-    isPreviewOpen,
     useHistoryPreview,
 } from './historyPreviewStore';
 import { firstChangedLine, previewHighlights } from './previewHighlights';
@@ -135,6 +134,9 @@ function PreviewOverlay({
         editorRef.current?.updateOptions(appearance);
     }, [appearance]);
 
+    /** Whether the preview still shows, once an answer arrives. */
+    const isShowing = () => hostRef.current !== null;
+
     /** Whether the live buffer's code may go: the user is asked when history lacks it. */
     const mayReplace = async (): Promise<boolean> => {
         const replaced = liveModel.getValue();
@@ -146,7 +148,7 @@ function PreviewOverlay({
         }
         return (
             (await electronAPI.history.holds(preview.filePath, replaced)) ||
-            (isPreviewOpen(preview) && window.confirm(UNPLAYED_RESTORE_WARNING))
+            (isShowing() && window.confirm(UNPLAYED_RESTORE_WARNING))
         );
     };
 
@@ -159,7 +161,7 @@ function PreviewOverlay({
                     api: electronAPI.history,
                     filePath: preview.filePath,
                     id: preview.row.id,
-                    isWanted: () => isPreviewOpen(preview),
+                    isWanted: isShowing,
                     model: liveModel,
                 });
                 if (restored) {

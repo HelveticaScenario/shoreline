@@ -22,6 +22,8 @@ import { RowRails } from './RowRails';
 import { RowSummary } from './RowSummary';
 
 const ESTIMATED_ROW_HEIGHT_PX = 48;
+/** Room above the first row and below the last. */
+const LIST_PADDING_PX = 4;
 
 /** The keys that move the focus through the rows, and by how many. */
 const ROW_STEPS: Readonly<Record<string, number>> = {
@@ -217,6 +219,8 @@ export function HistoryRows({
         getItemKey,
         getScrollElement: () => scrollRef.current,
         overscan: 10,
+        paddingEnd: LIST_PADDING_PX,
+        paddingStart: LIST_PADDING_PX,
         // Scrolled out of view, a row keeps the focus and its label field.
         rangeExtractor: (range) =>
             [...new Set([...defaultRangeExtractor(range), tabStop])].sort(

@@ -276,6 +276,16 @@ describe('refetching', () => {
         expect(history.get).toHaveBeenCalledTimes(2);
     });
 
+    test('reads nothing more once the panel closed', async () => {
+        const late = later<HistoryView>();
+        history.get.mockReturnValueOnce(late.promise);
+        await show();
+        act(() => sendChange(FILE));
+        unmount();
+        await act(async () => late.give(VIEW));
+        expect(history.get).toHaveBeenCalledTimes(1);
+    });
+
     test('never shows one patch the history of another', async () => {
         const late = later<HistoryView>();
         history.get.mockReturnValueOnce(late.promise);

@@ -57,6 +57,7 @@ export function useHistory(
         void refresh();
         return () => {
             isCurrent = false;
+            isStale = false;
             unsubscribe();
         };
     }, [target, attempt]);

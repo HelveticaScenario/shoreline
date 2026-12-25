@@ -22,6 +22,18 @@ vi.mock('../../electronAPI', () => import('./fakeHistoryApi'));
 
 setUpPanel();
 
+/** Presses `key` where the focus is. */
+const press = (key: string) =>
+    act(() => {
+        document.activeElement!.dispatchEvent(
+            new KeyboardEvent('keydown', {
+                bubbles: true,
+                cancelable: true,
+                key,
+            }),
+        );
+    });
+
 describe('row menu', () => {
     /** The labels of the native menu last opened, and choosing one. */
     function menu() {
@@ -158,6 +170,16 @@ describe('row menu', () => {
         expect(document.activeElement).toBe(openButton(container, 'u2'));
     });
 
+    test('the keys that move through the rows stay in the field', async () => {
+        const container = await openMenu('u2');
+        menu().choose('Rename “chorus”…');
+        for (const key of ['Home', 'End', 'ArrowUp', 'ArrowDown']) {
+            press(key);
+            expect(field(container)).not.toBeNull();
+            expect(document.activeElement).toBe(field(container));
+        }
+    });
+
     test('says so when a star or label could not be changed', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
         history.tag.mockRejectedValueOnce(new Error('timed out'));
@@ -211,6 +233,20 @@ describe('preview', () => {
         expect(rowEl(container, 'u1').dataset.previewing).toBeUndefined();
     });
 
+    test('a failure to open an update says nothing once another shows', async () => {
+        let failFirst: (error: Error) => void = () => {};
+        history.source.mockImplementationOnce(
+            () => new Promise<string>((_, reject) => (failFirst = reject)),
+        );
+        const container = await show();
+        act(() => openButton(container, 'u1').click());
+        act(() => openButton(container, 'u2').click());
+        await flush();
+        await act(async () => failFirst(new Error('timed out')));
+        expect(rowEl(container, 'u2').dataset.previewing).toBe('true');
+        expect(alertText(container)).toBeUndefined();
+    });
+
     test('says so when the update cannot be opened', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
         history.source.mockResolvedValueOnce(null);
@@ -229,16 +265,6 @@ describe('preview', () => {
 });
 
 describe('keyboard', () => {
-    const press = (key: string) =>
-        act(() => {
-            document.activeElement!.dispatchEvent(
-                new KeyboardEvent('keydown', {
-                    bubbles: true,
-                    cancelable: true,
-                    key,
-                }),
-            );
-        });
     const focusedRow = () =>
         document.activeElement!.closest<HTMLElement>('.history-row')?.dataset
             .id;
