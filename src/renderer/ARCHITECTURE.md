@@ -37,8 +37,9 @@ A **store** is a snapshot with subscribers. Only components that read it, throug
 `src/preload/preload.ts` puts one object, `window.electronAPI`, in the page; code
 imports it from `electronAPI.ts`. Channel names and their types are in
 `src/shared/ipcTypes.ts`, which main's handlers use too. Most calls wait for a
-reply. The `on…` functions listen for messages from main, and return a function
-that stops listening.
+reply; the table in `src/preload/invokeApi.ts` declares them, one line each, and
+their types come from the channel. The `on…` functions listen for messages from
+main, and return a function that stops listening.
 
 ## Buffers and files
 
