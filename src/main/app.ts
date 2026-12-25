@@ -1144,6 +1144,7 @@ const {
     discardPreparedSessionPatch,
     prepareSessionPatch,
     prepareSlotRun,
+    startSlotRun,
     tryCommitStagedSessionPatch,
     validatePlaybackCandidate,
     withMixerGates,
@@ -1175,10 +1176,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
         patchRuns.cancel();
         return withMixerGates(stagedCommit);
     }
-    // Taken before compiling: the engine applies every control edit made after
-    // this point over the compiled patch, so a control moved while the patch
-    // compiles keeps its new value.
-    const stamp = synth.beginPatchUpdate();
+    const started = startSlotRun(request);
     try {
         const run = patchRuns.run(
             isQueued(trigger),
@@ -1192,9 +1190,9 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                         throw new Error('Cancelled');
                     }
                 }
-                return prepareSlotRun(request, stamp, signal);
+                return prepareSlotRun(started, signal);
             },
-            (prepared) => commitPreparedRun(request, stamp, prepared),
+            (prepared) => commitPreparedRun(started, prepared),
         );
         const patch = request.filePath ?? sourceId;
         if (patch !== undefined) {
@@ -1373,25 +1371,29 @@ registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
     synth.setMixerMuteSolo(key, mute, solo),
 );
 
-registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
-    histories.commitLiveControl(intent, () =>
-        playedRuns.revise(() => {
-            const { lastAppliedUpdateId, lastCancelledUpdateId } =
-                synth.getTransportState();
-            submittedRuns.applyLiveControl(
-                intent,
-                {
-                    liveAnchor,
-                    style: codeStyleFromPrettier(
-                        resolvePrettierOptions(configStore.load().prettier),
-                    ),
-                },
-                lastAppliedUpdateId,
-                lastCancelledUpdateId,
-            );
-        }),
-    );
-});
+registerIPCHandler(
+    'SYNTH_COMMIT_LIVE_CONTROL',
+    (sourceId, intent, liveAnchor) => {
+        histories.commitLiveControl(intent, () =>
+            playedRuns.revise(() => {
+                const { lastAppliedUpdateId, lastCancelledUpdateId } =
+                    synth.getTransportState();
+                submittedRuns.applyLiveControl(
+                    sourceId,
+                    intent,
+                    {
+                        liveAnchor,
+                        style: codeStyleFromPrettier(
+                            resolvePrettierOptions(configStore.load().prettier),
+                        ),
+                    },
+                    lastAppliedUpdateId,
+                    lastCancelledUpdateId,
+                );
+            }),
+        );
+    },
+);
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
     synth.getTransportState(),

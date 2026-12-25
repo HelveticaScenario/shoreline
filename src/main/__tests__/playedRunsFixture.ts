@@ -32,10 +32,12 @@ export function playedRunsWithEngine() {
         land: (updateId: number) => {
             engine.applied = Math.max(engine.applied, updateId);
         },
-        /** Moves slider `label` to `value`, as a live control edit does. */
+        /** Moves slider `label` of the patch playing to `value`, as a live control edit does. */
         moveSlider: (label: string, value: number) =>
             playedRuns.revise(() =>
                 submittedRuns.applyLiveControl(
+                    submittedRuns.played(engine.applied, engine.cancelled)
+                        ?.sourceId ?? null,
                     {
                         bufferPath: 'song.sl',
                         group: [label],

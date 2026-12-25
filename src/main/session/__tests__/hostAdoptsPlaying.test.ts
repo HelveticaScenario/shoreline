@@ -218,7 +218,7 @@ describe('hosting while the engine plays', () => {
         const runs = new SubmittedRuns();
         runs.record('buffer-1', ran, submittedRun(), 1);
         const live = (intent: SemanticControlIntent) =>
-            runs.applyLiveControl(intent, { style: STYLE }, 1, 0);
+            runs.applyLiveControl('buffer-1', intent, { style: STYLE }, 1, 0);
         live({
             action: { prop: 'mute', type: 'state', value: true },
             bufferPath: 'main.sl',

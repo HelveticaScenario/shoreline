@@ -142,9 +142,10 @@ cancelled, so the IDs the engine reports decide which is playing.
 | `src/main/submittedRuns.ts`     | The run's result, and its text | Hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
 
 Control moves are written into that text too (`src/shared/playingControls.ts`), so it
-says what is heard. Whoever records a run, writes a move into one or clears them does
-it through
-`src/main/playedRuns.ts`, which tells [history](../history/ARCHITECTURE.md) when what plays changes.
+says what is heard. So are those made while a run compiles, which the engine applies
+over its patch, unless the run switches buffers. Whoever records a run, writes a
+move into one or clears them does it through `src/main/playedRuns.ts`, which tells
+[history](../history/ARCHITECTURE.md) when what plays changes.
 
 ## The editor's type library
 

@@ -184,6 +184,7 @@ export function createSessionPatchStaging(
         noteRun(request, execution, staged.updateId, placement.placedVideo);
         recordRun(
             request,
+            request.source,
             {
                 executed: staged.executed,
                 moduleIdRemap: placement.moduleIdRemap,

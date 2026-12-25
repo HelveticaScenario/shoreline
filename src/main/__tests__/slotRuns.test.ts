@@ -8,6 +8,7 @@ import { createSlotRuns } from '../slotRuns';
 import type { SlotRunHost } from '../slotRunHost';
 import { SubmittedRuns } from '../submittedRuns';
 import { VideoTapSlots } from '../videoTapSlots';
+import { sliderText } from './playedRunsFixture';
 
 /** An engine with one staged-patch slot, applying every update at once. */
 class FakeEngine {
@@ -52,7 +53,7 @@ class FakeEngine {
         this.apply(updateId, trigger);
         return { errors: [], updateId };
     }
-    /** A queued update waits for `applyQueued` or `cancelQueued`. */
+    /** A queued update waits for `landQueued` or `cancelQueued`. */
     queued: number | null = null;
     private apply(updateId: number, trigger?: QueuedTrigger) {
         if (trigger === 'NextBar') {
@@ -60,6 +61,10 @@ class FakeEngine {
         } else {
             this.applied = updateId;
         }
+    }
+    landQueued() {
+        this.applied = this.queued ?? this.applied;
+        this.queued = null;
     }
     cancelQueued() {
         this.cancelled = this.queued ?? this.cancelled;
@@ -111,11 +116,33 @@ function harness() {
     } as unknown as SlotRunHost;
     const runs = createSlotRuns(host);
 
-    /** A DSL_EXECUTE of `lines` on buffer `song`. */
+    /** Moves slider `cut` of buffer `sourceId`'s patch to `value`. */
+    const moveCut = (sourceId: string, value: number) =>
+        host.submittedRuns.applyLiveControl(
+            sourceId,
+            {
+                bufferPath: 'song.sl',
+                group: ['cut'],
+                kind: 'slider',
+                label: 'cut',
+                value,
+            },
+            {},
+            engine.applied,
+            engine.cancelled,
+        );
+    const played = () =>
+        host.submittedRuns.played(engine.applied, engine.cancelled)?.source;
+
+    /**
+     * A DSL_EXECUTE of `lines` on buffer `song`, with `meanwhile` done while
+     * its patch compiles.
+     */
     async function run(
         lines: string[],
         trigger?: QueuedTrigger,
         extra: Partial<DslExecuteRequest> = {},
+        meanwhile: () => void = () => {},
     ) {
         const request: DslExecuteRequest = {
             source: lines.join('\n'),
@@ -127,14 +154,15 @@ function harness() {
         if (staged) {
             return staged;
         }
-        const prepared = await runs.prepareSlotRun(
-            request,
-            0,
+        const started = runs.startSlotRun(request);
+        const preparing = runs.prepareSlotRun(
+            started,
             new AbortController().signal,
         );
-        return runs.commitPreparedRun(request, 0, prepared);
+        meanwhile();
+        return runs.commitPreparedRun(started, await preparing);
     }
-    return { compiledUris, engine, history, run, runs };
+    return { compiledUris, engine, history, moveCut, played, run, runs };
 }
 
 describe('slot runs against the engine', () => {
@@ -174,6 +202,53 @@ describe('slot runs against the engine', () => {
         expect(result.success).toBe(true);
         expect(engine.committed).toEqual([]);
         expect(engine.sent).toEqual([result.updateId]);
+    });
+
+    it.each([
+        ['prepared off the main thread', false],
+        ['submitted on it', true],
+    ])(
+        'plays a control moved while the patch compiled, %s',
+        async (_case, supersedePrepares) => {
+            const { engine, moveCut, played, run } = harness();
+            engine.supersedePrepares = supersedePrepares;
+            await run([sliderText('cut', 1), 'bass: $saw(cut)']);
+
+            const next = [sliderText('cut', 1), 'bass: $sine(cut)'];
+            await run(next, undefined, {}, () => moveCut('song', 3));
+
+            expect(played()).toBe(
+                [sliderText('cut', 3), 'bass: $sine(cut)'].join('\n'),
+            );
+        },
+    );
+
+    it('plays a run that switches buffers as it was sent', async () => {
+        const { engine, moveCut, played, run } = harness();
+        const lines = [sliderText('cut', 1), 'bass: $saw(cut)'];
+        await run(lines);
+        await run(lines, 'NextBar', { sourceId: 'other' });
+
+        await run(lines, undefined, {}, () => {
+            moveCut('song', 3);
+            engine.landQueued();
+        });
+
+        expect(played()).toBe(lines.join('\n'));
+    });
+
+    it('leaves out a control moved in a patch that no longer plays', async () => {
+        const { engine, moveCut, played, run } = harness();
+        const lines = [sliderText('cut', 1), 'bass: $saw(cut)'];
+        await run(lines);
+        await run(lines, undefined, { sourceId: 'other' });
+        await run(lines, 'NextBar');
+
+        moveCut('song', 3);
+
+        expect(played()).toBe(lines.join('\n'));
+        engine.landQueued();
+        expect(played()).toBe(lines.join('\n'));
     });
 
     it('commits a staged session patch when the run of its source arrives', async () => {

@@ -62,6 +62,7 @@ describe('the runs a reloaded window shows', () => {
     it('carry the control edits made since', () => {
         const { read, submittedRuns } = reader({ applied: 2 });
         submittedRuns.applyLiveControl(
+            'song',
             {
                 action: { prop: 'mute', type: 'state', value: true },
                 bufferPath: 'song.sl',

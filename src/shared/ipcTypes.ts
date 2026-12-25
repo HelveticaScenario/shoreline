@@ -691,9 +691,11 @@ export interface IPCHandlers
     ) => Record<string, boolean>;
 
     /** Records a control edit the engine applied live (a mute, a slider,
-     *  a `$toggleBtn`, a panel) as part of the patch it plays. `liveAnchor`
-     *  locates an EQ or keyframes call in the editor's buffer. */
+     *  a `$toggleBtn`, a panel) to the patch of buffer `sourceId` as part of
+     *  it. `liveAnchor` locates an EQ or keyframes call in the editor's
+     *  buffer. */
     [IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]: (
+        sourceId: string | null,
         intent: SemanticControlIntent,
         liveAnchor?: LiveControlAnchor,
     ) => void;

@@ -8,8 +8,17 @@ import type { EnginePlacer } from './enginePlacement';
 import { executeResultOf, type EngineOutcome } from './executeResult';
 import { prepareRetry, stampToSend, waitsForBar } from './patchUpdateRetry';
 import type { SlotRunHost } from './slotRunHost';
-import type { SubmittedRun } from './submittedRuns';
+import type { StartedRun, SubmittedRun } from './submittedRuns';
 import { updateVideoShader } from './videoBridge';
+
+/**
+ * The text the engine plays `started` as. It makes the control edits since
+ * the run started over its patch, unless the run switches buffers.
+ */
+export const playedSource = (
+    { request, source }: StartedRun,
+    switchesBuffer: boolean,
+): string => (switchesBuffer ? request.source : source);
 
 /** Submitting a run's patch to the engine and noting what it now plays. */
 export function createPatchSubmission(host: SlotRunHost) {
@@ -23,13 +32,17 @@ export function createPatchSubmission(host: SlotRunHost) {
         synth,
     } = host;
 
-    /** Records that the engine took `run`, of `request`, as update `updateId`. */
+    /**
+     * Records that the engine took `run`, of `request`, as update `updateId`,
+     * which plays `source`.
+     */
     function recordRun(
         request: DslExecuteRequest,
+        source: string,
         run: SubmittedRun,
         updateId: number,
     ): void {
-        const { filePath, senderId, source, sourceId } = request;
+        const { filePath, senderId, sourceId } = request;
         history.noteSubmitted(updateId, {
             filePath,
             senderId,
@@ -73,6 +86,8 @@ export function createPatchSubmission(host: SlotRunHost) {
     ): EngineOutcome & {
         updateId: number;
         placedVideo: CompiledVideoShader | null;
+        /** Whether it switches playback to another buffer. */
+        resetClock: boolean;
     } {
         for (let attempt = 0; ; attempt++) {
             const placement = place();
@@ -101,6 +116,7 @@ export function createPatchSubmission(host: SlotRunHost) {
                 moduleIdRemap: placement.moduleIdRemap,
                 placedVideo: placement.placedVideo,
                 queued: false,
+                resetClock,
                 updateId,
             };
             if (errors.length > 0) {
@@ -126,19 +142,23 @@ export function createPatchSubmission(host: SlotRunHost) {
         }
     }
 
-    /** Submits `executed`'s patch on the main thread, placing it with `place`. */
+    /**
+     * Submits the patch of `started` on the main thread, placing it with
+     * `place`.
+     */
     function submitExecution(
-        request: DslExecuteRequest,
-        stamp: number,
+        started: StartedRun,
         executed: ExecutedPatch,
         place: EnginePlacer,
     ): DSLExecuteResult {
+        const { request, stamp } = started;
         const run = executed.execution;
         const outcome = submitPlaced(run.patch, place, request, stamp);
         if (outcome.errors.length === 0) {
             noteRun(request, run, outcome.updateId, outcome.placedVideo);
             recordRun(
                 request,
+                playedSource(started, outcome.resetClock),
                 { executed, moduleIdRemap: outcome.moduleIdRemap },
                 outcome.updateId,
             );

@@ -120,15 +120,14 @@ export function usePatchRunner({
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
     const shownRef = useRef(NO_PATCH_UI);
-    /** The UI and played source of a queued update the audio thread has yet
-     *  to apply, and the running buffer to point back at if it is cancelled. */
+    /** The UI of a queued update the audio thread has yet to apply, and the
+     *  running buffer to point back at if it is cancelled. */
     const pendingRef = useRef<{
         updateId: number;
         ui: PatchUi;
         clickMark: number;
         previousRunning: RunningBuffer;
         slotRun: PendingSlotRun;
-        source: string;
     } | null>(null);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
@@ -262,22 +261,17 @@ export function usePatchRunner({
     const present = (
         result: DSLExecuteResult,
         {
-            bufferId,
             clickMark,
             slotRun,
-            source,
-            sourceId,
             wasPlaying = false,
         }: {
-            bufferId: string;
             clickMark: number;
             slotRun: PendingSlotRun;
-            source: string;
-            sourceId: string | null;
             /** Whether it played before this window loaded. */
             wasPlaying?: boolean;
         },
     ) => {
+        const { bufferId, sourceId } = slotRun;
         settledRef.current = true;
         lastResultRef.current = result;
         // While a queued update waits, the running marker already names its
@@ -309,14 +303,13 @@ export function usePatchRunner({
                 clickMark,
                 previousRunning,
                 slotRun,
-                source,
                 ui,
                 updateId: result.updateId,
             };
         } else {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(slotRun, { source, wasPlaying });
+            recordSlotRun(slotRun, wasPlaying);
             show(ui, clickMark);
         }
     };
@@ -358,7 +351,7 @@ export function usePatchRunner({
         if (model) {
             reportClosing(model);
         }
-        const slotRun = beginSlotRun(bufferId);
+        const slotRun = beginSlotRun({ bufferId, source: code, sourceId });
         const executed = electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
@@ -390,16 +383,7 @@ export function usePatchRunner({
 
         const queued =
             result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
-        present(
-            { ...result, queued },
-            {
-                bufferId,
-                clickMark,
-                slotRun,
-                source: code,
-                sourceId,
-            },
-        );
+        present({ ...result, queued }, { clickMark, slotRun });
     };
 
     /**
@@ -434,10 +418,8 @@ export function usePatchRunner({
                 continue;
             }
             present(result, {
-                ...buffer,
                 clickMark,
-                slotRun: beginSlotRun(buffer.bufferId),
-                source,
+                slotRun: beginSlotRun({ ...buffer, source }),
                 wasPlaying: !result.queued,
             });
         }
@@ -564,7 +546,7 @@ export function usePatchRunner({
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(pending.slotRun, { source: pending.source });
+            recordSlotRun(pending.slotRun);
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;

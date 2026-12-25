@@ -9,11 +9,12 @@ import {
     type EnginePlacer,
 } from './enginePlacement';
 import { executeResultOf } from './executeResult';
-import type { PatchSubmission } from './patchSubmission';
+import { playedSource, type PatchSubmission } from './patchSubmission';
 import { reportRunActivity } from './runActivity';
 import { stampToSend, waitsForBar } from './patchUpdateRetry';
 import { runError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
+import type { StartedRun } from './submittedRuns';
 
 interface OffThreadPreparedPatch {
     errors: ApplyPatchError[];
@@ -36,7 +37,15 @@ export function createSlotRunCommit(
     { execute }: SlotRunExecution,
     { noteRun, recordRun, submitExecution }: PatchSubmission,
 ) {
-    const { appliedPatch, maxBaselineRetries, synth } = host;
+    const { appliedPatch, maxBaselineRetries, submittedRuns, synth } = host;
+
+    /**
+     * Starts the run of `request`, whose text was just read. The engine makes
+     * every control edit from here on over the compiled patch, so a control
+     * moved while the patch compiles keeps its new value.
+     */
+    const startSlotRun = (request: DslExecuteRequest): StartedRun =>
+        submittedRuns.start(request, synth.beginPatchUpdate());
 
     /**
      * Place `executed`'s patch and prepare all Rust modules and `prepare_resources`
@@ -85,10 +94,9 @@ export function createSlotRunCommit(
         }
     }
 
-    /** Executes `request`'s patch and prepares it in the engine. */
+    /** Executes the patch of a started run and prepares it in the engine. */
     async function prepareSlotRun(
-        request: DslExecuteRequest,
-        stamp: number,
+        { request, stamp }: StartedRun,
         signal: AbortSignal,
     ): Promise<PreparedSlotRun> {
         const { editorSource, source, sourceId, uri } = request;
@@ -106,10 +114,10 @@ export function createSlotRunCommit(
     }
 
     function commitPreparedRun(
-        request: DslExecuteRequest,
-        stamp: number,
+        started: StartedRun,
         prepared: PreparedSlotRun,
     ): DSLExecuteResult {
+        const { request } = started;
         if (prepared.kind === 'failed') {
             const { failed } = prepared;
             const rejected =
@@ -152,7 +160,7 @@ export function createSlotRunCommit(
         if (!committed) {
             // The engine stages one prepared patch, and another prepare took
             // its place: submit on the main thread instead.
-            return submitExecution(request, stamp, executed, place);
+            return submitExecution(started, executed, place);
         }
         appliedPatch.record(
             execution.patch,
@@ -160,7 +168,12 @@ export function createSlotRunCommit(
             updateId,
         );
         noteRun(request, execution, updateId, placement.placedVideo);
-        recordRun(request, { executed, moduleIdRemap }, updateId);
+        recordRun(
+            request,
+            playedSource(started, resetClock),
+            { executed, moduleIdRemap },
+            updateId,
+        );
         const queued = waitsForBar(
             request.trigger,
             resetClock,
@@ -183,5 +196,5 @@ export function createSlotRunCommit(
         return gates ? { ...result, mixerGates: gates } : result;
     }
 
-    return { commitPreparedRun, prepareSlotRun, withMixerGates };
+    return { commitPreparedRun, prepareSlotRun, startSlotRun, withMixerGates };
 }

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withControlPlaying } from '../../../shared/playingControls';
 import {
     beginSlotRun,
     changedSlotsIn,
@@ -11,13 +12,18 @@ import {
     syncCommittedControlIntent,
 } from '../slotRunState';
 
+vi.mock('../../../shared/playingControls', { spy: true });
+
 const SOURCE = "lead: $sine('c4').gain($slider('level', 0.5, 0, 1))\n";
 
 const BUFFER = 'untitled-1';
 
+const begin = (source: string, bufferId = BUFFER) =>
+    beginSlotRun({ bufferId, source, sourceId: bufferId });
+
 /** Plays `source`, run from `bufferId`. */
 const play = (source: string, bufferId = BUFFER) =>
-    recordSlotRun(beginSlotRun(bufferId), { source });
+    recordSlotRun(begin(source, bufferId));
 
 beforeEach(clearSlotRunState);
 
@@ -102,9 +108,9 @@ describe('recordSlotRun', () => {
     it('keeps the controls moved while the run waited for its bar', () => {
         play(SOURCE);
         setLevel(0.6);
-        const waiting = beginSlotRun(BUFFER);
+        const waiting = begin(SOURCE);
         setLevel(0.75);
-        recordSlotRun(waiting, { source: SOURCE });
+        recordSlotRun(waiting);
         expect(getSlotRunState().source).toBe(atLevel(0.75));
 
         setLevel(0.9);
@@ -116,24 +122,47 @@ describe('recordSlotRun', () => {
 
     it('keeps controls moved while a later, refused run compiled', () => {
         play(SOURCE);
-        const waiting = beginSlotRun(BUFFER);
-        const refused = beginSlotRun(BUFFER);
+        const waiting = begin(SOURCE);
+        const refused = begin(SOURCE);
         setLevel(0.75);
         dropSlotRun(refused);
-        recordSlotRun(waiting, { source: SOURCE });
+        recordSlotRun(waiting);
         expect(getSlotRunState().source).toBe(atLevel(0.75));
+    });
+
+    it('writes a control dragged while the run waited once', () => {
+        play(SOURCE);
+        const waiting = begin(SOURCE);
+        for (let step = 1; step <= 100; step++) {
+            setLevel(step / 100);
+        }
+        vi.mocked(withControlPlaying).mockClear();
+        recordSlotRun(waiting);
+        expect(getSlotRunState().source).toBe(atLevel(1));
+        expect(withControlPlaying).toHaveBeenCalledOnce();
+    });
+
+    it('plays a run that switches buffers as it was sent', () => {
+        play(SOURCE);
+        const other = begin(SOURCE, 'other');
+        const back = begin(SOURCE);
+        setLevel(0.75);
+        recordSlotRun(other);
+        expect(getSlotRunState().source).toBe(SOURCE);
+        recordSlotRun(back);
+        expect(getSlotRunState().source).toBe(SOURCE);
     });
 
     it('follows a rename, while it waits and once it plays, without a new run', () => {
         play(SOURCE);
-        const waiting = beginSlotRun(BUFFER);
+        const waiting = begin(SOURCE);
         const { runSeq } = getSlotRunState();
         renameSlotRunBuffer(BUFFER, '/tmp/saved.sl');
         expect(getSlotRunState()).toMatchObject({
             bufferId: '/tmp/saved.sl',
             runSeq,
         });
-        recordSlotRun(waiting, { source: SOURCE });
+        recordSlotRun(waiting);
         expect(getSlotRunState()).toMatchObject({
             bufferId: '/tmp/saved.sl',
             runSeq: runSeq + 1,
@@ -141,6 +170,40 @@ describe('recordSlotRun', () => {
 
         clearSlotRunState();
         expect(getSlotRunState().bufferId).toBeNull();
+    });
+});
+
+describe('Main', () => {
+    const commitLiveControl = vi.fn(async () => {});
+    beforeEach(() => {
+        commitLiveControl.mockClear();
+        vi.stubGlobal('window', {
+            electronAPI: { synthesizer: { commitLiveControl } },
+        });
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('hears of a move before the run that starts after it', () => {
+        play(SOURCE);
+        setLevel(0.6);
+        setLevel(0.75);
+        expect(commitLiveControl).not.toHaveBeenCalled();
+        begin(atLevel(0.75));
+        expect(commitLiveControl.mock.calls).toEqual([
+            [BUFFER, expect.objectContaining({ value: 0.75 }), undefined],
+        ]);
+    });
+
+    it('hears which buffer a move was made in once another plays', () => {
+        play(SOURCE);
+        const other = begin(SOURCE, 'other');
+        setLevel(0.75);
+        recordSlotRun(other);
+        expect(commitLiveControl.mock.calls).toEqual([
+            [BUFFER, expect.objectContaining({ value: 0.75 }), undefined],
+        ]);
     });
 });
 
@@ -161,6 +224,11 @@ describe('the statements a run changed', () => {
         setLevel(0.75);
         play(atLevel(0.75));
         expect(changedIn(SOURCE)).toEqual([]);
+
+        const waiting = begin(atLevel(0.75));
+        setLevel(0.9);
+        recordSlotRun(waiting);
+        expect(changedIn(SOURCE), 'moved while the run waited').toEqual([]);
     });
 
     it('are all of them when nothing or another buffer played', () => {
@@ -173,10 +241,7 @@ describe('the statements a run changed', () => {
     });
 
     it('are none when it played before the window loaded', () => {
-        recordSlotRun(beginSlotRun(BUFFER), {
-            source: AFTER,
-            wasPlaying: true,
-        });
+        recordSlotRun(begin(AFTER), true);
         expect(changedIn(AFTER)).toEqual([]);
         expect(getSlotRunState().source).toBe(AFTER);
     });

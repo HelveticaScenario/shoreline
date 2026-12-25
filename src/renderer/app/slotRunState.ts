@@ -3,6 +3,7 @@ import { slotsOf, slotTextsOf } from '../../shared/patchSlots';
 import {
     controlApplyEventToIntent,
     type LiveControlAnchor,
+    type PlayingControlOptions,
     withControlPlaying,
 } from '../../shared/playingControls';
 import type {
@@ -19,6 +20,8 @@ export interface SlotRunState {
     changedSlotIds: ReadonlySet<string>;
     /** What plays, with each control moved since; null while nothing does. */
     source: string | null;
+    /** The stable id of its buffer, which Main knows the run by. */
+    sourceId: string | null;
 }
 
 const EMPTY_STATE: SlotRunState = {
@@ -26,6 +29,7 @@ const EMPTY_STATE: SlotRunState = {
     changedSlotIds: new Set(),
     runSeq: 0,
     source: null,
+    sourceId: null,
 };
 
 let currentState: SlotRunState = EMPTY_STATE;
@@ -48,29 +52,30 @@ export function getSlotRunState(): SlotRunState {
     return currentState;
 }
 
-/** A control edit the engine plays, as `syncCommittedControlIntent` takes it. */
-interface LiveControlEdit {
-    intent: SemanticControlIntent;
-    liveAnchor?: LiveControlAnchor;
-    style?: CodeStyle;
-}
-
 /** A run between its source being read and its patch taking over. */
 export interface PendingSlotRun {
     bufferId: string;
-    /** The control edits made since, which its source lacks and the engine
-     *  replays on top of its patch. */
-    readonly controls: LiveControlEdit[];
+    readonly sourceId: string | null;
+    /** The source it was sent with. */
+    readonly sent: string;
+    /** That source, with each control moved since, which the engine moves in
+     *  its patch too. */
+    source: string;
 }
 
 const pendingRuns = new Set<PendingSlotRun>();
 
 /**
- * Starts a run of `bufferId`, whose source has just been read. It ends with
- * `recordSlotRun` once its patch plays, or with `dropSlotRun`.
+ * Starts a run of `source`, which has just been read from buffer `bufferId`.
+ * It ends with `recordSlotRun` once its patch plays, or with `dropSlotRun`.
  */
-export function beginSlotRun(bufferId: string): PendingSlotRun {
-    const run: PendingSlotRun = { bufferId, controls: [] };
+export function beginSlotRun({
+    source,
+    ...buffer
+}: Pick<PendingSlotRun, 'bufferId' | 'source' | 'sourceId'>): PendingSlotRun {
+    // Its source has the controls moved until here.
+    settleMoves();
+    const run: PendingSlotRun = { ...buffer, sent: source, source };
     pendingRuns.add(run);
     return run;
 }
@@ -81,31 +86,28 @@ export function dropSlotRun(run: PendingSlotRun): void {
 }
 
 /**
- * Records that the patch of `run`, compiled from `source`, plays. One that
- * `wasPlaying` already when this window loaded changes nothing.
+ * Records that the patch of `run` plays. One that `wasPlaying` already when
+ * this window loaded changes nothing.
  */
-export function recordSlotRun(
-    run: PendingSlotRun,
-    { source, wasPlaying = false }: { source: string; wasPlaying?: boolean },
-): void {
+export function recordSlotRun(run: PendingSlotRun, wasPlaying = false): void {
+    settleMoves();
     pendingRuns.delete(run);
-    const before =
-        currentState.bufferId === run.bufferId ? currentState.source : null;
+    const { bufferId, sourceId } = run;
+    // The engine plays a patch that switches buffers as it was sent.
+    const isSameBuffer = currentState.sourceId === sourceId;
+    const source = isSameBuffer ? run.source : run.sent;
+    const before = isSameBuffer ? currentState.source : null;
     const played = slotTextsOf(wasPlaying ? source : (before ?? ''));
     currentState = {
-        bufferId: run.bufferId,
+        bufferId,
         changedSlotIds: new Set(
             slotsOf(source)
                 .filter(({ id, sourceText }) => played.get(id) !== sourceText)
                 .map(({ id }) => id),
         ),
         runSeq: currentState.runSeq + 1,
-        source: run.controls.reduce(
-            (playing, { intent, liveAnchor, style }) =>
-                withControlPlaying(playing, intent, { liveAnchor, style }) ??
-                playing,
-            source,
-        ),
+        source,
+        sourceId,
     };
     notify();
 }
@@ -133,34 +135,54 @@ export function renameSlotRunBuffer(oldId: string, newId: string): void {
     }
 }
 
-/** How long a control holds still before Main records it, so a drag
- *  sends its resting value once rather than every step. */
-const RECORD_SETTLE_MS = 120;
+/** How long a control holds still before its move counts as settled, so a
+ *  drag is written once, at its resting value, rather than every step. */
+const SETTLE_MS = 120;
 
-const pendingRecords = new Map<string, ReturnType<typeof setTimeout>>();
+/** The latest move of each control yet to settle, oldest first. */
+const unsettled = new Map<
+    string,
+    { settle: () => void; timer: ReturnType<typeof setTimeout> }
+>();
 
-/** Tells Main the playing patch took `intent` live, so a session hosted
- *  from here hands peers the patch as it sounds. */
-function recordInEngine(
-    intent: SemanticControlIntent,
-    liveAnchor: LiveControlAnchor | undefined,
-): void {
-    const synth =
-        typeof window === 'undefined'
-            ? undefined
-            : window.electronAPI?.synthesizer;
-    if (!synth?.commitLiveControl) {
-        return;
+/** Settles every move at once. */
+function settleMoves(): void {
+    for (const { settle, timer } of unsettled.values()) {
+        clearTimeout(timer);
+        settle();
     }
+}
+
+/**
+ * Once `intent`, which the playing patch took live, settles, writes it in the
+ * pending runs of the same buffer and in Main's record of what plays.
+ */
+function settleLater(
+    intent: SemanticControlIntent,
+    options: PlayingControlOptions,
+): void {
+    const { sourceId } = currentState;
     const key = JSON.stringify(controlIdentity(intent));
-    clearTimeout(pendingRecords.get(key));
-    pendingRecords.set(
-        key,
-        setTimeout(() => {
-            pendingRecords.delete(key);
-            void synth.commitLiveControl(intent, liveAnchor).catch(() => {});
-        }, RECORD_SETTLE_MS),
-    );
+    clearTimeout(unsettled.get(key)?.timer);
+    unsettled.delete(key);
+    const settle = () => {
+        unsettled.delete(key);
+        for (const run of pendingRuns) {
+            if (run.sourceId === sourceId) {
+                run.source =
+                    withControlPlaying(run.source, intent, options) ??
+                    run.source;
+            }
+        }
+        const synth =
+            typeof window === 'undefined'
+                ? undefined
+                : window.electronAPI?.synthesizer;
+        void synth
+            ?.commitLiveControl?.(sourceId, intent, options.liveAnchor)
+            .catch(() => {});
+    };
+    unsettled.set(key, { settle, timer: setTimeout(settle, SETTLE_MS) });
 }
 
 /** What a control intent edits, without the value it sets. An op that
@@ -232,19 +254,12 @@ export function syncCommittedControlIntent(
     ) {
         return;
     }
-    const source = withControlPlaying(currentState.source, intent, {
-        liveAnchor,
-        style,
-    });
+    const options = { liveAnchor, style };
+    const source = withControlPlaying(currentState.source, intent, options);
     if (source === null) {
         return;
     }
-    recordInEngine(intent, liveAnchor);
-    for (const run of pendingRuns) {
-        if (run.bufferId === bufferId) {
-            run.controls.push({ intent, liveAnchor, style });
-        }
-    }
+    settleLater(intent, options);
     currentState = { ...currentState, source };
     notify();
 }
@@ -266,6 +281,7 @@ export function syncCommittedControlEvent(
 }
 
 export function clearSlotRunState(): void {
+    settleMoves();
     if (currentState.bufferId === null) {
         return;
     }

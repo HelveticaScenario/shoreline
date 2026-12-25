@@ -25,7 +25,6 @@ let frames: ReturnType<typeof stubFrames>;
 beforeEach(() => {
     vi.useFakeTimers();
     frames = stubFrames();
-    commitLiveControl.mockClear();
     vi.stubGlobal('window', {
         electronAPI: {
             session: {
@@ -37,7 +36,10 @@ beforeEach(() => {
         },
     });
     clearSlotRunState();
-    recordSlotRun(beginSlotRun(BUFFER), { source: CODE });
+    recordSlotRun(
+        beginSlotRun({ bufferId: BUFFER, source: CODE, sourceId: 'song' }),
+    );
+    commitLiveControl.mockClear();
 });
 
 afterEach(() => {
