@@ -94,15 +94,6 @@ export function formatFacetLabel(facetKey: string | null): string {
     if (facetKey === 'state') {
         return 'mute/solo';
     }
-    if (facetKey === 'routing') {
-        return 'routing';
-    }
-    if (facetKey === 'body') {
-        return 'body';
-    }
-    if (facetKey === 'delete') {
-        return 'delete';
-    }
     if (facetKey === 'base') {
         return 'source';
     }

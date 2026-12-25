@@ -5,8 +5,7 @@ export function keepingLast<V>(
 ): (text: string) => V {
     const kept = new Map<string, V>();
     return (text) => {
-        const known = kept.get(text);
-        const value = known ?? read(text);
+        const value = kept.has(text) ? kept.get(text)! : read(text);
         kept.delete(text);
         kept.set(text, value);
         if (kept.size > limit) {

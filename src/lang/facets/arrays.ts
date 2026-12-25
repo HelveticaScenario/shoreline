@@ -126,7 +126,7 @@ export function diffArray(
             reportFacet(ctx, key, 'added', label, added, null);
         }
         const before = lStart + paired > 0 ? lEls[lStart + paired - 1] : null;
-        const at = before?.end ?? lArr.start + 1;
+        const at = before ? outerRange(before).end : lArr.start + 1;
         for (let ci = cStart + paired; ci < cEnd; ci++) {
             reportFacet(
                 ctx,

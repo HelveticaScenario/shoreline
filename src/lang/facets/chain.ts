@@ -158,33 +158,17 @@ export function pairChainTails(
     cTail: readonly TailStep[],
     lTail: readonly TailStep[],
 ): Array<{ ci: number; li: number }> {
-    const cGroups = new Map<string, number[]>();
-    const lGroups = new Map<string, number[]>();
-    for (let ci = 0; ci < cTail.length; ci++) {
-        const gKey = `${cTail[ci].kind}:${cTail[ci].name}`;
-        let arr = cGroups.get(gKey);
-        if (!arr) {
-            arr = [];
-            cGroups.set(gKey, arr);
-        }
-        arr.push(ci);
-    }
-    for (let li = 0; li < lTail.length; li++) {
-        const gKey = `${lTail[li].kind}:${lTail[li].name}`;
-        let arr = lGroups.get(gKey);
-        if (!arr) {
-            arr = [];
-            lGroups.set(gKey, arr);
-        }
-        arr.push(li);
-    }
+    const groupsOf = (tail: readonly TailStep[]) =>
+        Map.groupBy(tail.keys(), (i) => `${tail[i].kind}:${tail[i].name}`);
+    const cGroups = groupsOf(cTail);
+    const lGroups = groupsOf(lTail);
 
     const cScale = Math.max(1, cTail.length - 1);
     const lScale = Math.max(1, lTail.length - 1);
     const pairs: Array<{ ci: number; li: number }> = [];
     for (const [gKey, cIdxs] of cGroups) {
         const lIdxs = lGroups.get(gKey);
-        if (!lIdxs || lIdxs.length === 0) {
+        if (!lIdxs) {
             continue;
         }
         if (cIdxs.length === 1 && lIdxs.length === 1) {

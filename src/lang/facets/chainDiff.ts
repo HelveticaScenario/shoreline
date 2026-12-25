@@ -83,8 +83,8 @@ function planChain(c: Chain, l: Chain): ChainPlan | null {
 
     // Steps in another order change the signal's routing, so the stretch they
     // are in changes as one. A step alone between the same two stretches on
-    // both sides is replaced in place: an output tap swap (`._wet` -> `._dry`)
-    // or a method swap (`.lpf(400)` -> `.hpf(800)`).
+    // both sides is replaced in place: an output tap swap (`._wet` -> `._dry`),
+    // or a method swap (`.lpf(400)` -> `.hpf(800)`), as soon as `.h` is typed.
     const paired: Stretch[] = [];
     const replaced: (Stretch & { key: string; label: string })[] = [];
     let [ci, li] = [0, 0];
@@ -95,10 +95,9 @@ function planChain(c: Chain, l: Chain): ChainPlan | null {
         li: l.tail.length,
     };
     for (const next of [...stretchesOf(pairs), end]) {
-        const isAlone = next.ci === ci + 1 && next.li === li + 1;
-        if (isAlone && c.tail[ci].kind === l.tail[li].kind) {
+        if (next.ci === ci + 1 && next.li === li + 1) {
             const { key, kind, name } = l.tail[li];
-            const isMethod = kind === 'method';
+            const isMethod = kind === 'method' || c.tail[ci].kind === 'method';
             replaced.push({
                 cEnd: next.ci,
                 ci,

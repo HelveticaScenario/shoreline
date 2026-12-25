@@ -9,9 +9,6 @@ export interface Hunk {
     readonly b: number;
 }
 
-/** More comparisons than this take too long between two keys. */
-const MOST_COMPARISONS = 1_000_000;
-
 const LINES = /[^\n]*\n|[^\n]+$/g;
 /**
  * A number with a point is one, so its point is not a module's, and so is a
@@ -52,9 +49,6 @@ function divide(
 ): Hunk[] {
     const olds = before.slice(whole.from, whole.to).match(pieces) ?? [];
     const news = after.slice(whole.a, whole.b).match(pieces) ?? [];
-    if (olds.length * news.length > MOST_COMPARISONS) {
-        return [whole];
-    }
     const startsOf = (all: readonly string[], first: number) => {
         const starts = [first];
         all.forEach((piece, i) => starts.push(starts[i] + piece.length));

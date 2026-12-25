@@ -1,4 +1,5 @@
 import { isTrackStatement, type Statement, type TrackStatement } from '../ast';
+import { keepingLast } from '../keepingLast';
 import { parseShoreline } from '../parser';
 import { labelParts } from '../trackLabels';
 import { reportFacet, type DiffContext } from './context';
@@ -8,34 +9,21 @@ import { resolveBuiltinParamName, type FacetParamResolver } from './params';
 import { canonicalEqual, statementRootExpressions } from './syntax';
 
 /**
- * Slot texts parsed lately. Each status update diffs the same committed and
- * live text of every dirty slot again, and the patch's own parse cache is
- * kept for whole patches.
+ * The one statement a text holds, or null when it holds another number or does
+ * not parse. A status update reads the played and live text of every changed
+ * statement again, so those of a few hundred are kept, apart from the parse
+ * cache, which holds whole patches.
  */
-const statementCache = new Map<string, Statement | null>();
-const STATEMENT_CACHE_LIMIT = 64;
-
-/** The one statement `source` holds, or null when it holds another number or does not parse. */
-function parseSingleStatement(source: string): Statement | null {
-    const cached = statementCache.get(source);
-    if (cached !== undefined) {
-        statementCache.delete(source);
-        statementCache.set(source, cached);
-        return cached;
-    }
-    const parsed = parseShoreline(source, { cache: false });
-    const statement =
-        parsed.diagnostics.length > 0 ||
-        parsed.broken.length > 0 ||
-        parsed.program.body.length !== 1
-            ? null
-            : parsed.program.body[0];
-    statementCache.set(source, statement);
-    if (statementCache.size > STATEMENT_CACHE_LIMIT) {
-        statementCache.delete(statementCache.keys().next().value!);
-    }
-    return statement;
-}
+const parseSingleStatement = keepingLast(1024, (source): Statement | null => {
+    const { broken, diagnostics, program } = parseShoreline(source, {
+        cache: false,
+    });
+    return diagnostics.length > 0 ||
+        broken.length > 0 ||
+        program.body.length !== 1
+        ? null
+        : program.body[0];
+});
 
 /**
  * Diffs two track statements: mute/solo (`state`), the `$group`/`$bus`

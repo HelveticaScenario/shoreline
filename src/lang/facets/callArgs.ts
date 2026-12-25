@@ -105,7 +105,8 @@ export function diffCallArgs(
         const added = outerRange(lArgs[i]);
         reportFacet(ctx, key, 'added', labelOf(i, key), added, null);
     }
-    const at = lStep.node.end - 1;
+    const at =
+        shared > 0 ? outerRange(lArgs[shared - 1]).end : lStep.node.end - 1;
     for (let i = shared; i < cArgs.length; i++) {
         const key = argKey(cStep, i);
         reportFacet(
