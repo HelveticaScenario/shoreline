@@ -132,10 +132,17 @@ with it.
 When a statement fails:
 
 1. The broken span runs from the failure to the next line that starts in
-   column 0 with a name and from which a statement parses.
+   column 0 with a name and from which a statement parses, or that starts with
+   a declaration or a track label. A comment or template that nothing closes
+   ends with its line, so it hides no line below it.
 2. acorn-loose re-reads the span (`looseRecovery.ts`). Its statements are
    spliced into the program with `loose: true`, at their original offsets.
 3. A span too deep to read is kept as text with `tooDeep: true`.
+
+A statement stays whole when it parses up to the token that cannot be read, or
+up to a line that may be new code half typed (`/`, `(`, `[`, `+`, `-`, `*` or
+`in`): the broken span starts there. Each failure tries only these two ends, so
+the work stays in step with the text.
 
 So a patch with one broken line still has a full program: completions, hover
 and the other tracks keep working. Loose statements carry no types and may

@@ -292,8 +292,9 @@ export function computeSetMainGainEdit(
     const end = source.length;
     const text = `${needsNewline ? '\n' : ''}$setMainGain(${newText})\n`;
     if (parsed.recovered) {
-        // Broken text at the end of the patch may take in what follows it.
-        const appended = parseShoreline(source + text, {
+        // Broken text at the end of the patch may take in what follows it, as
+        // a comment left open does once it is closed.
+        const appended = parseShoreline(`${source}${text}*/`, {
             cache: false,
         });
         const added = lastMainGain(appended);

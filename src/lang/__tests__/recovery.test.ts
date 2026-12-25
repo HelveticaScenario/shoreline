@@ -250,6 +250,28 @@ describe('where a broken statement ends', () => {
             'kick: $saw(1)\n/* bass: $sine(1)',
             ['/* bass: $sine(1)'],
         ],
+        [
+            'an open comment ends with its line',
+            'kick: $saw(1)\n/* note\nbass: $sine(1)\nlead: $saw(2)',
+            ['/* note\n'],
+        ],
+        ...['/', '(', '[', '+', '-', '*', 'in', '/ a note', '[a, b] ='].map(
+            (text): [string, string, string[]] => [
+                `\`${text}\` on a line of its own leaves the statement above whole`,
+                `kick: $saw(1)\n${text}\nbass: $sine(1)`,
+                [`${text}\n`],
+            ],
+        ),
+        [
+            'lines that go on with a statement are part of it',
+            'kick: $saw(1)\n+ $saw(2)\n- $saw(\nbass: $sine(1)',
+            ['- $saw(\n'],
+        ],
+        [
+            'and stay so when it is broken above them',
+            'kick: $saw(\n+ 1\nbass: $sine(1)',
+            ['kick: $saw(\n+ 1\n'],
+        ],
         ...[
             ['a stray backslash', '\\'],
             ['a number run into a word', '2x'],
@@ -429,6 +451,10 @@ test.each([
     expect(brokenTexts(parse(`${source}\n${LEAD}`))).toEqual([
         [`${source}\n`, ':=', BINDING_MESSAGES.NOT_A_NAME],
     ]);
+});
+
+test('text that ends in a regex and an open comment is read', () => {
+    expect(parse('}async/*\n/').broken).toHaveLength(1);
 });
 
 test('a label may repeat inside a branch that is an arrow function', () => {
