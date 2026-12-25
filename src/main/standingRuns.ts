@@ -8,7 +8,8 @@ import type { SubmittedRuns } from './submittedRuns';
 /**
  * Reads the runs the engine plays and holds for their bar, as a window that
  * did not start them shows them: with every mute and solo click since, and
- * their locations in the text its editor holds.
+ * their locations in the text its editor holds. They stand until a stop clears
+ * them, also while the engine has yet to start the first of them.
  */
 export function createStandingRunsReader({
     lspSupervisor,
@@ -17,15 +18,9 @@ export function createStandingRunsReader({
 }: {
     lspSupervisor: Pick<LspSupervisor, 'updateRunRecords'>;
     submittedRuns: SubmittedRuns;
-    synth: Pick<
-        Synthesizer,
-        'getTransportState' | 'isStopped' | 'mixerFlags' | 'mixerGates'
-    >;
+    synth: Pick<Synthesizer, 'getTransportState' | 'mixerFlags' | 'mixerGates'>;
 }): (request: StandingRunsRequest) => StandingRun[] {
     return ({ editor }) => {
-        if (synth.isStopped()) {
-            return [];
-        }
         const { lastAppliedUpdateId, lastCancelledUpdateId } =
             synth.getTransportState();
         const standing = submittedRuns.standing(

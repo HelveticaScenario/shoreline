@@ -99,7 +99,7 @@ code is what plays or an edit replaces the whole statement.
    which its text lacks.
 
 The engine plays on when the window reloads, and `app/hooks/usePatchPickup.ts`
-picks the playing patch up again.
+picks up the patch that plays, or is about to.
 
 ## Every frame
 
