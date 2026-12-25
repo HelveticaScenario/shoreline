@@ -2384,7 +2384,7 @@ const createWindow = (): void => {
         height: 1000,
         show: !BACKGROUND_LAUNCH,
         titleBarStyle: isMac ? 'hiddenInset' : 'default',
-        trafficLightPosition: isMac ? { x: 12, y: 10 } : undefined,
+        trafficLightPosition: isMac ? { x: 12, y: 13 } : undefined,
         webPreferences: {
             // backgroundThrottling is left at its power-saving default and
             // flipped off only while publishing to Syphon or while the

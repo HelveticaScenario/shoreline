@@ -24,7 +24,7 @@ const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.cjs');
 
 /** Asks to join `roomCode` from the open Session panel. */
 async function joinSession(window: Page, roomCode: string): Promise<void> {
-    await window.getByRole('tab', { name: 'Join' }).click();
+    await window.getByRole('button', { name: 'Join', exact: true }).click();
     await window.locator('input[placeholder*="reef-tide"]').fill(roomCode);
     await window.getByRole('button', { name: 'Join Session' }).click();
 }
@@ -1134,7 +1134,9 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await update(host);
                 const error = host.window.locator('.error-display');
                 await expect(error).toContainText('cutoff');
-                await host.window.locator('.error-action').click();
+                await host.window
+                    .getByRole('button', { name: 'Update with those edits' })
+                    .click();
                 await expect(error).toHaveCount(0);
                 await expect.poll(() => played(host)).toContain('$lpf');
                 await expect(

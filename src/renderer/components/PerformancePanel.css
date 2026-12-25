@@ -1,30 +1,13 @@
 .performance-panel {
     flex: 1;
     overflow-y: auto;
-    padding: var(--sp-1);
+    padding: var(--space-3);
 }
 
 .performance-panel .settings-section {
-    margin-bottom: var(--sp-1);
-}
-
-.performance-panel .settings-section h3 {
-    font-size: calc(var(--font-size) - 2px);
+    margin-bottom: var(--space-4);
 }
 
 .performance-panel-toggle {
-    width: 100%;
-    margin-bottom: var(--sp-1);
-    padding: var(--sp-half) var(--sp-1);
-    font-family: var(--font-mono);
-    font-size: calc(var(--font-size) - 1px);
-    color: var(--text-primary);
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-}
-
-.performance-panel-toggle:hover {
-    background: var(--bg-hover);
+    margin-bottom: var(--space-3);
 }

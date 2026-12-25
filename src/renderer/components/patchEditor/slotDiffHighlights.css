@@ -1,10 +1,10 @@
-/* The flash's strength animates on the editor root, not on the decoration:
+/* The flash's color animates on the editor root, not on the decoration:
    Monaco rebuilds decoration elements whenever it redraws a line, which would
    restart an animation placed on them. */
 @property --shoreline-slot-flash {
-    syntax: '<percentage>';
+    syntax: '<color>';
     inherits: true;
-    initial-value: 0%;
+    initial-value: transparent;
 }
 
 .shoreline-slot-flash {
@@ -15,82 +15,61 @@
 @keyframes shoreline-slot-flash {
     0%,
     30% {
-        --shoreline-slot-flash: 10%;
+        --shoreline-slot-flash: var(--tint-slot-flash);
         animation-timing-function: ease-in-out;
     }
     100% {
-        --shoreline-slot-flash: 0%;
+        --shoreline-slot-flash: transparent;
     }
 }
 
 .shoreline-slot-diff-updated {
-    background-color: color-mix(
-        in srgb,
-        var(--palette-teal) var(--shoreline-slot-flash),
-        transparent
-    );
+    background-color: var(--shoreline-slot-flash);
 }
 
 .shoreline-dirty-span {
     box-sizing: border-box;
-    border-top: 1px solid transparent;
-    border-bottom: 1px solid transparent;
-    background-clip: padding-box;
+    border: 1px solid var(--dirty-line);
     background-color: var(--dirty-fill);
     border-radius: var(--radius-md);
-    box-shadow: inset 0 0 0 1px var(--dirty-line);
 }
 
 /* The outline of an edit is open at its end, where that of its ghost goes on. */
 .shoreline-dirty-span--joined {
+    border-right: none;
     border-bottom-right-radius: 0;
     border-top-right-radius: 0;
-    box-shadow:
-        inset 0 1px var(--dirty-line),
-        inset 0 -1px var(--dirty-line),
-        inset 1px 0 var(--dirty-line);
 }
 
-.shoreline-dirty-span--self {
-    --dirty-fill: color-mix(in srgb, var(--session-accent) 14%, transparent);
-    --dirty-line: color-mix(in srgb, var(--session-accent) 65%, transparent);
+.shoreline-dirty-span--self,
+.shoreline-playing-ghost--self {
+    --dirty-fill: var(--tint-dirty-self-bg);
+    --dirty-line: var(--tint-dirty-self-border);
 }
 
-.shoreline-dirty-span--other {
-    --dirty-fill: color-mix(in srgb, var(--session-warning) 15%, transparent);
-    --dirty-line: color-mix(in srgb, var(--session-warning) 72%, transparent);
+.shoreline-dirty-span--other,
+.shoreline-playing-ghost--other {
+    --dirty-fill: var(--tint-dirty-other-bg);
+    --dirty-line: var(--tint-dirty-other-border);
 }
 
-.shoreline-dirty-span--orphaned {
-    --dirty-fill: color-mix(in srgb, var(--session-orphaned) 15%, transparent);
-    --dirty-line: color-mix(in srgb, var(--session-orphaned) 72%, transparent);
+.shoreline-dirty-span--orphaned,
+.shoreline-playing-ghost--orphaned {
+    --dirty-fill: var(--tint-dirty-orphaned-bg);
+    --dirty-line: var(--tint-dirty-orphaned-border);
 }
 
-.shoreline-dirty-span--unclaimed {
-    --dirty-fill: color-mix(in srgb, var(--text-secondary) 12%, transparent);
-    --dirty-line: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+.shoreline-dirty-span--unclaimed,
+.shoreline-playing-ghost--unclaimed {
+    --dirty-fill: var(--tint-dirty-unclaimed-bg);
+    --dirty-line: var(--tint-dirty-unclaimed-border);
 }
 
 /* The editor's own token color is as specific as one class. */
 .monaco-editor .shoreline-playing-ghost {
-    font-size: 0.85em;
+    color: var(--dirty-line);
+    font-size: var(--text-inline);
     font-style: italic;
-}
-
-.monaco-editor .shoreline-playing-ghost--self {
-    color: color-mix(in srgb, var(--session-accent) 70%, transparent);
-}
-
-.monaco-editor .shoreline-playing-ghost--other {
-    color: color-mix(in srgb, var(--session-warning) 70%, transparent);
-}
-
-.monaco-editor .shoreline-playing-ghost--orphaned {
-    color: color-mix(in srgb, var(--session-orphaned) 70%, transparent);
-}
-
-.monaco-editor .shoreline-playing-ghost--unclaimed {
-    color: color-mix(in srgb, var(--text-secondary) 70%, transparent);
 }
 
 /* As tall as its line, as the outline of the edit before it is. */
@@ -103,18 +82,16 @@
 }
 
 /* Laps over the outline by a pixel, since the editor rounds where that ends.
-   The solid ground keeps the two fills from adding up there. */
+   The solid ground keeps the two from adding up there. */
 .monaco-editor .shoreline-playing-ghost--joined {
     margin-left: -1px;
     padding-left: 1px;
+    border-left: none;
     background-color: var(--bg-primary);
     background-image: linear-gradient(var(--dirty-fill), var(--dirty-fill));
+    background-origin: border-box;
     border-bottom-left-radius: 0;
     border-top-left-radius: 0;
-    box-shadow:
-        inset 0 1px var(--dirty-line),
-        inset 0 -1px var(--dirty-line),
-        inset -1px 0 var(--dirty-line);
 }
 
 /* Struck through only where nothing replaces it, and flush, to read as part of

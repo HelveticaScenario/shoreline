@@ -6,7 +6,7 @@
     padding: 0 14px var(--space-1) 0;
     font-family: var(--font-mono);
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--text-secondary);
     outline: none;
     user-select: none;
 }
@@ -35,15 +35,15 @@
 
 .inline-panel-badges {
     position: absolute;
-    top: 6px;
+    top: var(--space-1-5);
     right: var(--space-2);
     display: flex;
-    gap: 6px;
+    gap: var(--space-1-5);
     pointer-events: none;
 }
 
 .inline-panel-badge {
-    padding: 1px 6px;
+    padding: 1px var(--space-1-5);
     border-radius: var(--radius-sm);
     background: var(--bg-secondary);
     border: 1px solid var(--border-subtle);
@@ -51,7 +51,7 @@
 }
 
 .inline-panel-badge-warn {
-    color: var(--color-warning);
+    color: var(--status-warning);
 }
 
 .inline-panel button,

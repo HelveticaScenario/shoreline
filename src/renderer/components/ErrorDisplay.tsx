@@ -1,5 +1,6 @@
 import type { ValidationError } from '@modular/core';
 import type { ErrorAction } from '../app/hooks/usePatchErrors';
+import { Banner, Button, IconButton } from './ui';
 
 interface ErrorDisplayProps {
     error: string | null;
@@ -19,9 +20,31 @@ export function ErrorDisplay({
     }
 
     return (
-        <div className="error-display">
+        <Banner
+            tone="error"
+            className="error-display"
+            role="alert"
+            actions={
+                <>
+                    {action && (
+                        <Button
+                            size="xs"
+                            onClick={() => {
+                                onDismiss();
+                                action.run();
+                            }}
+                        >
+                            {action.label}
+                        </Button>
+                    )}
+                    <IconButton onClick={onDismiss} aria-label="Dismiss error">
+                        ×
+                    </IconButton>
+                </>
+            }
+        >
             <div className="error-content">
-                <span className="error-icon">⚠️</span>
+                <span className="error-icon">⚠</span>
                 <div className="error-messages">
                     {error && <pre className="error-message">{error}</pre>}
                     {errors && errors.length > 0 && (
@@ -47,21 +70,7 @@ export function ErrorDisplay({
                         </ul>
                     )}
                 </div>
-                {action && (
-                    <button
-                        className="error-action"
-                        onClick={() => {
-                            onDismiss();
-                            action.run();
-                        }}
-                    >
-                        {action.label}
-                    </button>
-                )}
-                <button className="error-dismiss" onClick={onDismiss}>
-                    ×
-                </button>
             </div>
-        </div>
+        </Banner>
     );
 }

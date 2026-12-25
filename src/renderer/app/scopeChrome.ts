@@ -1,21 +1,16 @@
 import type { ScopeActiveMode } from '@modular/core';
 import './scopeChrome.css';
 import type { ScopeConfigPatch } from '@shoreline/lang';
+import { createElement } from 'react';
 import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
-import {
-    type ScopeControlHandlers,
-    makeButton,
-    setData,
-    setText,
-} from './scopeChromeDom';
+import { type ScopeControlHandlers, setData, setText } from './scopeChromeDom';
+import { ScopeControlState, type ScopeTriggerRole } from './scopeControlState';
+import { mountScopeControls } from './scopeControlsRoot';
+import { ScopePaneControls } from './ScopeControlsView';
 import type { ScopeGroupBar } from './scopeGroupBar';
-import { ScopeScaleControls } from './scopeScaleControls';
 import { ScopeSignalStabilizer } from './scopeSignalStabilizer';
-import { ScopeSingleControls } from './scopeSingleControls';
 import { ScopeTriggerHandle } from './scopeTriggerHandle';
 import { ScopeVoltageTicks } from './scopeVoltageTicks';
-
-export type ScopeTriggerRole = 'self' | 'source' | 'follower';
 
 export interface ScopeChromeReadout {
     range: [number, number];
@@ -35,7 +30,6 @@ export interface ScopeChromeOptions {
     flex: boolean;
     initialTimebase?: ScopeTimebase;
     initialRange?: [number, number];
-    rangeExplicit?: boolean;
     sideLabel?: 'L' | 'R';
     groupBar?: ScopeGroupBar | null;
     onWriteConfig?: (patch: ScopeConfigPatch) => void;
@@ -44,8 +38,8 @@ export interface ScopeChromeOptions {
 /**
  * HTML chrome flanking an oscilloscope's waveform `<canvas>`:
  * crisp left voltage ticks (`5.0v / 0v / -5.0v`) and right diagnostic readout
- * (`ROLL`/`TRIG` button, stabilized pitch/chord/`Freq unknown` line,
- * voltage stats, and single-pane timebase/range/auto controls).
+ * (stabilized pitch/chord/`Freq unknown` line and voltage stats) around the
+ * React controls. What changes on every frame is written to the DOM directly.
  */
 export class ScopeChrome {
     readonly root: HTMLDivElement;
@@ -55,18 +49,13 @@ export class ScopeChrome {
     private readonly plotArea: HTMLDivElement;
     private readonly triggerHandle: ScopeTriggerHandle;
     private readonly ticks: ScopeVoltageTicks;
-    private readonly modeBadge: HTMLButtonElement;
-    private readonly modeLabel: HTMLSpanElement;
-    private readonly scaleControls: ScopeScaleControls | null;
-    private readonly singleControls: ScopeSingleControls | null;
+    private readonly state: ScopeControlState;
+    private readonly unmountControls: () => void;
     private readonly signalLine: HTMLDivElement;
     private readonly minVal: HTMLSpanElement;
     private readonly maxVal: HTMLSpanElement;
     private readonly ppVal: HTMLSpanElement;
-    private triggerRole: ScopeTriggerRole = 'self';
-    private activeMode: ScopeActiveMode = 'roll';
     private heightPx: number;
-    private lastRange: [number, number];
     private readonly signalStabilizer = new ScopeSignalStabilizer();
     private handlers: ScopeControlHandlers | null = null;
 
@@ -78,7 +67,6 @@ export class ScopeChrome {
         flex,
         initialTimebase,
         initialRange = [-5, 5],
-        rangeExplicit = false,
         sideLabel,
         groupBar = null,
         onWriteConfig,
@@ -86,7 +74,6 @@ export class ScopeChrome {
         this.heightPx = heightPx;
         this.groupBar = groupBar;
         this.onWriteConfig = onWriteConfig ?? null;
-        this.lastRange = [initialRange[0], initialRange[1]];
         const showControls = !groupBar;
 
         this.root = document.createElement('div');
@@ -118,7 +105,7 @@ export class ScopeChrome {
             onCommit: (volts) => this.handlers?.onCommitTriggerThreshold(volts),
             onDrag: (volts) => this.handlers?.onDragTriggerThreshold(volts),
             plotArea: this.plotArea,
-            range: () => this.lastRange,
+            range: () => this.state.getSnapshot().range,
         });
 
         this.plotArea.appendChild(this.canvas);
@@ -127,24 +114,6 @@ export class ScopeChrome {
         // Right HTML diagnostic readout + controls
         const rightGutter = document.createElement('div');
         rightGutter.className = 'scope-gutter-right';
-
-        const headerRow = document.createElement('div');
-        headerRow.className = 'scope-header-row';
-
-        this.modeBadge = makeButton({
-            className: 'scope-mode-badge',
-            onClick: () => this.handlers?.onToggleTriggerMode(),
-        });
-        setData(this.modeBadge, 'mode', 'roll');
-        const dot = document.createElement('span');
-        dot.className = 'scope-mode-dot';
-        this.modeLabel = document.createElement('span');
-        this.modeLabel.className = 'scope-mode-label';
-        this.modeLabel.textContent = 'ROLL';
-        this.modeBadge.appendChild(dot);
-        this.modeBadge.appendChild(this.modeLabel);
-
-        headerRow.appendChild(this.modeBadge);
 
         this.signalLine = document.createElement('div');
         this.signalLine.className = 'scope-signal-line';
@@ -176,45 +145,16 @@ export class ScopeChrome {
         statsGrid.appendChild(maxStat.row);
         statsGrid.appendChild(ppStat.row);
 
-        rightGutter.appendChild(headerRow);
-        rightGutter.appendChild(this.signalLine);
-        rightGutter.appendChild(statsGrid);
-
-        if (showControls) {
-            const headerActions = document.createElement('div');
-            headerActions.className = 'scope-header-actions';
-            this.singleControls = new ScopeSingleControls({
-                onRearmSingle: () => this.handlers?.onRearmSingle(),
-                onToggleSingleMode: () => this.handlers?.onToggleSingleMode(),
-            });
-            headerActions.appendChild(this.singleControls.rearmBtn);
-            headerActions.appendChild(this.singleControls.singleBtn);
-            headerRow.appendChild(headerActions);
-
-            const scaleGrid = document.createElement('div');
-            scaleGrid.className = 'scope-scale-grid';
-            this.scaleControls = new ScopeScaleControls(
-                initialTimebase,
-                initialRange,
-                rangeExplicit,
-                {
-                    onAutoScale: () => this.handlers?.onAutoScale(),
-                    onSelectRange: (range) =>
-                        this.handlers?.onSelectRange(range),
-                    onSelectTimebase: (tb) =>
-                        this.handlers?.onSelectTimebase(tb),
-                },
-            );
-            scaleGrid.appendChild(this.scaleControls.timebaseSelect);
-            scaleGrid.appendChild(this.scaleControls.rangeSelect);
-            scaleGrid.appendChild(this.scaleControls.polarityBtn);
-            scaleGrid.appendChild(this.scaleControls.autoBtn);
-            rightGutter.appendChild(scaleGrid);
-        } else {
-            this.singleControls = null;
-            this.scaleControls = null;
-        }
-        this.refreshModeLabel();
+        this.state = new ScopeControlState(initialTimebase, initialRange);
+        this.unmountControls = mountScopeControls(
+            rightGutter,
+            createElement(ScopePaneControls, {
+                getHandlers: () => this.handlers,
+                readout: [this.signalLine, statsGrid],
+                showScale: showControls,
+                state: this.state,
+            }),
+        );
 
         if (sideLabel) {
             const sideBadge = document.createElement('div');
@@ -234,9 +174,10 @@ export class ScopeChrome {
         this.handlers = handlers;
     }
 
-    /** Clean up any active window listeners (e.g. if disposed mid-drag). */
+    /** Remove the controls and end a drag still in progress. */
     dispose(): void {
         this.triggerHandle.dispose();
+        this.unmountControls();
     }
 
     /** True while the user is actively dragging the trigger threshold handle. */
@@ -248,106 +189,68 @@ export class ScopeChrome {
         this.heightPx = heightPx;
         this.root.style.height = `${heightPx}px`;
         this.canvas.style.height = `${heightPx}px`;
-        this.ticks.updateZeroTick(
-            this.lastRange[0],
-            this.lastRange[1],
-            heightPx,
-        );
+        const [lo, hi] = this.state.getSnapshot().range;
+        this.ticks.updateZeroTick(lo, hi, heightPx);
         this.updateTriggerHandle();
     }
 
     private updateTriggerHandle(): void {
+        const { mode, triggerRole } = this.state.getSnapshot();
         this.triggerHandle.render(
-            this.activeMode !== 'roll' && this.triggerRole !== 'follower',
+            mode !== 'roll' && triggerRole !== 'follower',
         );
     }
 
     setTimebase(timebase: ScopeTimebase): void {
-        this.scaleControls?.setTimebase(timebase);
-    }
-
-    private applyRangeTicks(range: [number, number]): void {
-        if (this.lastRange[0] === range[0] && this.lastRange[1] === range[1]) {
-            return;
-        }
-        this.lastRange = [range[0], range[1]];
-        this.ticks.setRange(range, this.heightPx);
-    }
-
-    private syncRange(range: [number, number]): void {
-        this.applyRangeTicks(range);
-        this.updateTriggerHandle();
+        this.state.setTimebase(timebase);
     }
 
     setRange(range: [number, number]): void {
-        this.scaleControls?.setRange(range);
-        this.syncRange(range);
+        const [lo, hi] = this.state.getSnapshot().range;
+        if (lo !== range[0] || hi !== range[1]) {
+            this.state.setRange(range);
+            this.syncRange();
+        }
     }
 
     /** Show the scale a run configured, as a freshly built chrome would. */
     resetScale(
         timebase: ScopeTimebase | undefined,
         range: [number, number],
-        rangeExplicit: boolean,
     ): void {
-        this.scaleControls?.reset(timebase, range, rangeExplicit);
-        this.syncRange(range);
+        this.state.reset(timebase, range);
+        this.syncRange();
     }
 
-    syncRangeFromDefault(range: [number, number]): void {
-        this.scaleControls?.syncRangeFromDefault(range);
-        this.syncRange(range);
+    /** Bring the ticks and trigger handle to the range the controls show. */
+    private syncRange(): void {
+        this.ticks.setRange(this.state.getSnapshot().range, this.heightPx);
+        this.updateTriggerHandle();
     }
 
     setTriggerRole(role: ScopeTriggerRole): void {
-        this.triggerRole = role;
-        setData(this.modeBadge, 'triggerRole', role);
-        this.refreshModeLabel();
+        this.state.setTriggerRole(role);
         this.updateTriggerHandle();
     }
 
     setActiveMode(mode: ScopeActiveMode): void {
-        this.activeMode = mode;
-        this.refreshModeLabel();
+        this.state.setMode(mode);
         this.updateTriggerHandle();
-    }
-
-    private refreshModeLabel(): void {
-        const modeText =
-            this.activeMode === 'single'
-                ? 'HELD'
-                : this.activeMode === 'arm' || this.activeMode === 'wait'
-                  ? 'WAIT'
-                  : this.activeMode === 'trig'
-                    ? this.triggerRole === 'source'
-                        ? 'SRC'
-                        : this.triggerRole === 'follower'
-                          ? 'SYNC'
-                          : 'TRIG'
-                    : 'ROLL';
-        setData(this.modeBadge, 'mode', this.activeMode);
-        setText(this.modeLabel, modeText);
-        this.modeBadge.title =
-            this.activeMode === 'roll'
-                ? 'Rolling mode — click to switch to Triggered (TRIG)'
-                : 'Triggered mode — click to switch to Rolling (ROLL)';
-
-        this.singleControls?.setActiveMode(this.activeMode);
     }
 
     /** Update HTML gutters from the latest engine frame, touching DOM only on change. */
     update(readout: ScopeChromeReadout): void {
-        this.applyRangeTicks(readout.range);
+        this.setRange(readout.range);
 
         const justFrozeSingle =
-            this.activeMode !== 'single' && readout.activeMode === 'single';
-        this.activeMode = readout.activeMode;
-        this.refreshModeLabel();
+            this.state.getSnapshot().mode !== 'single' &&
+            readout.activeMode === 'single';
+        this.state.setMode(readout.activeMode);
         if (!this.triggerHandle.isDragging()) {
             this.triggerHandle.level = readout.triggerLevel;
         }
         this.updateTriggerHandle();
-        this.scaleControls?.syncTimebaseFromStats(
+        this.state.syncTimebaseFromStats(
             readout.msPerFrame,
             readout.timebaseLabel,
         );
