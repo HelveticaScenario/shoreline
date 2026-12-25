@@ -175,35 +175,111 @@ describe('a control that moves', () => {
 });
 
 describe('an EQ that moves, of several', () => {
-    const editLast = (playing: string, live: string) => {
-        const offset = live.lastIndexOf('eq(');
-        return withControlPlaying(playing, setFreq('1200', offset), {
-            liveAnchor: { offset, source: live },
-        });
+    /** What plays once EQ `nth` of `live` moves, `live` having it or not yet. */
+    const moved = (playing: string, live: string, nth: number) => {
+        const offset = [...live.matchAll(/eq\(/g)][nth].index;
+        const at = live.indexOf('freq: ', offset);
+        const written =
+            live.slice(0, at) + live.slice(at).replace(/\d+/, '1200');
+        const [before, after] = [live, written].map((source) =>
+            withControlPlaying(playing, setFreq('1200', offset), {
+                liveAnchor: { offset, source },
+            }),
+        );
+        return { after, before };
     };
+    const both = (next: string | null) => ({ after: next, before: next });
+    const to1200 = (playing: string, freq: number) =>
+        playing.replace(`freq: ${freq}`, 'freq: 1200');
 
     it('changes the track it is in', () => {
         const playing = `a: $saw('c')${eq(500)}\nb: $saw('e')${eq(700)}`;
-        const next = playing.replace('freq: 700', 'freq: 1200');
-        expect(editLast(playing, playing)).toBe(next);
+        expect(moved(playing, playing, 1)).toEqual(both(to1200(playing, 700)));
         // A track typed above it since, that does not play.
-        expect(editLast(playing, `new: $sine('c')${eq(9)}\n${playing}`)).toBe(
-            next,
-        );
+        const live = `new: $sine('c')${eq(9)}\n${playing}`;
+        expect(moved(playing, live, 2)).toEqual(both(to1200(playing, 700)));
+        expect(moved(playing, live, 0)).toEqual(both(null));
     });
 
-    it('changes the call it is in a track with two', () => {
-        const pair = `pair: $mix([$saw('c')${eq(500)}, $saw('e')${eq(700)}])`;
-        expect(editLast(pair, pair)).toBe(
-            pair.replace('freq: 700', 'freq: 1200'),
-        );
-        // Its track lost the first call since, so the second is not the one
-        // in that place.
-        expect(editLast(pair, pair.replace(eq(500), ''))).toBeNull();
+    it.each([
+        ['side by side', `m: $mix([$saw('c')${eq(500)}, $saw('e')${eq(700)}])`],
+        ['in a chain', `m: $saw('c')${eq(500)}${eq(700)}`],
+        [
+            'one inside the other',
+            `m: $saw('c')${eq(500)}.fm($sine(1)${eq(700)})`,
+        ],
+    ])('changes the call it is in: %s', (_which, playing) => {
+        expect(moved(playing, playing, 0)).toEqual(both(to1200(playing, 500)));
+        expect(moved(playing, playing, 1)).toEqual(both(to1200(playing, 700)));
+        // The other one has edits that do not play.
+        const live = playing.replace('gain: 0', 'gain: 6');
+        expect(moved(playing, live, 1)).toEqual(both(to1200(playing, 700)));
+    });
+
+    it('never changes another where calls have come, gone or moved', () => {
+        const call = (note: string, freq: number) =>
+            `$eq($saw('${note}'), { sections: [{ type: 'bell', freq: ${freq}, gain: 0, q: 1 }] })`;
+        const [a, b, c] = [call('c', 500), call('e', 700), call('g', 900)];
+        const mix = (...calls: string[]) => `m: $mix([${calls.join(', ')}])`;
+        const playing = mix(a, b);
+        for (const live of [
+            mix(b),
+            mix(b, a),
+            mix(c, a, b),
+            mix(a, c, b),
+            mix(b, c),
+        ]) {
+            const nth = [...live.matchAll(/freq: (\d+)/g)].findIndex(
+                ([, freq]) => freq === '700',
+            );
+            const { after, before } = moved(playing, live, nth);
+            for (const next of [after, before]) {
+                expect([null, to1200(playing, 700)], live).toContain(next);
+            }
+        }
+    });
+
+    it('changes nothing where copies of it could be the one', () => {
+        const one = `$out($saw('c')${eq(500)})`;
+        expect(moved(one, `${one}\n${one}`, 1)).toEqual(both(null));
     });
 
     it('changes nothing when which one moved is not known', () => {
         const playing = `a: $saw('c')${eq(500)}\nb: $saw('e')${eq(700)}`;
         expect(withControlPlaying(playing, setFreq('1200'))).toBeNull();
+    });
+});
+
+describe('an envelope that moves, in one of several like statements', () => {
+    const PLAYED =
+        '$out($sine($keyframes([0, 1])))\n$out($saw($keyframes([2, 3])))';
+    const setFirst = (live: string, was: string) => {
+        const offset = live.indexOf(`$keyframes([${was}`);
+        return withControlPlaying(
+            PLAYED,
+            {
+                anchorOffset: offset,
+                bufferPath: 'main.sl',
+                expectedCount: 2,
+                kind: 'keyframes',
+                ops: [
+                    { field: 'value', index: 0, kind: 'setLiteral', text: '9' },
+                ],
+            },
+            { liveAnchor: { offset, source: live } },
+        );
+    };
+    const ABOVE = '$out($tri($keyframes([7, 8])))';
+
+    it('changes its own statement, below one that does not play', () => {
+        const live = `${ABOVE}\n${PLAYED}`;
+        expect(setFirst(live, '0')).toBe(PLAYED.replace('[0', '[9'));
+        expect(setFirst(live, '2')).toBe(PLAYED.replace('[2', '[9'));
+        expect(setFirst(live, '7')).toBeNull();
+    });
+
+    it('changes its own statement, below one that is gone', () => {
+        const live = PLAYED.split('\n')[1];
+        expect(setFirst(live, '2')).toBe(PLAYED.replace('[2', '[9'));
     });
 });

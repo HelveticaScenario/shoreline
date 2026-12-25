@@ -1,9 +1,12 @@
 import {
     isIdentifier,
+    outerRange,
     readPatchTree,
+    slotKeyOf,
+    surePairOf,
     walkAst,
     type PatchDocumentTree,
-    type PatchSlotNode,
+    type SourceSpan,
 } from '@shoreline/lang';
 import {
     computeSemanticControlCommit,
@@ -30,50 +33,56 @@ export function isLiveAppliedControlIntent(
     return true;
 }
 
-/**
- * An inline `$eq`/`eq` or `$keyframes` call site: its anchor offset and the
- * source text of the expression a `.eq(...)` is called on (empty otherwise).
- */
+/** An inline `$eq`/`eq` or `$keyframes` call. */
 interface InlineCall {
-    offset: number;
-    receiver: string;
+    /** Its anchor in the patch. */
+    readonly offset: number;
+    /** Its code, with what it is called on, less any other such call in it. */
+    readonly sourceText: string;
 }
 
-/** Every `$eq`/`eq` or `$keyframes` call in a patch. */
-function findInlineCalls(
+/** Every `$eq`/`eq` or `$keyframes` call in `span` of a patch, in order. */
+function inlineCallsIn(
     { parsed, source }: PatchDocumentTree,
     kind: 'eq' | 'keyframes',
+    span: SourceSpan = { end: source.length, start: 0 },
 ): InlineCall[] {
-    const calls: InlineCall[] = [];
+    const calls: { offset: number; own: SourceSpan; start: number }[] = [];
     walkAst(parsed.program, (node) => {
-        if (node.type !== 'CallExpression') {
+        if (
+            node.type !== 'CallExpression' ||
+            node.start < span.start ||
+            node.end > span.end
+        ) {
             return;
         }
-        if (kind === 'eq') {
-            if (isIdentifier(node.callee) && node.callee.name === '$eq') {
-                calls.push({ offset: node.start, receiver: '' });
-                return;
-            }
-            if (
-                node.callee.type === 'MemberExpression' &&
-                !node.callee.computed &&
-                isIdentifier(node.callee.property) &&
-                node.callee.property.name === 'eq'
-            ) {
-                const { object } = node.callee;
-                calls.push({
-                    offset: node.callee.property.start,
-                    receiver: source.slice(object.start, object.end),
-                });
-            }
-        } else if (
-            isIdentifier(node.callee) &&
-            node.callee.name === '$keyframes'
+        const { callee, end, start } = node;
+        const isMethod = callee.type === 'MemberExpression' && !callee.computed;
+        const name = isMethod ? callee.property : callee;
+        if (
+            isIdentifier(name) &&
+            name.name === (isMethod ? kind : `$${kind}`)
         ) {
-            calls.push({ offset: node.start, receiver: '' });
+            const ownStart = isMethod ? outerRange(callee.object).end : start;
+            calls.push({
+                offset: name.start,
+                own: { end, start: ownStart },
+                start,
+            });
         }
     });
-    return calls;
+    calls.sort((a, b) => a.offset - b.offset);
+    return calls.map(({ offset, own, start }) => {
+        let sourceText = '';
+        let at = start;
+        for (const { own: other } of calls) {
+            if (other !== own && at <= other.start && other.end <= own.end) {
+                sourceText += source.slice(at, other.start);
+                at = other.end;
+            }
+        }
+        return { offset, sourceText: sourceText + source.slice(at, own.end) };
+    });
 }
 
 /** The live buffer an `eq`/`keyframes` intent was made in, and its call anchor there. */
@@ -83,14 +92,11 @@ export interface LiveControlAnchor {
 }
 
 /**
- * Where the call at `live` is in what plays: the call with the same ordinal
- * among the inline calls of its slot. Null when that slot does not play, or
- * plays with other inline calls or ones called on other expressions, since an
- * unplayed edit then leaves the ordinal pointing at another call.
+ * Where the call at `live` is in what plays, or null when it does not play or
+ * unplayed edits leave more than one call that it could be.
  */
 function playingAnchorOf(
     playing: PatchDocumentTree,
-    playingCalls: readonly InlineCall[],
     kind: 'eq' | 'keyframes',
     live: LiveControlAnchor,
 ): number | null {
@@ -98,19 +104,20 @@ function playingAnchorOf(
     const slot = tree.slots.find(
         ({ span }) => span.start <= live.offset && live.offset < span.end,
     );
-    const played = slot && playing.byId.get(slot.id);
-    if (!played) {
+    if (!slot) {
         return null;
     }
-    const within = (calls: readonly InlineCall[], { span }: PatchSlotNode) =>
-        calls.filter(({ offset }) => offset >= span.start && offset < span.end);
-    const now = within(findInlineCalls(tree, kind), slot);
-    const was = within(playingCalls, played);
-    const at = now.findLastIndex(({ offset }) => offset <= live.offset);
-    const isSame =
-        was.length === now.length &&
-        was.every(({ receiver }, i) => receiver === now[i].receiver);
-    return at !== -1 && isSame ? was[at].offset : null;
+    const key = slotKeyOf(slot.id);
+    const repeats = ({ slots }: PatchDocumentTree) =>
+        slots.filter(({ id }) => slotKeyOf(id) === key);
+    const played = surePairOf(repeats(playing), repeats(tree), slot);
+    const now = inlineCallsIn(tree, kind, slot.span);
+    const call = now.findLast(({ offset }) => offset <= live.offset);
+    if (!played || !call) {
+        return null;
+    }
+    const was = inlineCallsIn(playing, kind, played.span);
+    return surePairOf(was, now, call)?.offset ?? null;
 }
 
 export interface PlayingControlOptions extends Pick<
@@ -150,10 +157,9 @@ export function withControlPlaying(
         return commit(options);
     }
     const tree = readPatchTree(playing);
-    const calls = findInlineCalls(tree, intent.kind);
     const anchors = liveAnchor
-        ? [playingAnchorOf(tree, calls, intent.kind, liveAnchor)]
-        : calls.map(({ offset }) => offset);
+        ? [playingAnchorOf(tree, intent.kind, liveAnchor)]
+        : inlineCallsIn(tree, intent.kind).map(({ offset }) => offset);
     const written = anchors.flatMap((resolvedAnchor) => {
         const next =
             resolvedAnchor === null

@@ -58,8 +58,12 @@ Beside that line:
   `lowerSlotsForRuntime` that every run and the tests share: the errors that
   refuse a patch, and its compiled form.
 - A **slot** (`slotTree.ts`, `slots/`) is one top-level statement, with an ID
-  that survives edits. By it the editor, a session and history tell what
-  changed between two texts. `readPatchTree` gives the slots of any text.
+  that survives edits. `readPatchTree` gives the slots of any text. Repeats of a
+  statement (`$out(…)` twice) are numbered in order, so an ID alone does not say
+  which is which in another text. `pairing.ts` does: `pairSlots` tells the
+  editor, a session, history and a run's locations which statement of one text
+  is which of another, and `surePairOf` tells a control which statement or call
+  to write in, or that it cannot be sure.
 - `buildRunTable` (`runTable/`) reads every call's span and literal arguments,
   so the executor and the panels can name the code a module came from.
 - The edit tools (`edits/`, `controls/`, `extract/`, `inline/`, `rename/`) and
@@ -76,7 +80,7 @@ Beside that line:
 | Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`                                                                                                                                                         |
 | Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts`                                                                                                    |
 | Facts for the language server | `runTable/`, `effects/`, `moduleNames.ts`, `takenNames.ts`, `sends.ts`, `wrongSends.ts`, `trackPlays.ts`, `tsDeclaration.ts`                                                                                                                       |
-| Slots                         | `slotTree.ts`, `slots/`, `semanticFacets.ts`, `facets/`                                                                                                                                                                                            |
+| Slots                         | `slotTree.ts`, `slots/`, `pairing.ts`, `semanticFacets.ts`, `facets/`                                                                                                                                                                              |
 | Edits                         | `textEdit.ts`, `edits/`, `controls/`, `extract/`, `inline/`, `rename/`, `cursor.ts`, `slotPath.ts`                                                                                                                                                 |
 | Formatting                    | `prettierPlugin.ts`, `prettierTree.ts`, `prettierShoreline.ts`, `prettierNodes.ts`, `prettierLocations.ts`, `prettierWetChain.ts`, `prettierQuotes.ts`, `requote.ts`, `quoteText.ts`, `statementFormat.ts`, `sameProgram.ts`, `replaceChildren.ts` |
 
