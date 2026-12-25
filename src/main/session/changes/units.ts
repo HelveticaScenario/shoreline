@@ -2,6 +2,8 @@ import {
     type FacetParamResolver,
     type Hunk,
     lcsPairs,
+    pairSlots,
+    type PatchSlotNode,
     type SourceSpan,
 } from '@shoreline/lang';
 import { type Change, growth } from './changes';
@@ -83,29 +85,32 @@ export function unitsOf(
     paramResolver: FacetParamResolver | undefined,
 ): Units {
     const units: Unit[] = [];
-    const kept = new Map<string, Hunk>();
-    const here = now.tree.slots.filter(({ id, span }) => {
-        const was = played.tree.byId.get(id);
-        return was && meetsAt(reachOf(was.span, own), span);
+    const kept: Hunk[] = [];
+    const isKept = new Set<PatchSlotNode>();
+    const pairs = pairSlots(played.tree.slots, now.tree.slots);
+    const here = now.tree.slots.filter((slot) => {
+        const was = pairs.get(slot);
+        return was && meetsAt(reachOf(was.span, own), slot.span);
     });
     // One that others have come before is not where it was: it is deleted there
     // and written anew.
     for (const { ci, li } of lcsPairs(
         here.length,
         played.tree.slots.length,
-        (i, j) => here[i].id === played.tree.slots[j].id,
+        (i, j) => pairs.get(here[i]) === played.tree.slots[j],
     )) {
-        const { id, sourceText, span } = here[ci];
+        const slot = here[ci];
         const was = played.tree.slots[li];
-        kept.set(id, {
-            a: span.start,
-            b: codeOf({ sourceText, span }).end,
+        isKept.add(slot).add(was);
+        kept.push({
+            a: slot.span.start,
+            b: codeOf(slot).end,
             from: was.span.start,
             to: was.span.end,
         });
     }
     for (const slot of now.tree.slots) {
-        const was = kept.has(slot.id) && played.tree.byId.get(slot.id);
+        const was = isKept.has(slot) && pairs.get(slot);
         if (slot.broken) {
             continue;
         }
@@ -122,16 +127,16 @@ export function unitsOf(
         }
     }
     for (const slot of played.tree.slots) {
-        if (!kept.has(slot.id)) {
+        if (!isKept.has(slot)) {
             units.push({ now: null, played: slot.span, whole: 'never' });
         }
     }
     const others = ({ tree }: Patch) =>
-        tree.slots.filter(({ id }) => !kept.has(id)).map(codeOf);
+        tree.slots.filter((slot) => !isKept.has(slot)).map(codeOf);
     return {
         added: others(now),
         gone: others(played),
-        kept: [...kept.values()],
+        kept,
         units,
     };
 }

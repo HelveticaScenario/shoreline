@@ -1,3 +1,4 @@
+import { pairSlots, type PatchSlotNode } from '@shoreline/lang';
 import {
     around,
     type Change,
@@ -202,10 +203,11 @@ function isClear(state: State, k: number, author: string): boolean {
         return false;
     }
     const live = readPatch(textOf(state));
-    const played = readPatch(state.playing).tree;
-    const isLost = played.slots.some(
-        ({ id }) => !own.tree.byId.has(id) && live.tree.byId.has(id),
-    );
+    const played = readPatch(state.playing).tree.slots;
+    const inOwn = pairSlots(played, own.tree.slots);
+    const inLive = pairSlots(played, live.tree.slots);
+    const isLost = played.some((slot) => !inOwn.has(slot) && inLive.has(slot));
+    const pairs = pairSlots(own.tree.slots, live.tree.slots);
     return (
         !isLost &&
         [k, k + 1].every((i) => {
@@ -213,12 +215,14 @@ function isClear(state: State, k: number, author: string): boolean {
             if (change && isOwn(change) && /^\s+$/.test(change.text)) {
                 return !isInside(own, state, i, isOwn);
             }
-            return (
-                !change ||
-                !isOwn(change) ||
-                statementAt(own, state, i, isOwn) ===
-                    statementAt(live, state, i, () => true)
-            );
+            if (!change || !isOwn(change)) {
+                return true;
+            }
+            const mine = statementAt(own, state, i, isOwn);
+            const shared = statementAt(live, state, i, () => true);
+            return mine && shared
+                ? pairs.get(mine) === shared
+                : mine === shared;
         })
     );
 }
@@ -256,12 +260,11 @@ function statementAt(
     { changes }: State,
     k: number,
     picked: (change: Change) => boolean,
-): string | null {
+): PatchSlotNode | undefined {
     const { from, text } = changes[k];
     const start = from + growth(changes.slice(0, k).filter(picked));
     const at = start + (text.length - text.trimStart().length);
-    return (
-        tree.slots.findLast(({ span }) => span.start <= at && at <= span.end)
-            ?.id ?? null
+    return tree.slots.findLast(
+        ({ span }) => span.start <= at && at <= span.end,
     );
 }

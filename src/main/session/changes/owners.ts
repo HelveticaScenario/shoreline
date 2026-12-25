@@ -1,6 +1,7 @@
 import {
     type FacetParamResolver,
     makeFacetId,
+    pairSlots,
     type SourceSpan,
 } from '@shoreline/lang';
 import { type State, textOf, updateOf } from './changes';
@@ -26,8 +27,9 @@ export function ownersOf(
         }
     };
     const holder = holderIn(state, lately);
+    const pairs = pairSlots(played.slots, live.slots);
     for (const slot of live.slots) {
-        const was = played.byId.get(slot.id);
+        const was = pairs.get(slot);
         if (slot.broken) {
             continue;
         }
@@ -41,33 +43,36 @@ export function ownersOf(
             own(each.facetId, holder(each.now, each.played));
         }
     }
-    const isBroken = new Set(
-        live.slots.flatMap(({ broken, id }) => (broken ? [id] : [])),
-    );
-    for (const { id, kind, span } of played.slots) {
-        if (!live.byId.has(id) && kind !== 'type') {
-            own(makeFacetId(id, 'delete'), holder(null, span));
+    for (const slot of played.slots) {
+        if (!pairs.has(slot) && slot.kind !== 'type') {
+            own(makeFacetId(slot.id, 'delete'), holder(null, slot.span));
         }
     }
-    if (isBroken.size > 0) {
+    const broken = live.slots.filter((slot) => slot.broken);
+    if (broken.length > 0) {
         for (const owner of lately) {
             const theirs = readPatch(
                 updateOf(state, (change) => change.owner === owner),
             ).tree;
-            for (const slot of theirs.slots.filter(({ id }) =>
-                isBroken.has(id),
-            )) {
-                const was = played.byId.get(slot.id);
-                if (slot.broken || !was) {
+            const inTheirs = pairSlots(theirs.slots, live.slots);
+            const inPlayed = pairSlots(played.slots, theirs.slots);
+            for (const slot of broken) {
+                const their = inTheirs.get(slot);
+                if (!their) {
+                    continue;
+                }
+                const was = inPlayed.get(their);
+                if (their.broken || !was) {
                     own(slot.id, owner);
-                } else {
-                    for (const { facetId } of differencesIn(
-                        was,
-                        slot,
-                        paramResolver,
-                    )) {
-                        own(facetId, owner);
-                    }
+                    continue;
+                }
+                const named = { ...their, id: slot.id };
+                for (const { facetId } of differencesIn(
+                    was,
+                    named,
+                    paramResolver,
+                )) {
+                    own(facetId, owner);
                 }
             }
         }

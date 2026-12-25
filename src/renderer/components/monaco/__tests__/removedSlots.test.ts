@@ -116,6 +116,24 @@ describe('statements that play and are gone from the text', () => {
         ]);
     });
 
+    it('are told from others of their kind that stay', () => {
+        const [one, two, three] = [1, 2, 3].map((n) => `console.log(${n})`);
+        const facets = (playing: string[], live: string[]) =>
+            computeLiveBufferVisuals(live.join('\n'), {
+                playing: playing.join('\n'),
+            }).dirtyFacets.map(({ facetId, kind, playing: was }) => [
+                facetId,
+                kind,
+                was,
+            ]);
+        expect(facets([one, two], [two])).toEqual([
+            ['call:console.log::delete', 'removed', one],
+        ]);
+        expect(facets([one, two], [three, one, two])).toEqual([
+            ['call:console.log', 'added', null],
+        ]);
+    });
+
     it('belong to whoever took them out', () => {
         const { dirtyFacets } = computeLiveBufferVisuals(
             [N, BASS, KICK].join('\n'),

@@ -1,62 +1,63 @@
 import {
     diffSlotFacets,
+    pairSlots,
     type DirtySlotFacet,
     type FacetParamResolver,
     type PatchSlotNode,
 } from '@shoreline/lang';
 import { slotsOf } from './patchSlots';
 
-/** A slot of the newer text that the older one lacks, or holds with other text. */
+/** A slot that only one of two texts has, or that they hold with other text. */
 export type SlotChange =
-    | { kind: 'added'; slot: PatchSlotNode }
+    | { kind: 'added' | 'removed'; slot: PatchSlotNode }
     | {
           kind: 'changed';
+          /** The slot in the newer text. */
           slot: PatchSlotNode;
           facets: readonly DirtySlotFacet[];
       };
-
-export interface SlotChanges {
-    /** The older text's slots, in order. */
-    before: PatchSlotNode[];
-    /** The newer text's slots, by id, in order. */
-    after: ReadonlyMap<string, PatchSlotNode>;
-    /** The newer text's added and changed slots, in order. */
-    changes: SlotChange[];
-}
 
 /** The name a history shows for `slot`. */
 export const slotNameOf = (slot: PatchSlotNode): string => slot.name ?? slot.id;
 
 /**
  * How the slots of `afterText` differ from those of `beforeText`, each
- * changed slot with its changed facets; facet spans are offsets in `afterText`.
+ * changed slot with its changed facets: those of the newer text in order, then
+ * those that are gone from it. Facet spans are offsets in `afterText`.
  */
 export function slotChanges(
     beforeText: string,
     afterText: string,
     resolveParamName?: FacetParamResolver,
-): SlotChanges {
+): SlotChange[] {
     const before = slotsOf(beforeText);
-    const after = new Map(slotsOf(afterText).map((slot) => [slot.id, slot]));
-    const beforeById = new Map(before.map((slot) => [slot.id, slot]));
-    const changes: SlotChange[] = [];
-    for (const slot of after.values()) {
-        const old = beforeById.get(slot.id);
+    const after = slotsOf(afterText);
+    const pairs = pairSlots(before, after);
+    const changes = after.flatMap((slot): SlotChange[] => {
+        const old = pairs.get(slot);
         if (!old) {
-            changes.push({ kind: 'added', slot });
-        } else if (old.sourceText !== slot.sourceText) {
-            changes.push({
-                kind: 'changed',
-                slot,
-                facets: diffSlotFacets(
-                    old.sourceText,
-                    slot.sourceText,
-                    slot.id,
-                    slot.span.start,
-                    resolveParamName,
-                ),
-            });
+            return [{ kind: 'added', slot }];
         }
-    }
-    return { after, before, changes };
+        const { id, sourceText, span } = slot;
+        return old.sourceText === sourceText
+            ? []
+            : [
+                  {
+                      facets: diffSlotFacets(
+                          old.sourceText,
+                          sourceText,
+                          id,
+                          span.start,
+                          resolveParamName,
+                      ),
+                      kind: 'changed',
+                      slot,
+                  },
+              ];
+    });
+    const gone = before.filter((slot) => !pairs.has(slot));
+    return [
+        ...changes,
+        ...gone.map((slot) => ({ kind: 'removed' as const, slot })),
+    ];
 }

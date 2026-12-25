@@ -1,6 +1,7 @@
 import type { ModuleSchema } from '@modular/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import schemasJson from '../../../../crates/modular/schemas.json';
+import { computeLiveBufferVisuals } from '../../../renderer/components/monaco/liveSlotStatus';
 import { createSessionSim, type SessionSim } from './sessionSim';
 
 const schemas = schemasJson as unknown as ModuleSchema[];
@@ -184,4 +185,82 @@ describe('facet attribution across peers', () => {
             );
         },
     );
+});
+
+describe('statements of the same kind', () => {
+    const [ONE, TWO, THREE, FOUR] = [1, 2, 3, 4].map(
+        (n) => `$out($sine(${n}))`,
+    );
+    const BASS = "bass: $saw('c2')";
+
+    /** Each outline in the text, with who holds it. */
+    const outlines = (s: SessionSim) => {
+        const claims = Object.fromEntries(
+            Object.entries(s.claimOwners()).map(([slotId, peerId]) => [
+                slotId,
+                { peerId, slotId },
+            ]),
+        );
+        return computeLiveBufferVisuals(s.docText(), {
+            claims,
+            playing: s.committedSource()!,
+            schemas,
+        }).dirtyFacets.map(({ facetId, ownerPeerId }) => [
+            facetId,
+            ownerPeerId,
+        ]);
+    };
+
+    it('are held by whoever deleted, added or edited them', async () => {
+        const s = await start(['type N = number', ONE, TWO, BASS, THREE]);
+        edit('g1', `${ONE}\n`, '');
+        expect(outlines(s)).toEqual([['call:$out::delete', 'g1']]);
+        edit('g2', BASS, `${FOUR}\n${BASS}`);
+        edit('host', '$sine(3)', '$sine(5)');
+        expect(outlines(s)).toEqual([
+            ['call:$out#1', 'g2'],
+            ['call:$out#2::out.0/sine.freq', 'host'],
+            ['call:$out::delete', 'g1'],
+        ]);
+    });
+
+    it('are held by whoever edited them while others do not parse', async () => {
+        const s = await start([ONE, TWO]);
+        edit('g1', ONE, `${THREE}\n${ONE}`);
+        edit('g2', '$sine(2)', '$sine(5)');
+        edit('g2', '$sine(5))', '$sine(5)');
+        expect(s.claimOwners()).toMatchObject({
+            'call:$out': 'g1',
+            'call:$out#2': 'g2',
+        });
+    });
+
+    it('play with the update of whoever added them, and no other', async () => {
+        const s = await start([ONE, TWO, BASS, THREE]);
+        const five = '$out($sine(5))';
+        edit('g2', BASS, `${FOUR}\n${BASS}`);
+        edit('g1', BASS, `${five}\n${BASS}`);
+        expect((await s.run('g1')).source).toBe(
+            [ONE, TWO, five, BASS, THREE].join('\n'),
+        );
+        expect((await s.run('g2')).source).toBe(s.docText());
+    });
+
+    it('play with the update of whoever edits them before they play', async () => {
+        const s = await start([ONE, TWO]);
+        edit('g1', ONE, `${FOUR}\n${ONE}`);
+        edit('g2', '4', '6');
+        expect(s.claimOwners()).toEqual({ 'call:$out': 'g2' });
+        expect((await s.run('g1')).source).toBe([ONE, TWO].join('\n'));
+        expect((await s.run('g2')).source).toBe(s.docText());
+    });
+
+    it('keep what a control writes in them before they play', async () => {
+        const s = await start([ONE, '', TWO]);
+        const at = ONE.length + 1;
+        s.editAt('g1', at, 0, FOUR);
+        s.hostControlEdit('g2', at + FOUR.length, at + FOUR.length, '.amp(2)');
+        expect((await s.run('g2')).source).toBe([ONE, '', TWO].join('\n'));
+        expect((await s.run('g1')).source).toBe(s.docText());
+    });
 });

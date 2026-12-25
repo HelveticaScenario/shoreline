@@ -3,13 +3,13 @@ import {
     createFacetParamResolver,
     diffSlotFacets,
     LineIndex,
+    pairSlots,
     readPatchTree,
     type DirtyFacetKind,
     type ItemJoint,
     type SourceSpan,
 } from '@shoreline/lang';
 import type { IRange } from 'monaco-editor';
-import { slotTextsOf } from '../../../shared/patchSlots';
 import type {
     BufferSlotClaims,
     SessionPeer,
@@ -88,7 +88,9 @@ export function computeLiveBufferVisuals(
     },
 ): LiveBufferVisuals {
     const { slots } = readPatchTree(source);
-    const played = slotTextsOf(playing);
+    const played = readPatchTree(playing).slots;
+    // The host names what it claims by the same pairs (`ownersOf`).
+    const pairs = pairSlots(played, slots);
     const lines = new LineIndex(source);
     const paramResolver =
         schemas.length > 0 ? createFacetParamResolver(schemas) : undefined;
@@ -99,7 +101,7 @@ export function computeLiveBufferVisuals(
             return [];
         }
         const { id: slotId, sourceText, span: statement } = slot;
-        const committedText = played.get(slotId);
+        const committedText = pairs.get(slot)?.sourceText;
         if (committedText === undefined) {
             const added = {
                 committedSpan: null,
@@ -125,9 +127,11 @@ export function computeLiveBufferVisuals(
             return visualOf({ ...facet, span }, { statement });
         });
     });
-    const removed = removedSlots(played, {
+    const running = played.filter(({ kind }) => kind !== 'type');
+    const removed = removedSlots(running, {
         caretLine,
         lineIndex: lines,
+        pairs,
         shownAt,
         slots,
         source,

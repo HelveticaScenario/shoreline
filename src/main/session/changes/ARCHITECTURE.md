@@ -95,7 +95,9 @@ divide edits badly but cannot break the rules above:
 - **Whether an update can play.** `needs.ts` refuses one whose own code does not
   parse, and finds the changes of others that it makes no sense without.
   Nothing of anyone else's plays but what the sender was shown and agreed to.
-- **What is outlined.** `owners.ts` says who holds each part of a statement.
+- **What is outlined.** `owners.ts` says who holds each part of a statement. It
+  tells which statement is which with `pairSlots` (`src/lang/pairing.ts`), as the
+  editor's outlines do, so both mean the same one by an ID.
 - **What a control changed.** `moments.ts` works out the moves from the
   statements that play. It also holds the buffer as it was when each update was
   asked for, and types what came after on top once it lands. `backlog.ts` keeps

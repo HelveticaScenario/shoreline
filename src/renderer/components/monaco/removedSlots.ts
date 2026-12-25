@@ -1,5 +1,6 @@
 import {
     makeFacetId,
+    slotKeyOf,
     type DirtySlotFacet,
     type LineIndex,
     type PatchSlotNode,
@@ -20,6 +21,8 @@ export interface RemovedSlot {
 interface LiveText {
     source: string;
     slots: readonly PatchSlotNode[];
+    /** Its statements and those that play, each by the other. */
+    pairs: ReadonlyMap<PatchSlotNode, PatchSlotNode>;
     lineIndex: LineIndex;
     /** The 1-based line of the caret, if it is in this text. */
     caretLine: number | null;
@@ -36,7 +39,7 @@ interface CodeLines {
 function labelOf(slotId: string): string {
     return slotId.startsWith('stmt:')
         ? 'statement'
-        : slotId.slice(slotId.indexOf(':') + 1).replace(/#\d+$/, '');
+        : slotKeyOf(slotId).slice(slotId.indexOf(':') + 1);
 }
 
 /** Where every line of `code` is commented out in `source`. */
@@ -60,27 +63,27 @@ function commentOf(code: string, source: string): SourceSpan | null {
 }
 
 /**
- * How many lines are above the place of `id`, given the lines of each slot. One
- * that is shown stays where it is while that is between the statements it was
- * between, as moving it could move the line being typed on. Any other goes
- * right after whatever comes before the next statement that still plays, but
- * below a caret between the two. While code there does not parse it gets no
- * place, as that code may yet turn out to be the statement.
+ * How many lines are above the place of statement `at` of those that play,
+ * given the lines of each statement of the text. One that is shown stays where
+ * it is while that is between the statements it was between, as moving it could
+ * move the line being typed on. Any other goes right after whatever comes
+ * before the next statement that still plays, but below a caret between the
+ * two. While code there does not parse it gets no place, as that code may yet
+ * turn out to be the statement.
  */
 function placeOf(
-    id: string,
-    committedIds: readonly string[],
+    at: number,
+    played: readonly PatchSlotNode[],
     code: readonly CodeLines[],
-    { caretLine, lineIndex, shownAt, slots, source }: LiveText,
+    { caretLine, lineIndex, pairs, shownAt, slots, source }: LiveText,
 ): number | null {
-    const at = committedIds.indexOf(id);
-    const indexOf = (ids: readonly string[]) =>
-        ids
-            .map((other) => slots.findIndex((slot) => slot.id === other))
-            .find((index) => index !== -1);
-    const next = indexOf(committedIds.slice(at + 1)) ?? slots.length;
-    const previous = indexOf(committedIds.slice(0, at).toReversed()) ?? -1;
-    const shown = shownAt.get(id);
+    const indexOf = (others: readonly PatchSlotNode[]) => {
+        const kept = others.find((slot) => pairs.has(slot));
+        return kept && slots.indexOf(pairs.get(kept)!);
+    };
+    const next = indexOf(played.slice(at + 1)) ?? slots.length;
+    const previous = indexOf(played.slice(0, at).toReversed()) ?? -1;
+    const shown = shownAt.get(played[at].id);
     const around = slots.slice(Math.max(0, Math.min(previous, next)), next);
     if (around.some(({ broken }) => broken)) {
         return shown ?? null;
@@ -106,25 +109,24 @@ function placeOf(
         : place;
 }
 
-/** The statements of `committed` that are not in the text, in their order. */
+/** The statements of `played` that are not in the text, in their order. */
 export function removedSlots(
-    committed: ReadonlyMap<string, string>,
+    played: readonly PatchSlotNode[],
     text: LiveText,
 ): RemovedSlot[] {
-    const live = new Set(text.slots.map(({ id }) => id));
     const lineOf = (offset: number) =>
         text.lineIndex.positionAt(offset).line + 1;
     const code = text.slots.map(({ sourceText, span: { start } }) => ({
         first: lineOf(start),
         last: lineOf(start + sourceText.trimEnd().length),
     }));
-    const ids = [...committed.keys()];
-    return [...committed].flatMap(([slotId, committedText]) => {
-        if (live.has(slotId)) {
+    return played.flatMap((slot, at) => {
+        if (text.pairs.has(slot)) {
             return [];
         }
+        const { id: slotId, sourceText: committedText } = slot;
         const comment = commentOf(committedText, text.source);
-        const afterLine = comment ? null : placeOf(slotId, ids, code, text);
+        const afterLine = comment ? null : placeOf(at, played, code, text);
         if (!comment && afterLine === null) {
             return [];
         }

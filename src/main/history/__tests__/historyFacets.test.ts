@@ -70,6 +70,13 @@ describe('summarizeFacets', () => {
         ]);
     });
 
+    it('tells a repeated statement from the others of its kind', () => {
+        const [one, two] = ['console.log(1)', 'console.log(2)'];
+        const both = `${one}\n${two}`;
+        expect(summarizeFacets(both, two)).toEqual(['−call:console.log']);
+        expect(summarizeFacets(two, both)).toEqual(['+call:console.log']);
+    });
+
     it('leaves out type declarations', () => {
         const before = 'type Note = string\na: $sine(440)';
         const after = 'type Note = number\na: $sine(440)';

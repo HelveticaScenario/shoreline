@@ -46,21 +46,14 @@ export function summarizeFacets(
     src: string,
     resolveParamName?: FacetParamResolver,
 ): string[] {
-    const { after, before, changes } = slotChanges(
-        parentSrc ?? '',
-        src,
-        resolveParamName,
+    const entries = slotChanges(parentSrc ?? '', src, resolveParamName).flatMap(
+        (change) =>
+            change.kind === 'changed'
+                ? changedEntries(change)
+                : [
+                      `${change.kind === 'added' ? '+' : '−'}${slotNameOf(change.slot)}`,
+                  ],
     );
-    const entries = [
-        ...changes.flatMap((change) =>
-            change.kind === 'added'
-                ? [`+${slotNameOf(change.slot)}`]
-                : changedEntries(change),
-        ),
-        ...before
-            .filter((slot) => !after.has(slot.id))
-            .map((slot) => `−${slotNameOf(slot)}`),
-    ];
     const distinct = [...new Set(entries)];
     return distinct.length > MAX_ENTRIES
         ? [

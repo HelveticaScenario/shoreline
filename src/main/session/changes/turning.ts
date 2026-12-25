@@ -1,4 +1,4 @@
-import { type FacetParamResolver, hunksOf } from '@shoreline/lang';
+import { type FacetParamResolver, hunksOf, pairSlots } from '@shoreline/lang';
 import { NOBODY, type State, type TextEdit, textOf, turn } from './changes';
 import type { Written } from './backlog';
 import { readPatch } from './patches';
@@ -87,12 +87,13 @@ function placeOf(state: State, made: TextEdit): Place | undefined {
     if (waiting || word) {
         return waiting ?? word;
     }
-    const played = readPatch(state.playing).tree.byId;
-    const isNew = readPatch(textOf(state)).tree.slots.some(
-        ({ id, sourceText, span: { start } }) =>
-            !played.has(id) &&
-            start < made.start &&
-            made.start <= start + sourceText.trimEnd().length,
+    const { slots } = readPatch(textOf(state)).tree;
+    const pairs = pairSlots(readPatch(state.playing).tree.slots, slots);
+    const isNew = slots.some(
+        (slot) =>
+            !pairs.has(slot) &&
+            slot.span.start < made.start &&
+            made.start <= slot.span.start + slot.sourceText.trimEnd().length,
     );
     return isNew ? held.find(({ change }) => change.text !== '') : undefined;
 }
