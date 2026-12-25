@@ -11,13 +11,12 @@ const NOTES = ["'c2'", "'d2'", "'e3'"] as const;
 
 const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 150);
 const SEED_ENV = process.env.SHORELINE_FUZZ_SEED ?? '20261220';
+const PATH = process.env.SHORELINE_FUZZ_PATH;
 
 interface Deletion {
     by: string;
     /** How many steps of theirs it took. */
     steps: number;
-    /** Whether nothing was left of its line. */
-    tookLine: boolean;
     /** Whether undoing what they did last still undoes it. */
     isUndoable: boolean;
 }
@@ -30,8 +29,6 @@ interface Track {
     owner: string | null;
     /** How it was before it was last deleted. */
     deletion: (Pick<Track, 'committed' | 'live' | 'owner'> & Deletion) | null;
-    /** Whether the line that it is on plays, though it may play empty. */
-    linePlays: boolean;
     /** Who left it with a syntax error, which only they fix. */
     breaker: string | null;
     /**
@@ -86,7 +83,6 @@ class Session {
                 breaker: null,
                 committed: live,
                 deletion: null,
-                linePlays: live !== null,
                 live,
                 mover: null,
                 owner: null,
@@ -188,7 +184,6 @@ class Session {
             } else if (kind === 'add' && (!isGone || track.owner === peer)) {
                 this.forgetDeletionsBy(peer);
                 track.deletion = null;
-                track.linePlays = false;
                 this.forgetDeletionsAfter(
                     this.order.findLast((n) => this.tracks.get(n)!.live),
                 );
@@ -221,7 +216,6 @@ class Session {
                 live: track.live,
                 owner: track.owner,
                 steps: (end - from) / size,
-                tookLine: from < at,
             };
             while (end > from) {
                 end -= size;
@@ -251,15 +245,6 @@ class Session {
             return;
         }
         for (const track of this.tracks.values()) {
-            const { deletion } = track;
-            if (track.live === null && deletion?.by === peer) {
-                if (track.linePlays === deletion.tookLine) {
-                    // Its line plays or stops playing, so putting it back is
-                    // another edit.
-                    deletion.owner = null;
-                }
-                track.linePlays = !deletion.tookLine;
-            }
             const isHeld = track.mover && track.mover !== peer;
             if (
                 !track.breaker &&
@@ -267,7 +252,6 @@ class Session {
                 (!track.owner || track.owner === peer)
             ) {
                 track.committed = track.live;
-                track.linePlays ||= track.live !== null;
                 track.mover = null;
                 track.owner = null;
             }
@@ -343,6 +327,7 @@ describe('tracks added, deleted, broken and edited during a run', () => {
             {
                 numRuns: NUM_RUNS,
                 ...(SEED_ENV === 'random' ? {} : { seed: Number(SEED_ENV) }),
+                ...(PATH ? { endOnFailure: true, path: PATH } : {}),
             },
         );
     }, 600_000);

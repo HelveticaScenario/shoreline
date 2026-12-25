@@ -190,6 +190,26 @@ describe('who owns an edit', () => {
         expect(await plays('g1')).toEqual(["bass: $saw('d2')", LEAD]);
     });
 
+    it('leaves what a performer deletes and puts back with them, whoever typed the like elsewhere', async () => {
+        await start("a: $saw('c2')", "b: $saw('c2')");
+        edit('g1', "a: $saw('c2')", "a: $saw('d2')");
+        edit('host', "b: $saw('c2')", "b: $saw('d2')");
+        edit('g1', "b: $saw('d2')", "b: $saw('c2')");
+        edit('g1', "a: $saw('d2')", '');
+        sim.peer('g1').undo.undo();
+        expect(sim.claimOwners()).toEqual({ 'track:a::saw.freq': 'g1' });
+    });
+
+    it('gives a new track back once its deletion is undone, also after an update', async () => {
+        await start(BASS);
+        edit('host', BASS, `${BASS}\n${LEAD}`);
+        edit('g1', "'e4'", "'g4'");
+        edit('host', LEAD.replace("'e4'", "'g4'"), '');
+        await sim.run('host');
+        sim.peer('host').undo.undo();
+        expect(sim.claimOwners()).toEqual({ 'track:lead': 'g1' });
+    });
+
     it('puts back what one performer deleted beside what another did', async () => {
         await start(BASS, LEAD, PAD);
         edit('g1', `\n${PAD}`, '');

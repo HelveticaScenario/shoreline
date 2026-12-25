@@ -78,8 +78,9 @@ function overlap(text: string, next: string): number {
 /**
  * `state` with changes `i` up to `j`, and the `lead` characters before them that
  * play, told as `was` and what their author added or deleted before and after
- * it. Left as it is where any of them is more than one of these, or their author
- * typed what `was` did, unless `isTakenOut`: they deleted what someone added to it.
+ * it. Left as it is where they are both, as code that plays is told as moved
+ * past `was` then, or where their author typed what `was` did, unless
+ * `isTakenOut`: they deleted what someone added to it.
  */
 function toldAs(
     state: State,
@@ -132,9 +133,9 @@ function toldAs(
         } else {
             isBack = hasMore && !isTyped(at, end);
         }
-        const isMixed = added.some(
-            (each) => each.from < each.to && each.text !== '',
-        );
+        const isMixed =
+            added.some((each) => each.from < each.to) &&
+            added.some((each) => each.text !== '');
         if (!isBack || isMixed) {
             continue;
         }
