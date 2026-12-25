@@ -1029,13 +1029,16 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     await window
                         .getByRole('button', { name: 'History' })
                         .click();
-                    await expect(window.locator('.history-row')).toHaveCount(2);
+                    await expect(window.locator('.history-row')).toHaveCount(
+                        2,
+                        { timeout: 20_000 },
+                    );
                 }
                 await play(guest, "bass: $saw('c3')\nlead: $sine('c5')\n");
 
                 for (const { window } of [host, guest]) {
                     const rows = window.locator('.history-row');
-                    await expect(rows).toHaveCount(3);
+                    await expect(rows).toHaveCount(3, { timeout: 20_000 });
                     await expect(rows.nth(0)).toContainText('+lead');
                     const names = await rows
                         .locator('.history-row-by')

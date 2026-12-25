@@ -20,6 +20,10 @@ async function bufferText(window: Page): Promise<string> {
     return window.evaluate(() => window.__TEST_API__!.getEditorValue());
 }
 
+/**
+ * Plays the buffer and waits until it is heard. The history has only what was,
+ * and an output that stops responding takes seconds to be opened again.
+ */
 async function run(window: Page): Promise<void> {
     await window.evaluate(() => window.__TEST_API__!.executePatch());
     expect(
@@ -27,6 +31,19 @@ async function run(window: Page): Promise<void> {
             () => window.__TEST_API__!.getLastPatchResult()?.errors ?? [],
         ),
     ).toEqual([]);
+    await expect
+        .poll(
+            () =>
+                window.evaluate(async () => {
+                    const { lastAppliedUpdateId } =
+                        await window.electronAPI.synthesizer.getTransportState();
+                    const { updateId } =
+                        window.__TEST_API__!.getLastPatchResult()!;
+                    return lastAppliedUpdateId >= updateId!;
+                }),
+            { timeout: 20_000 },
+        )
+        .toBe(true);
 }
 
 async function save(window: Page): Promise<void> {
@@ -226,16 +243,6 @@ test('a run just before the window closes is kept', async ({
         .toBe(true);
     await setBuffer(window, SECOND);
     await run(window);
-    await expect
-        .poll(() =>
-            window.evaluate(async () => {
-                const { lastAppliedUpdateId } =
-                    await window.electronAPI.synthesizer.getTransportState();
-                const { updateId } = window.__TEST_API__!.getLastPatchResult()!;
-                return lastAppliedUpdateId >= updateId!;
-            }),
-        )
-        .toBe(true);
 
     const closed = electronApp.waitForEvent('close');
     await electronApp.evaluate(({ BrowserWindow }) => {
