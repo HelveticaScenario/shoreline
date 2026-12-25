@@ -210,6 +210,18 @@ describe('hosting while the engine plays', () => {
         expect(guest.syncs[0].bytesTotal).toBe(SAMPLE.byteLength);
     });
 
+    it('holds what the host has yet to play as theirs from the start', async () => {
+        const h = await hostPlaying(() => playingPatch(), {
+            path: 'main.sl',
+            sourceId: 'buffer-1',
+        });
+        const { claims, selfId } = h.manager.getSnapshot();
+        expect(selfId).not.toBeNull();
+        expect(claims).toMatchObject({
+            'main.sl': { 'track:bass::saw.0': { peerId: selfId } },
+        });
+    });
+
     it('hands a joining guest the controls the host changed since its last run', async () => {
         const ran =
             "const cut = $slider('cut', 500, 100, 2000)\n" +

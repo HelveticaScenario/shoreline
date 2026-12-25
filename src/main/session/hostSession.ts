@@ -313,6 +313,7 @@ export class HostSession implements HostRpcTarget {
         );
         if (adopted) {
             this.playback.adopt(adopted);
+            this.slotClaims.syncPlaying(adopted.bufferPath);
         }
 
         void this.assetStore

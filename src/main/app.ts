@@ -727,12 +727,9 @@ function sendDeviceNotice(notice: AudioDeviceNotice, disconnected = false) {
 // The saved config is left alone: it holds the settings asked for, which the
 // next launch opens and a move falls back to where its device allows them.
 setInterval(() => {
-    const polled = pollAudioDevices(synth, appliedPatch, patchRuns);
+    const polled = pollAudioDevices(synth, forgetPlaying, patchRuns);
     if (!polled) {
         return;
-    }
-    if (polled.engineReset) {
-        cvSent.values.clear();
     }
     const notice = audioDeviceNotice(polled.report, polled.stoppedPlayback);
     console.log('Audio devices:', notice.message);
@@ -769,6 +766,15 @@ const appliedPatch = new AppliedPatchState();
 /** Each patch update submitted to the engine, and what it plays. */
 const submittedRuns = new SubmittedRuns();
 const playedRuns = new PlayedRuns(submittedRuns, synth);
+
+/** Forgets what was sent to the engine, which holds none of it any more. */
+function forgetPlaying(): void {
+    playedRuns.clear(() => {
+        appliedPatch.clear();
+        submittedRuns.clear();
+    });
+    cvSent.values.clear();
+}
 
 /** Each patch's history of what it played. */
 const histories = createHistoryWiring({
@@ -1343,11 +1349,9 @@ registerIPCHandler('SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE', (rate: number) => {
 registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
     discardPreparedSessionPatch();
-    playedRuns.clear(() => {
-        synth.stop();
-        appliedPatch.clear();
-        submittedRuns.clear();
-    });
+    playedRuns.check();
+    synth.stop();
+    forgetPlaying();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1422,7 +1426,7 @@ registerIPCHandler('SYNTH_IS_AUDIO_THREAD_PANICKED', () =>
 
 registerIPCHandler('SYNTH_RESTART_AUDIO', () => {
     synth.restartAudio();
-    cvSent.values.clear();
+    forgetPlaying();
 });
 
 registerIPCHandler('SYNTH_PANIC_LOG_DIR', () => synth.panicLogDir());
@@ -1470,11 +1474,7 @@ registerIPCHandler(
         // A new sample rate or buffer size starts an empty engine; otherwise
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
-            playedRuns.clear(() => {
-                appliedPatch.clear();
-                submittedRuns.clear();
-            });
-            cvSent.values.clear();
+            forgetPlaying();
         }
         const state = synth.getCurrentAudioState();
         const notice = appliedSettingsNotice(

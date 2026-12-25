@@ -2,9 +2,8 @@ import type { LiveDirtyFacetVisual } from './liveSlotStatus';
 
 /**
  * Whose edit a highlight marks, which sets its color. `unclaimed` is one in
- * shared code that the host has yet to say whose it is: for a moment after it
- * is typed, and longer for what was unplayed when the session began. What
- * differs from an update in the history is no one's either.
+ * shared code just typed, until the host says whose it is. What differs from an
+ * update in the history is no one's either.
  */
 export type DirtyHighlightGroup = 'self' | 'other' | 'orphaned' | 'unclaimed';
 
