@@ -1,5 +1,6 @@
 import { useState, type Dispatch } from 'react';
 import electronAPI from '../../electronAPI';
+import { isSharedFile } from '../../session/sessionBridge';
 import type { EditorBuffer } from '../../types/editor';
 import { fsError } from '../../utils/errorUtils';
 import { resolveFileTarget } from '../bufferList';
@@ -16,14 +17,15 @@ interface UseFileRenameDeleteParams {
     viewStates: EditorViewStates;
 }
 
-/** The path `filePath` takes when the file or folder `oldPath` moves to `newPath`. */
-const movedPath = (filePath: string, oldPath: string, newPath: string) => {
-    if (filePath === oldPath) return newPath;
-    const rest = filePath.slice(oldPath.length);
-    return rest.startsWith('/') || rest.startsWith('\\')
-        ? newPath + rest
-        : undefined;
-};
+/** A rename in progress: the entry's absolute path, and whether the workspace
+ *  tree or the open editors list shows its name field. */
+export interface RenamingEntry {
+    path: string;
+    inTree: boolean;
+}
+
+/** Told the absolute paths of an entry whose buffers follow it. */
+type OnCarried = (oldPath: string, newPath: string) => void;
 
 /** Renaming, moving and deleting files on disk, carrying their open buffers along. */
 export function useFileRenameDelete({
@@ -34,7 +36,7 @@ export function useFileRenameDelete({
     refreshFileTree,
     viewStates,
 }: UseFileRenameDeleteParams) {
-    const [renamingPath, setRenamingPath] = useState<string | null>(null);
+    const [renaming, setRenaming] = useState<RenamingEntry | null>(null);
 
     const fileTarget = (targetIdOrPath: string | undefined) =>
         resolveFileTarget(
@@ -44,15 +46,51 @@ export function useFileRenameDelete({
             targetIdOrPath,
         );
 
-    const renameFile = async (targetIdOrPath?: string) => {
-        const filePath = fileTarget(targetIdOrPath);
-        if (filePath) {
-            setRenamingPath(filePath);
+    /** Shows the name field of a file or folder, in the workspace tree when
+     *  `inTree` is set. */
+    const renameFile = async (targetIdOrPath?: string, inTree = false) => {
+        const path = fileTarget(targetIdOrPath);
+        if (path) {
+            setRenaming({ inTree, path });
         }
     };
 
-    const handleRenameCommit = async (oldPath: string, newName: string) => {
-        setRenamingPath(null);
+    const cancelRename = () => setRenaming(null);
+
+    /**
+     * Points the buffers and view states of `oldPath`, or of any file inside
+     * it, at `newPath`. An unsaved buffer left open on a path something moves
+     * onto stays open as an untitled one if `keepReplaced` is set.
+     */
+    const applyPathRenamed = (
+        oldPath: string,
+        newPath: string,
+        keepReplaced: boolean,
+    ) => {
+        viewStates.move(oldPath, newPath);
+        dispatch({ keepReplaced, newPath, oldPath, type: 'pathRenamed' });
+    };
+
+    /** Carries the buffers of an entry just moved on disk, unless the session
+     *  did the move: its own notice carries them in every window. */
+    const carryBuffers = (
+        oldPath: string,
+        newPath: string,
+        onCarried: OnCarried | undefined,
+    ) => {
+        if (isSharedFile(oldPath) && isSharedFile(newPath)) {
+            return;
+        }
+        onCarried?.(oldPath, newPath);
+        applyPathRenamed(oldPath, newPath, true);
+    };
+
+    const handleRenameCommit = async (
+        oldPath: string,
+        newName: string,
+        onCarried?: OnCarried,
+    ) => {
+        setRenaming(null);
         const newPath = renamedFilePath(oldPath, newName);
         if (!newPath) {
             return;
@@ -66,45 +104,25 @@ export function useFileRenameDelete({
             throw fsError(result, 'Failed to rename file');
         }
 
-        carryBuffers(oldPath, newPath);
+        carryBuffers(oldPath, newPath, onCarried);
         await refreshFileTree();
     };
 
     /** Moves the workspace-relative entry `fromPath` to `toPath`. */
-    const moveEntry = async (fromPath: string, toPath: string) => {
-        const result = await electronAPI.filesystem.moveFile(fromPath, toPath);
+    const moveEntry = async (
+        fromPath: string,
+        toPath: string,
+        onCarried?: OnCarried,
+    ) => {
+        const oldPath = toAbsoluteWorkspacePath(workspaceRoot, fromPath);
+        const newPath = toAbsoluteWorkspacePath(workspaceRoot, toPath);
+        const result = await electronAPI.filesystem.moveFile(oldPath, newPath);
         if (!result.success) {
             throw fsError(result, 'Failed to move file');
         }
 
-        carryBuffers(
-            toAbsoluteWorkspacePath(workspaceRoot, fromPath),
-            toAbsoluteWorkspacePath(workspaceRoot, toPath),
-        );
+        carryBuffers(oldPath, newPath, onCarried);
         await refreshFileTree();
-    };
-
-    /**
-     * Points the buffers of `oldPath`, or of any file under it, at `newPath`.
-     * The view state of `oldPath` itself moves even while it has no buffer,
-     * so a closed file reopens where it was left.
-     */
-    const carryBuffers = (oldPath: string, newPath: string) => {
-        viewStates.move(oldPath, newPath);
-        for (const buffer of buffers) {
-            if (buffer.kind !== 'file') continue;
-            const moved = movedPath(buffer.filePath, oldPath, newPath);
-            if (moved) {
-                if (moved !== newPath) {
-                    viewStates.move(buffer.filePath, moved);
-                }
-                dispatch({
-                    newPath: moved,
-                    oldPath: buffer.filePath,
-                    type: 'renameFile',
-                });
-            }
-        }
     };
 
     const deleteFile = async (targetIdOrPath?: string) => {
@@ -127,11 +145,12 @@ export function useFileRenameDelete({
     };
 
     return {
+        applyPathRenamed,
+        cancelRename,
         deleteFile,
         handleRenameCommit,
         moveEntry,
         renameFile,
-        renamingPath,
-        setRenamingPath,
+        renaming,
     };
 }

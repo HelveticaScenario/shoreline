@@ -1,5 +1,7 @@
 import {
     fromSessionRelativePath,
+    isSessionUntitledPath,
+    normalizeSessionRelPath,
     toSessionRelativePath,
 } from '../../shared/sessionPaths';
 import type {
@@ -137,6 +139,21 @@ export function toSessionBufferPath(
     filePath: string | null | undefined,
 ): string | null {
     return toSessionRelativePath(state.snapshot.workspaceRoot, filePath);
+}
+
+/** Whether the session this window is in shares `filePath`, so that the
+ *  session renames and moves it. */
+export function isSharedFile(filePath: string): boolean {
+    const relative = activeSessionBufferPath(filePath);
+    if (relative === null || isSessionUntitledPath(relative)) {
+        return false;
+    }
+    try {
+        normalizeSessionRelPath(relative);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 export function modelUriToSessionBufferPath(

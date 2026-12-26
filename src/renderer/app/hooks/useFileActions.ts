@@ -15,12 +15,16 @@ export function useFileActions({
     files,
     chooseWorkspace,
     ensureKeybindingsFile,
+    onPathRenamed,
     showError,
 }: {
     files: Buffers;
     chooseWorkspace: () => Promise<void>;
     /** Resolves to the keybindings file's path, creating the file if needed. */
     ensureKeybindingsFile: () => Promise<string>;
+    /** Called as the buffers of a renamed or moved entry follow it, with its
+     *  absolute paths. */
+    onPathRenamed: (oldPath: string, newPath: string) => void;
     showError: (message: string) => void;
 }) {
     /** Run `action`, reporting a failure as `fallback` when the error has
@@ -38,8 +42,11 @@ export function useFileActions({
 
     const save = (id?: string) =>
         guarded(() => files.saveFile(id), 'Failed to save file');
-    const rename = (target?: string) =>
-        guarded(() => files.renameFile(target), 'Failed to rename file');
+    const rename = (target?: string, inTree?: boolean) =>
+        guarded(
+            () => files.renameFile(target, inTree),
+            'Failed to rename file',
+        );
     const remove = (target?: string) =>
         guarded(() => files.deleteFile(target), 'Failed to delete file');
 
@@ -53,12 +60,15 @@ export function useFileActions({
 
     const commitRename = (oldPath: string, newName: string) =>
         guarded(
-            () => files.handleRenameCommit(oldPath, newName),
+            () => files.handleRenameCommit(oldPath, newName, onPathRenamed),
             'Failed to rename file',
         );
 
     const move = (fromPath: string, toPath: string) =>
-        guarded(() => files.moveEntry(fromPath, toPath), 'Failed to move file');
+        guarded(
+            () => files.moveEntry(fromPath, toPath, onPathRenamed),
+            'Failed to move file',
+        );
 
     /** Open the keybindings file as a buffer; saving it reloads the keymap. */
     const openKeybindings = () =>
@@ -130,7 +140,10 @@ export function useFileActions({
                     void save(action.bufferId);
                     break;
                 case 'rename':
-                    void rename(action.path || action.bufferId);
+                    void rename(
+                        action.path || action.bufferId,
+                        action.isWorkspaceFile,
+                    );
                     break;
                 case 'delete':
                     void remove(action.path || action.bufferId);

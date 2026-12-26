@@ -106,39 +106,6 @@ export async function writeDiskFromEditor(
     }
 }
 
-/** Rename a workspace file or folder, falling back to copy+remove on `EXDEV`. */
-export async function renameWorkspacePath(
-    absOld: string,
-    absNew: string,
-): Promise<void> {
-    if (fs.existsSync(absNew)) {
-        const oldStat = await fsp.stat(absOld);
-        const newStat = await fsp.stat(absNew);
-        const sameInode =
-            oldStat.ino !== 0 &&
-            oldStat.ino === newStat.ino &&
-            oldStat.dev === newStat.dev;
-        if (!sameInode) {
-            throw new Error(
-                `Destination already exists: ${path.basename(absNew)}`,
-            );
-        }
-    }
-    await fsp.mkdir(path.dirname(absNew), { recursive: true });
-    try {
-        await fsp.rename(absOld, absNew);
-    } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code !== 'EXDEV') {
-            throw err;
-        }
-        await fsp.cp(absOld, absNew, {
-            recursive: true,
-            verbatimSymlinks: true,
-        });
-        await fsp.rm(absOld, { force: true, recursive: true });
-    }
-}
-
 /** Delete or move a workspace path to the OS trash. */
 export async function deleteWorkspacePath(
     absPath: string,

@@ -42,6 +42,12 @@ describe('renamedFilePath', () => {
             '/w/songs/new.mjs',
         );
         expect(renamedFilePath('C:\\w\\old.sl', 'new')).toBe('C:\\w\\new.sl');
+        expect(renamedFilePath('C:\\w/songs\\old.sl', 'new')).toBe(
+            'C:\\w/songs\\new.sl',
+        );
+        expect(renamedFilePath('C:\\w\\songs/old.sl', 'new')).toBe(
+            'C:\\w\\songs/new.sl',
+        );
     });
 
     test('an empty or unchanged name renames nothing', () => {

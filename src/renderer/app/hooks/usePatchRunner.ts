@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { QueuedTrigger } from '@modular/core';
 import type { editor } from 'monaco-editor';
 import type {
@@ -30,6 +30,7 @@ import {
     buildPatchUi,
     disposePatchUi,
     releaseRunningPatchUi,
+    withPathMoved,
 } from '../patchUi';
 import {
     type PendingSlotRun,
@@ -39,6 +40,7 @@ import {
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
+import { remapPath } from '../remapPath';
 import { runActivity } from '../runActivity';
 import { type RunBuffer, saveRunBuffers } from '../runBuffers';
 import type { PatchErrors } from './usePatchErrors';
@@ -47,6 +49,17 @@ import type { PatchErrors } from './usePatchErrors';
 type RunningBuffer = { [Field in keyof RunBuffer]: RunBuffer[Field] | null };
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
+
+/** `running` once `oldPath`, its buffer's file or a folder holding it, moves to
+ *  `newPath`. */
+const withBufferMoved = (
+    running: RunningBuffer,
+    oldPath: string,
+    newPath: string,
+): RunningBuffer => ({
+    bufferId: running.bufferId && remapPath(running.bufferId, oldPath, newPath),
+    sourceId: running.sourceId && remapPath(running.sourceId, oldPath, newPath),
+});
 
 /** What a patch that was already playing changed. */
 const NO_CHANGES: PatchUpdateDiff = {
@@ -203,10 +216,39 @@ export function usePatchRunner({
 
     if (patchUi.sourceId !== null) {
         const shownBuf = buffers.find((b) => b.id === patchUi.sourceId);
-        if (shownBuf && getBufferId(shownBuf) !== shownBufferId) {
-            setShownBufferId(getBufferId(shownBuf));
+        const bufferId = shownBuf && getBufferId(shownBuf);
+        if (bufferId && bufferId !== shownBufferId) {
+            setShownBufferId(bufferId);
+            if (shownBufferId !== null) {
+                setPatchUi(withPathMoved(patchUi, shownBufferId, bufferId));
+            }
         }
     }
+
+    /** Point the queued update, if any, at the path its buffer moved to. */
+    const movePending = (oldPath: string, newPath: string) => {
+        const pending = pendingRef.current;
+        if (!pending) {
+            return;
+        }
+        const { previousRunning, ui } = pending;
+        pendingRef.current = {
+            ...pending,
+            previousRunning: withBufferMoved(previousRunning, oldPath, newPath),
+            ui: {
+                ...withPathMoved(ui, oldPath, newPath),
+                bufferId: remapPath(ui.bufferId, oldPath, newPath),
+            },
+        };
+    };
+    const movePendingToOpen = useEffectEvent(() => {
+        const ui = pendingRef.current?.ui;
+        const buffer = ui && buffers.find((b) => b.id === ui.sourceId);
+        if (buffer && getBufferId(buffer) !== ui.bufferId) {
+            movePending(ui.bufferId, getBufferId(buffer));
+        }
+    });
+    useEffect(() => movePendingToOpen(), [buffers]);
 
     /** Show `ui`, from a run started when the mixer's track click count
      *  was `clickMark`. */
@@ -575,28 +617,39 @@ export function usePatchRunner({
             buttonDefs: withValue(prev.buttonDefs, moduleId, value),
         }));
 
-    /** Follow a playing untitled buffer when it promotes over an existing open file. */
-    const renameRunningBuffer = (oldBufferId: string, newBufferId: string) => {
-        if (oldBufferId === newBufferId) {
+    /** Follow the playing patch's file when it, or a folder holding it, moves
+     *  from `oldPath` to `newPath`, or its untitled buffer when it is saved,
+     *  which may be over a file that is already open. */
+    const renameRunningBuffer = (oldPath: string, newPath: string) => {
+        if (oldPath === newPath) {
             return;
         }
-        renameSlotRunBuffer(oldBufferId, newBufferId);
-        setShownBufferId((shown) =>
-            shown === oldBufferId ? newBufferId : shown,
+        renameSlotRunBuffer(oldPath, newPath);
+        movePending(oldPath, newPath);
+        setShownBufferId(
+            (shown) => shown && remapPath(shown, oldPath, newPath),
         );
-        const cur = runningRef.current;
-        if (cur.bufferId === oldBufferId || cur.sourceId === oldBufferId) {
-            const target = buffers.find((b) => getBufferId(b) === newBufferId);
-            const nextSourceId = target?.id ?? newBufferId;
-            const prevSourceId = cur.sourceId;
-            setRunning({ bufferId: newBufferId, sourceId: nextSourceId });
-            if (prevSourceId !== null && prevSourceId !== nextSourceId) {
-                setPatchUi((prev) =>
-                    prev.sourceId === prevSourceId
-                        ? { ...prev, sourceId: nextSourceId }
-                        : prev,
-                );
-            }
+        setPatchUi((prev) => withPathMoved(prev, oldPath, newPath));
+
+        const current = runningRef.current;
+        const moved = withBufferMoved(current, oldPath, newPath);
+        if (isUntitledId(oldPath) && moved.bufferId !== current.bufferId) {
+            const target = buffers.find((b) => getBufferId(b) === newPath);
+            moved.sourceId = target?.id ?? newPath;
+        }
+        if (
+            moved.bufferId === current.bufferId &&
+            moved.sourceId === current.sourceId
+        ) {
+            return;
+        }
+        setRunning(moved);
+        if (current.sourceId !== null && moved.sourceId !== current.sourceId) {
+            setPatchUi((prev) =>
+                prev.sourceId === current.sourceId
+                    ? { ...prev, sourceId: moved.sourceId }
+                    : prev,
+            );
         }
     };
 

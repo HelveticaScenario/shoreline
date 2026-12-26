@@ -215,8 +215,8 @@ describe('moving and renaming carry buffers along', () => {
         });
 
         expect(api.filesystem.moveFile).toHaveBeenCalledWith(
-            'songs',
-            'lib/songs',
+            `${WORKSPACE}/songs`,
+            `${WORKSPACE}/lib/songs`,
         );
         expect(filePaths(hookRef.current)).toEqual([
             `${WORKSPACE}/lib/songs/intro.js`,

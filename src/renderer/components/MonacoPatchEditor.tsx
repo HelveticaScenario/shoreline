@@ -21,8 +21,9 @@ import { useEditorContextKeys } from './patchEditor/useEditorContextKeys';
 import { useEditorInstance } from './patchEditor/useEditorInstance';
 import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
+import { useMovedModels } from './patchEditor/useMovedModels';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
-import { PATCH_LANGUAGE } from './monaco/patchLanguage';
+import { bufferLanguage } from './monaco/patchLanguage';
 import { useSessionEditorSync } from '../session/useSessionEditorSync';
 
 export interface PatchEditorProps {
@@ -32,6 +33,9 @@ export interface PatchEditorProps {
     viewStates: EditorViewStates;
     /** Ids of every open buffer; models of buffers not listed are disposed. */
     openFiles: string[];
+    /** The stable id of each buffer of `openFiles`, kept when its path
+     *  changes. */
+    openSourceIds: string[];
     onChange: (value: string) => void;
     /** Called with the editor as it mounts and with null as it goes away (the
      *  last buffer closed), from inside Monaco's own callbacks, so what it
@@ -63,6 +67,7 @@ export function MonacoPatchEditor({
     currentFile,
     viewStates,
     openFiles,
+    openSourceIds,
     onChange,
     onEditorChange,
     scopeViews = NO_SCOPE_VIEWS,
@@ -123,6 +128,7 @@ export function MonacoPatchEditor({
         onRemoteBufferContent,
         openFiles,
     });
+    useMovedModels({ monaco, openFiles, openSourceIds });
     useSlotDiffHighlights({ editor, monaco });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
@@ -147,9 +153,7 @@ export function MonacoPatchEditor({
                 <Editor
                     height="100%"
                     path={formatPath(currentFile)}
-                    language={
-                        currentFile.endsWith('.json') ? 'json' : PATCH_LANGUAGE
-                    }
+                    language={bufferLanguage(currentFile)}
                     theme={MONACO_THEME_ID}
                     defaultValue={value}
                     onChange={handleEditorChange}

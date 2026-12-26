@@ -14,6 +14,7 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
+import { remapPath } from './remapPath';
 
 export interface SlotRunState {
     bufferId: string | null;
@@ -132,17 +133,19 @@ function slotsOf(source: string): readonly PatchSlotNode[] {
     ).slots;
 }
 
+/** Follows a run's buffer to its new id. `oldId` may also be a folder that
+ *  holds the buffer's file. */
 export function renameSlotRunBuffer(oldId: string, newId: string): void {
     if (oldId === newId) {
         return;
     }
     for (const run of pendingRuns) {
-        if (run.bufferId === oldId) {
-            run.bufferId = newId;
-        }
+        run.bufferId = remapPath(run.bufferId, oldId, newId);
     }
-    if (currentState.bufferId === oldId) {
-        currentState = { ...currentState, bufferId: newId };
+    const { bufferId } = currentState;
+    const movedId = bufferId && remapPath(bufferId, oldId, newId);
+    if (movedId !== bufferId) {
+        currentState = { ...currentState, bufferId: movedId };
         notify();
     }
 }

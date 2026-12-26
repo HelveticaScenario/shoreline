@@ -3,6 +3,7 @@ import './FileExplorer.css';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { EditorBuffer } from '../types/editor';
 import { getBufferId, toAbsoluteWorkspacePath } from '../app/buffers';
+import type { RenamingEntry } from '../app/hooks/useFileRenameDelete';
 import electronAPI from '../electronAPI';
 import { bindFileExplorerFocus } from '../keybindings/contextKeyBootstrap';
 import { BufferItem } from './fileExplorer/BufferItem';
@@ -14,7 +15,7 @@ interface FileExplorerProps {
     buffers: EditorBuffer[];
     activeBufferId?: string;
     runningBufferId: string | null;
-    renamingPath: string | null;
+    renaming: RenamingEntry | null;
     formatLabel: (buffer: EditorBuffer) => string;
     onSelectBuffer: (bufferId: string) => void;
     onOpenFile: (relPath: string, options?: { preview?: boolean }) => void;
@@ -65,7 +66,7 @@ export function FileExplorer({
     buffers,
     activeBufferId,
     runningBufferId,
-    renamingPath,
+    renaming,
     formatLabel,
     onSelectBuffer,
     onOpenFile,
@@ -144,7 +145,10 @@ export function FileExplorer({
                                         buffer={buffer}
                                         isActive={bufferId === activeBufferId}
                                         isRunning={bufferId === runningBufferId}
-                                        renamingPath={renamingPath}
+                                        isRenaming={
+                                            renaming?.inTree === false &&
+                                            renaming.path === bufferId
+                                        }
                                         formatLabel={formatLabel}
                                         onSelectBuffer={onSelectBuffer}
                                         onContextMenu={handleBufferContextMenu}
@@ -174,7 +178,9 @@ export function FileExplorer({
                                 workspaceRoot={workspaceRoot}
                                 fileTree={fileTree}
                                 activeFilePath={activeBufferId}
-                                renamingPath={renamingPath}
+                                renamingPath={
+                                    renaming?.inTree ? renaming.path : null
+                                }
                                 onOpenFile={onOpenFile}
                                 onContextMenu={handleTreeContextMenu}
                                 onRenameCommit={onRenameCommit}

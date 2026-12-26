@@ -166,6 +166,34 @@ test.describe('workspace tree', () => {
         ).toHaveCount(1);
     });
 
+    test('a moved file keeps its undo history', async ({ window }) => {
+        await row(window, 'loose.js').dblclick();
+        await window.locator('.monaco-editor .view-lines').first().click();
+        await window.keyboard.type('x');
+        const text = () =>
+            window.evaluate(() => window.__TEST_API__!.getEditorValue());
+        await expect.poll(text).toContain('x');
+
+        await dragOnto(window, row(window, 'loose.js'), row(window, 'songs'));
+        await expect(row(window, 'loose.js')).toHaveClass(/\bactive\b/);
+        expect(await text()).toContain('x');
+
+        await window.locator('.monaco-editor .view-lines').first().click();
+        await window.keyboard.press('ControlOrMeta+z');
+        await expect.poll(text).toBe('// loose\n');
+    });
+
+    test('Tab leaves the tree', async ({ window }) => {
+        await row(window, 'songs').click();
+        const inTree = () =>
+            window.evaluate(
+                () => document.activeElement?.closest('[role="tree"]') != null,
+            );
+        await expect.poll(inTree).toBe(true);
+        await window.keyboard.press('Tab');
+        await expect.poll(inTree).toBe(false);
+    });
+
     test('a drag held with Alt still moves', async ({
         electronApp,
         window,

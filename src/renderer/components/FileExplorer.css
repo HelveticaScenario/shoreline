@@ -26,6 +26,7 @@
 }
 
 .file-list-section {
+    min-height: 0;
     display: flex;
     flex-direction: column;
 }
@@ -258,7 +259,7 @@
 }
 
 .workspace-tree-list:focus-within .tree-entry.focused {
-    outline: 1px solid var(--accent-muted);
+    outline: 1px solid var(--focus-ring);
     outline-offset: -1px;
 }
 
@@ -266,6 +267,7 @@
     opacity: 0.5;
 }
 
+.workspace-tree.drop-target,
 .tree-entry.drop-target {
     background: var(--bg-active);
 }

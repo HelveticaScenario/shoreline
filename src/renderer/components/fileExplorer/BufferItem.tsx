@@ -8,7 +8,8 @@ interface BufferItemProps {
     buffer: EditorBuffer;
     isActive: boolean;
     isRunning: boolean;
-    renamingPath: string | null;
+    /** Whether this row shows its name as a field to rename it. */
+    isRenaming: boolean;
     formatLabel: (buffer: EditorBuffer) => string;
     onSelectBuffer: (id: string) => void;
     onContextMenu: (e: MouseEvent, buffer: EditorBuffer) => void;
@@ -23,7 +24,7 @@ export function BufferItem({
     buffer,
     isActive,
     isRunning,
-    renamingPath,
+    isRenaming,
     formatLabel,
     onSelectBuffer,
     onContextMenu,
@@ -34,9 +35,7 @@ export function BufferItem({
 }: BufferItemProps) {
     const bufferId = getBufferId(buffer);
     const renamingFilePath =
-        buffer.kind === 'file' && renamingPath === buffer.filePath
-            ? buffer.filePath
-            : null;
+        isRenaming && buffer.kind === 'file' ? buffer.filePath : null;
     const label = formatLabel(buffer);
 
     return (

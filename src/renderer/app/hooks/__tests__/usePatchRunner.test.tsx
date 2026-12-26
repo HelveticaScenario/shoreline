@@ -355,6 +355,19 @@ describe('a run queued for the next bar', () => {
     });
 });
 
+describe('moving the playing patch', () => {
+    test('a folder that holds it takes the running marker along', async () => {
+        const { runner } = opened();
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+        await act(() => runner.submit());
+        act(() => runner.renameRunningBuffer('song.sl', '/w/set/song.sl'));
+        act(() => runner.renameRunningBuffer('/w/set', '/w/live'));
+        expect(runner.runningBufferId).toBe('/w/live/song.sl');
+        act(() => runner.renameRunningBuffer('/w/liv', '/w/other'));
+        expect(runner.runningBufferId).toBe('/w/live/song.sl');
+    });
+});
+
 test('Stop stops the engine and clears the running marker', async () => {
     const runner = mountRunner();
     electronAPI.executeDSL.mockResolvedValue(PLAYED);

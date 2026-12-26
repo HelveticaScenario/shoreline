@@ -23,7 +23,7 @@ export interface ZonedPanel {
 
 /** Where a run's panels sit: one tracked call range per panel. */
 export interface AnchoredSetup {
-    model: editor.ITextModel | null;
+    readonly model: editor.ITextModel | null;
     decorations: ModelRanges | null;
 }
 

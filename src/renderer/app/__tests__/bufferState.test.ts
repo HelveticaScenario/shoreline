@@ -238,12 +238,13 @@ describe('deleteFile', () => {
     });
 });
 
-describe('renameFile', () => {
+describe('pathRenamed', () => {
     test('the buffer and the active id follow the file to its new path', () => {
         const next = run(state([file(A), file(B)], A), {
             newPath: C,
             oldPath: A,
-            type: 'renameFile',
+            keepReplaced: true,
+            type: 'pathRenamed',
         });
         expect(ids(next)).toEqual([C, B]);
         expect(next.activeBufferId).toBe(C);
@@ -253,13 +254,68 @@ describe('renameFile', () => {
     test('renaming an inactive or unopened file keeps the active buffer', () => {
         const from = state([file(A), file(B)], B);
         expect(
-            run(from, { newPath: C, oldPath: A, type: 'renameFile' })
-                .activeBufferId,
+            run(from, {
+                newPath: C,
+                oldPath: A,
+                keepReplaced: true,
+                type: 'pathRenamed',
+            }).activeBufferId,
         ).toBe(B);
         expect(
-            run(from, { newPath: C, oldPath: '/w/x.sl', type: 'renameFile' }),
+            run(from, {
+                newPath: C,
+                oldPath: '/w/x.sl',
+                keepReplaced: true,
+                type: 'pathRenamed',
+            }),
         ).toBe(from);
     });
+});
+
+describe('pathRenamed over an open buffer', () => {
+    const move = (keepReplaced: boolean): BufferAction => ({
+        keepReplaced,
+        newPath: B,
+        oldPath: A,
+        type: 'pathRenamed',
+    });
+
+    test('a buffer without edits left at the new path closes', () => {
+        const next = run(state([file(B), file(A)], B), move(true));
+        expect(next.buffers).toEqual([file(A, { filePath: B })]);
+        expect(next.activeBufferId).toBe(B);
+    });
+
+    test('unsaved edits left at the new path stay in an untitled buffer', () => {
+        const edited = file(B, { content: 'edits', dirty: true });
+        const next = run(state([edited, file(A)], B), move(true));
+        expect(next.buffers[0]).toMatchObject({
+            content: 'edits',
+            dirty: true,
+            kind: 'untitled',
+        });
+        expect(next.activeBufferId).toBe(getBufferId(next.buffers[0]));
+        expect(ids(next)[1]).toBe(B);
+    });
+
+    test('unsaved edits are not kept when a peer moved the file', () => {
+        const edited = file(B, { content: 'edits', dirty: true });
+        expect(ids(run(state([edited, file(A)], A), move(false)))).toEqual([B]);
+    });
+});
+
+test('pathRenamed on a folder carries only the files inside it', () => {
+    const next = run(
+        state([file('/w/set/a.sl'), file('/w/seta.sl')], '/w/set/a.sl'),
+        {
+            keepReplaced: true,
+            newPath: '/w/live',
+            oldPath: '/w/set',
+            type: 'pathRenamed',
+        },
+    );
+    expect(ids(next)).toEqual(['/w/live/a.sl', '/w/seta.sl']);
+    expect(next.activeBufferId).toBe('/w/live/a.sl');
 });
 
 describe('saveUntitledAs', () => {
