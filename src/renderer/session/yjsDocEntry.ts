@@ -8,6 +8,8 @@ export const CONTENT_KEY = 'content';
 export const LOCAL_ORIGIN = 'monaco-local';
 /** An edit that a control wrote, rather than typing. */
 export const CONTROL_ORIGIN = 'monaco-control';
+/** An edit that formatting made. */
+export const FORMAT_ORIGIN = 'monaco-format';
 export const REMOTE_ORIGIN = 'session-remote';
 export const HYDRATE_ORIGIN = 'session-hydrate';
 const DEFAULT_UNDO_CAPTURE_MS = 500;
@@ -22,7 +24,7 @@ export interface RendererDocEntry {
     hydrating: boolean;
     sessionBound: boolean;
     hydrateGen: number;
-    lastEditKind: 'typing' | 'gesture' | null;
+    lastEditKind: 'typing' | 'gesture' | 'format' | null;
     preHydrateText: string | null;
     /** The uncommitted previews the model shows over the doc. */
     previewRegions: readonly PreviewRegion[];
@@ -31,14 +33,27 @@ export interface RendererDocEntry {
     disposed: boolean;
 }
 
-/** What made a change from `origin`: undoing a control's is a control's too. */
-function kindOf(undoManager: Y.UndoManager, origin: unknown): EditKind {
-    const isUndo = origin === undoManager;
-    const isControl = isUndo
-        ? undoManager.currStackItem?.meta.has(CONTROL_ORIGIN)
-        : origin === CONTROL_ORIGIN;
-    return isControl ? 'control' : isUndo ? 'undo' : 'typing';
-}
+const KIND_BY_ORIGIN: ReadonlyMap<unknown, EditKind> = new Map([
+    [LOCAL_ORIGIN, 'typing'],
+    [CONTROL_ORIGIN, 'control'],
+    [FORMAT_ORIGIN, 'format'],
+]);
+
+/** What undoing a step is, from the least that is in it to the most. */
+const UNDO_KINDS = ['control', 'format', 'undo'] as const;
+type UndoKind = (typeof UNDO_KINDS)[number];
+/** Where an undo step keeps its `UndoKind`. */
+const UNDO_KIND = 'undo-kind';
+
+/** What undoing an edit of `kind` is. Only undoing typing is a kind of its own. */
+const undoKindOf = (kind: EditKind): UndoKind =>
+    kind === 'typing' ? 'undo' : kind;
+
+/** What made a change from `origin`. */
+const kindOf = (undoManager: Y.UndoManager, origin: unknown): EditKind =>
+    origin === undoManager
+        ? (undoManager.currStackItem?.meta.get(UNDO_KIND) ?? 'undo')
+        : (KIND_BY_ORIGIN.get(origin) ?? 'typing');
 
 /** A fresh `Y.Doc`, its content text, and an undo manager tracking only local edits. */
 export function createDocParts(): Pick<
@@ -49,18 +64,20 @@ export function createDocParts(): Pick<
     const text = doc.getText(CONTENT_KEY);
     const undoManager = new Y.UndoManager(text, {
         captureTimeout: DEFAULT_UNDO_CAPTURE_MS,
-        trackedOrigins: new Set([LOCAL_ORIGIN, CONTROL_ORIGIN]),
+        trackedOrigins: new Set(KIND_BY_ORIGIN.keys()),
     });
     undoManager.on('stack-item-added', ({ origin, stackItem }) => {
-        if (kindOf(undoManager, origin) === 'control') {
-            stackItem.meta.set(CONTROL_ORIGIN, true);
-        }
+        stackItem.meta.set(UNDO_KIND, undoKindOf(kindOf(undoManager, origin)));
     });
     undoManager.on('stack-item-updated', ({ origin, stackItem }) => {
-        // Undoing a step that has any typing in it is typing.
-        if (kindOf(undoManager, origin) !== 'control') {
-            stackItem.meta.delete(CONTROL_ORIGIN);
-        }
+        const kinds: UndoKind[] = [
+            stackItem.meta.get(UNDO_KIND),
+            undoKindOf(kindOf(undoManager, origin)),
+        ];
+        stackItem.meta.set(
+            UNDO_KIND,
+            UNDO_KINDS.findLast((kind) => kinds.includes(kind)),
+        );
     });
     return { doc, text, undoManager };
 }
@@ -110,9 +127,7 @@ export function wireEntryObservers(
     const { doc, text, undoManager } = entry;
     doc.on('update', (update: Uint8Array, origin: unknown) => {
         if (
-            (origin === LOCAL_ORIGIN ||
-                origin === CONTROL_ORIGIN ||
-                origin === undoManager) &&
+            (KIND_BY_ORIGIN.has(origin) || origin === undoManager) &&
             observers.shouldSend()
         ) {
             observers.sendUpdate(
@@ -124,11 +139,7 @@ export function wireEntryObservers(
     });
 
     text.observe((yEvent, tx) => {
-        if (
-            tx.origin === LOCAL_ORIGIN ||
-            tx.origin === CONTROL_ORIGIN ||
-            tx.origin === HYDRATE_ORIGIN
-        ) {
+        if (KIND_BY_ORIGIN.has(tx.origin) || tx.origin === HYDRATE_ORIGIN) {
             return;
         }
         observers.onRemoteDelta(entry.path, yEvent.delta, text.toJSON());

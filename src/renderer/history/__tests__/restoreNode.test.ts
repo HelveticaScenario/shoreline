@@ -131,7 +131,7 @@ describe('restoreNode', () => {
         setBufferGestureHook({
             land: () => {},
             preview: (_uri, _continuation, _edits, write) => write(),
-            runInGesture: (_uri, _continuation, fn) => fn(),
+            formatInGesture: (_uri, fn) => fn(),
             stopUndoCapturing: () => steps.push(`stop ${text()}`),
         });
         try {

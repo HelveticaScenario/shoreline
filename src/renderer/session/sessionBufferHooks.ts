@@ -35,7 +35,7 @@ interface BufferGestureHook {
         write: () => void,
     ): void;
     land(uri: BufferUri): void;
-    runInGesture(uri: BufferUri, isContinuation: boolean, fn: () => void): void;
+    formatInGesture(uri: BufferUri, fn: () => void): void;
     stopUndoCapturing(uri: BufferUri): void;
 }
 
@@ -67,13 +67,10 @@ export function landBufferGesture(uri: BufferUri): void {
     bufferGestureHook?.land(uri);
 }
 
-export function runBufferGestureEdit(
-    uri: BufferUri,
-    isContinuation: boolean,
-    fn: () => void,
-): void {
+/** Run `fn`, which formats what the last gesture wrote, in its undo step. */
+export function formatInBufferGesture(uri: BufferUri, fn: () => void): void {
     if (bufferGestureHook) {
-        bufferGestureHook.runInGesture(uri, isContinuation, fn);
+        bufferGestureHook.formatInGesture(uri, fn);
     } else {
         fn();
     }

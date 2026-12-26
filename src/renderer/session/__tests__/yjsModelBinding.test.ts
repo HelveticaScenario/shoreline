@@ -188,6 +188,45 @@ describe("edits made before the session's text arrives", () => {
     });
 });
 
+describe('formatting', () => {
+    /** Formatting puts a space after the label. */
+    const SPACE = [{ rangeLength: 0, rangeOffset: 2, text: ' ' }];
+
+    it('is an undo step of its own, whose undo is formatting too', async () => {
+        const { binding, hostText, kinds, type } = await inSession('a:$saw(1)');
+        type(7, '2');
+        binding.applyLocalChanges('main.sl', SPACE, true);
+        type(8, '3');
+        expect(hostText()).toBe('a: $saw(321)');
+        binding.undo('main.sl');
+        expect(hostText()).toBe('a: $saw(21)');
+        binding.undo('main.sl');
+        expect(hostText()).toBe('a:$saw(21)');
+        binding.undo('main.sl');
+        expect(hostText()).toBe('a:$saw(1)');
+        expect(kinds).toEqual([
+            'typing',
+            'format',
+            'typing',
+            'undo',
+            'format',
+            'undo',
+        ]);
+    });
+
+    it('of what a control wrote is undone with it', async () => {
+        const { binding, hostText, kinds, type } = await inSession('a:$saw(1)');
+        binding.runInGesture('main.sl', false, () => type(7, '2', 1));
+        binding.formatInGesture('main.sl', () => {
+            binding.applyLocalChanges('main.sl', SPACE);
+        });
+        expect(hostText()).toBe('a: $saw(2)');
+        binding.undo('main.sl');
+        expect(hostText()).toBe('a:$saw(1)');
+        expect(kinds).toEqual(['control', 'format', 'format']);
+    });
+});
+
 describe('live previews', () => {
     it('stay out of the doc until released, then land as one undo step apart from typing', async () => {
         const onRemoteContent = vi.fn();

@@ -1,4 +1,4 @@
-import type { FacetParamResolver } from '@shoreline/lang';
+import { diffEdits, type FacetParamResolver } from '@shoreline/lang';
 import {
     type Change,
     move,
@@ -10,6 +10,7 @@ import {
 } from './changes';
 import { withWritten, type Written } from './backlog';
 import { clearOf } from './clearing';
+import { formatIn } from './formatting';
 import { remembered } from './recalling';
 import { turnIn } from './turning';
 import { typeIn } from './typing';
@@ -27,7 +28,13 @@ export class Moment {
     ) {}
 }
 
-const WAYS = { control: turnIn, typing: typeIn, undo: undoIn };
+const WAYS = {
+    control: turnIn,
+    // What it changed besides the layout takes no one's code either.
+    format: turnIn,
+    typing: typeIn,
+    undo: undoIn,
+};
 
 /** `state` with all of the text playing. */
 const whole = (state: State): State => ({
@@ -78,6 +85,9 @@ export class Timeline {
 
     /** Takes `playing` as what plays, after a control moved. */
     playingIs(playing: string): void {
+        if (playing === this.state.playing) {
+            return;
+        }
         this.setAll((state) => playAs(state, playing, this.paramResolver()));
     }
 
@@ -96,14 +106,27 @@ export class Timeline {
         }
     }
 
-    /** The update that `author` asked for at `moment` plays. */
-    land(moment: Moment, author: string, withNeeds: boolean): void {
-        const brought = withNeeds ? compose(moment.state, author).plays : null;
-        const base = play(
+    /**
+     * The update that `author` asked for at `moment` plays, as `playing` once
+     * the controls that moved since are in it.
+     */
+    land(
+        moment: Moment,
+        author: string,
+        withNeeds: boolean,
+        playing?: string,
+    ): void {
+        const { plays } = compose(moment.state, author);
+        const landed = play(
             moment.state,
             (change) =>
-                change.owner === author || (brought?.has(change) ?? false),
+                plays.has(change) &&
+                (withNeeds || [author, NOBODY].includes(change.owner)),
         );
+        const base =
+            playing === undefined
+                ? landed
+                : playAs(landed, playing, this.paramResolver());
         const { at } = moment;
         const { backlog } = this;
         this.close(moment);
@@ -116,12 +139,33 @@ export class Timeline {
 
     private replay(base: State, edits: readonly Written[]): State {
         return edits.reduce((before, written) => {
-            const { made, state } = clearOf(before, written);
-            return remembered(
-                WAYS[made.kind](state, made, this.paramResolver()),
-            );
+            const { edits: left, state: laidOut } =
+                written.kind === 'format'
+                    ? formatted(before, written)
+                    : { edits: [written], state: before };
+            const next = left.reduceRight((state, each) => {
+                const { made, state: clear } = clearOf(state, each);
+                return WAYS[made.kind](clear, made, this.paramResolver());
+            }, laidOut);
+            return remembered(next);
         }, remembered(base));
     }
+}
+
+/** `state` with the layout that `written` made, and the edits that it made too. */
+function formatted(
+    state: State,
+    written: Written,
+): { edits: Written[]; state: State } {
+    const { end, start, text } = written;
+    const live = textOf(state);
+    const after = live.slice(0, start) + text + live.slice(end);
+    const next = formatIn(state, written);
+    const edits = diffEdits(textOf(next), after);
+    return {
+        edits: edits.map((each) => ({ ...written, ...each })),
+        state: next,
+    };
 }
 
 /** `state` once `playing` plays, with the text everyone sees as it was. */

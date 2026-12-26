@@ -1,4 +1,4 @@
-import { lcsGaps } from './lcs';
+import { lcsGaps, matchedPairs } from './lcs';
 import { diffEdit, type SourceEdit } from './textEdit';
 
 /** The text of one from `from` to `to` that the other has from `a` to `b`. */
@@ -15,6 +15,8 @@ const LINES = /[^\n]*\n|[^\n]+$/g;
  * character of two code units, as a `Y.Text` cannot hold half of one.
  */
 const TOKENS = /\d+\.\w*|[\w$]+|\s+|[^\w$\s]/gu;
+const WORDS = /\d+\.\w*|[\w$]+|[^\w$\s]/gu;
+const QUOTE = /^['"`]$/;
 
 /** Where `whole` differs between the two texts, as closely as can be told. */
 export function hunksOf(before: string, whole: Hunk, after: string): Hunk[] {
@@ -39,6 +41,40 @@ export function diffEdits(before: string, after: string): SourceEdit[] {
         start: hunk.from,
         text: after.slice(hunk.a, hunk.b),
     }));
+}
+
+/**
+ * Where two layouts of the same code differ: in the quotes, and between words
+ * that both have, so that no word reads as deleted and written again because a
+ * line moved.
+ */
+export function layoutHunksOf(before: string, after: string): Hunk[] {
+    const wordsOf = (text: string) =>
+        Array.from(text.matchAll(WORDS), ({ 0: word, index }) => ({
+            end: index + word.length,
+            start: index,
+            word: QUOTE.test(word) ? '"' : word,
+        }));
+    const [olds, news] = [wordsOf(before), wordsOf(after)];
+    const hunks: Hunk[] = [];
+    const add = (from: number, to: number, a: number, b: number) => {
+        if (before.slice(from, to) !== after.slice(a, b)) {
+            hunks.push({ a, b, from, to });
+        }
+    };
+    let [from, a] = [0, 0];
+    for (const { ci, li } of matchedPairs(
+        news.length,
+        olds.length,
+        (each, old) => olds[old].word === news[each].word,
+    )) {
+        const [was, is] = [olds[li], news[ci]];
+        add(from, was.start, a, is.start);
+        add(was.start, was.end, is.start, is.end);
+        [from, a] = [was.end, is.end];
+    }
+    add(from, before.length, a, after.length);
+    return hunks;
 }
 
 function divide(

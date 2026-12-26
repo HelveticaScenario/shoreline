@@ -117,6 +117,7 @@ export class HostSlotClaims {
             return;
         }
         buffer.edit(editsOf(mutation.delta), author, kind);
+        this.deps.playback.layOut(filePath, buffer.playing);
         if (this.updateClaims(buffer)) {
             this.broadcastClaims();
         }
@@ -251,6 +252,7 @@ export class HostSlotClaims {
                 buffer.playingIs(null);
             } else {
                 buffer.commit(senderId, accepted.length > 0, moment, playing);
+                this.deps.playback.layOut(buffer.path, buffer.playing);
             }
         }
         this.dropIdle();

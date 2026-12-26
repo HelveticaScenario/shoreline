@@ -4,6 +4,7 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import {
     createDocEntry,
     encodeEntryState,
+    FORMAT_ORIGIN,
     REMOTE_ORIGIN,
     replaceDocParts,
     seedSoloEntry,
@@ -169,6 +170,11 @@ export class YjsModelBinding {
         this.gestures.run(this.docs.get(relPath), isContinuation, fn);
     }
 
+    /** Run `fn`, which formats what the last UI gesture on `relPath` wrote, in its undo step. */
+    formatInGesture(relPath: string, fn: () => void): void {
+        this.gestures.run(this.docs.get(relPath), true, fn, FORMAT_ORIGIN);
+    }
+
     /** Re-key a tracked doc in place on file/folder rename without destroying its Y.Doc or UndoManager. */
     rename(oldRel: string, newRel: string): void {
         const moved = renameDocEntries(this.docs, oldRel, newRel, (entry) =>
@@ -233,10 +239,11 @@ export class YjsModelBinding {
         }
     }
 
-    /** Apply local Monaco content changes to `relPath`'s Yjs doc. */
+    /** Apply local Monaco content changes, `isFormat` if formatting made them, to `relPath`'s Yjs doc. */
     applyLocalChanges(
         relPath: string,
         changes: readonly LocalContentChange[],
+        isFormat = false,
     ): void {
         if (this.applyingRemote || changes.length === 0) {
             return;
@@ -246,7 +253,7 @@ export class YjsModelBinding {
         if (!entry || entry.disposed) {
             return;
         }
-        const { origin } = this.gestures;
+        const origin = this.gestures.originOf(isFormat);
         if (!entry.hydrated) {
             entry.pendingLocal.push({ changes, origin });
             return;
