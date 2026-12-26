@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OWN_HUE, PEER_PALETTE } from '../../shared/palette';
+import { PEER_PALETTE, SESSION_HUES } from '../../shared/palette';
 import { tokens } from './tokens';
 
 const RENDERER_DIR = path.resolve(import.meta.dirname, '..');
@@ -456,14 +456,25 @@ describe('design tokens', () => {
         }
     });
 
-    it('gives the cursor and own unapplied edits one hue', () => {
-        expect(tokens.color.editor.cursor).toBe(OWN_HUE);
-        expect(tokens.color.session.accent).toBe(OWN_HUE);
+    it("shows the user's own cursor, selection and unapplied edits in one hue", () => {
+        expect(tokens.color.editor.cursor).toBe(SESSION_HUES.own);
+        expect(tokens.color.session.accent).toBe(SESSION_HUES.own);
+        const hueOf = (hex: string) => {
+            const [, a, b] = hexToOklab(hex);
+            return (Math.atan2(b, a) * 180) / Math.PI;
+        };
+        const { inactiveSelection, selection } = tokens.color.editor;
+        for (const shade of [selection, inactiveSelection]) {
+            expect(
+                Math.abs(hueOf(shade) - hueOf(SESSION_HUES.own)),
+            ).toBeLessThan(5);
+        }
     });
 
-    it('keeps every pair of peer hues, and the own one, far enough apart to tell people by', () => {
+    it('labels players in five hues or more, each unlike the rest and unlike those of edits', () => {
+        expect(PEER_PALETTE.length).toBeGreaterThanOrEqual(5);
         const hues = [
-            OWN_HUE,
+            ...Object.values(SESSION_HUES),
             tokens.color.session.fallbackPeer,
             ...PEER_PALETTE,
         ];
