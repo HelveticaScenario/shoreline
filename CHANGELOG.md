@@ -1,5 +1,74 @@
 # Changelog
 
+## v0.12.0 — December 26, 2026
+
+### Breaking
+
+- Modules and `$buffer` no longer take an `id`, and a name made with `:=` can only be used in the track or `const` line that makes it. Give a value that several tracks use a `const` line of its own:
+  
+  ```js
+  // before
+  const osc = $saw('c2', { id: 'bassOsc' })
+  bass: $saw(seq := $`c2 e2`).amp($perc(seq))
+  lead: $sine(seq)
+  
+  // after
+  const osc = $saw('c2')
+  const seq = $`c2 e2`
+  bass: $saw(seq).amp($perc(seq))
+  lead: $sine(seq)
+  ```
+- The experimental `.sl2` format is gone, because `.sl` patches can do almost everything it could. Rename each `.sl2` file to `.sl`, and write any `{ ... }` block as ordinary lines:
+  
+  ```js
+  // before, in song.sl2
+  bass: {
+    const seq = $`c2 e2`
+    $saw(seq).amp($perc(seq))
+  }
+  
+  // after, in song.sl
+  const seq = $`c2 e2`
+  bass: $saw(seq).amp($perc(seq))
+  ```
+
+### New
+
+- In a session, everyone can work on the same patch at once without holding each other up. An update plays only your own edits, so someone else's half-written line never stops it, and a mistake in your edits stops only your update and shows only to you. If your edits use something new that someone else has not played yet, such as a `const`, Shoreline tells you and offers to play it along with yours. Moving a slider or fader never makes someone else's edit yours.
+- In a session, edits that are not playing yet are outlined: one color for yours, another for everyone else's. An edit belongs to whoever changed it last, and a new track or module belongs as a whole to whoever last changed anything in it. Code you add right beside someone else's leaves theirs alone. Undoing a change to someone else's edit, or deleting what you added to it, gives it back to them. If someone leaves, their edits turn a third color and wait for them to come back, or for someone else to change them. In a session or alone, the code that is still playing shows faintly at the end of each edit's outline, or crossed out if it was deleted. A deleted track is crossed out on the line it was on.
+- When an update lands, the tracks it changed light up for a moment in the editor.
+- Everyone in a session sees the same open tabs, including untitled ones.
+- Set the groove, velocity and number of voices right on a pattern, as in `` $`c2*8`.groove(0.02).lanes(2) ``, without a separate `$cycle`.
+- The Control panel groups sliders and buttons by the track or `const` they are written in, and long patches can be folded in the editor.
+- Every patch in your workspace folder keeps a history of every sound it played, and so does an untitled buffer until you close it without saving. In the new History tab, click any point to compare it with your buffer, or **Restore** it to branch from there. Saving stars the last update, and you can star and label any point yourself.
+
+### Improved
+
+- When a patch takes a moment to start, the header says what it is waiting for, such as "Loading samples… 3/5" or "Waiting for peers…".
+- A patch with a `$v.video` starts sooner when it doesn't use the video's sound.
+- Everyone in a session needs this version of Shoreline. It can't join, or be joined by, an earlier one.
+- The **Update Patch** button waits for the next bar, like its shortcut. Click it again to update right away.
+- The whole interface has a softer, calmer look: muted chalk colors on dark grounds, rounded corners, and the same text sizes, buttons and dialogs everywhere, with no text smaller than 11px. Quiet labels are easier to read, and menus in Settings and on scopes match the rest of the app.
+
+### Fixed
+
+- In a session, everyone hears and sees a slider, mixer fader, EQ band or keyframe move as you drag it, and hears mutes, solos and buttons as you press them. If someone leaves while holding a `$btn`, it is released for everyone.
+- Starting a session no longer interrupts the patch that is playing, and a guest who joins hears it from the same bar once its samples have loaded.
+- In a session, renaming a file or saving an untitled one while someone types no longer cuts their edits off from everyone else.
+- In a session, an update plays the patch as it was when you pressed Update, even if someone types while its samples load. Pressing Update again picks up a sample download where it was.
+- While a patch from another file waits for its bar, moving a control or fader, or clicking mute or solo, changes only the patch you are hearing, not a control or track of the same name in the waiting one. So does a drag you are still making when that patch takes over.
+- Reloading the window while a patch plays keeps its mixer, scopes and controls working, and in a session you still hear what the others do to the mix.
+- On Windows, a patch saved to a file shows its scopes, video previews, and EQ and keyframe panels in the code when you run it.
+- In a session, `$setTempo` and `$setTimeSignature` follow a variable or a calculation, such as `$setTempo(bpm)`. The session played those patches at 120 BPM in 4/4.
+- On a Mac, Shoreline asks to use your local network when you host or join a session, so it connects between computers on the same Wi-Fi instead of timing out. Click Allow on each Mac the first time.
+- The lane tabs under an `$eq` graph line up with the rest of its toolbar again.
+- In a narrow editor, scopes hide their readouts so the waveforms stay visible, and keep their ROLL/TRIG button.
+- Moving a fader, pan or send, or clicking mute or solo, updates the code of the patch that is playing even while the editor shows another file.
+- When your audio input is unplugged, Audio settings keeps showing it by name as not connected. It showed None, as if you had never picked one.
+- Closing the release notes or restarting audio after a crash puts you back in the editor, so you can keep typing without clicking into it.
+- After you pick from a scope's menu with the mouse, typing goes to your code instead of changing the scope.
+- In a session, what you type while a shared file is still opening is kept.
+
 ## v0.11.2 — December 21, 2026
 
 ### New

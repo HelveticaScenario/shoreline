@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Reloading the window while a patch plays keeps its mixer, scopes and controls working, and in a session you still hear what the others do to the mix.'
-time: 2026-12-20T23:20:00.000000-05:00

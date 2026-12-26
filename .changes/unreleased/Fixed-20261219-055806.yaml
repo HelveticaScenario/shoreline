@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Starting a session no longer interrupts the patch that is playing, and a guest who joins hears it from the same bar once its samples have loaded.'
-time: 2026-12-19T05:58:06.213229-05:00
