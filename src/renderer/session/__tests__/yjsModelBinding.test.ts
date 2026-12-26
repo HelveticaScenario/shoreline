@@ -223,7 +223,10 @@ describe('formatting', () => {
         expect(hostText()).toBe('a: $saw(2)');
         binding.undo('main.sl');
         expect(hostText()).toBe('a:$saw(1)');
-        expect(kinds).toEqual(['control', 'format', 'format']);
+        binding.redo('main.sl');
+        expect(hostText()).toBe('a: $saw(2)');
+        // The undo and the redo take code out and put it back.
+        expect(kinds).toEqual(['control', 'format', 'control', 'control']);
     });
 });
 

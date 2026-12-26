@@ -26,7 +26,7 @@ const primitives = {
     green400: '#52be8c',
     amber400: '#d4a855',
     blue900: '#1b2c3f',
-    blue700: '#2a5580',
+    blue700: '#1f3f61',
     blue400: '#61afef',
     lavender400: '#a99cd9',
 

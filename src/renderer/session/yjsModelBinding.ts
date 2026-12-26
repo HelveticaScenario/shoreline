@@ -37,9 +37,9 @@ export type { YjsModelBindingHost } from './yjsModelBindingHost';
 /**
  * Pure-TypeScript binding between per-file Yjs documents and Monaco models.
  *
- * - Owns a per-file `Y.UndoManager` scoped to `LOCAL_ORIGIN` and `CONTROL_ORIGIN`,
- *   so Cmd+Z / Cmd+Shift+Z reverts only what the local user typed and the controls
- *   they moved, and never deletes a remote peer's text.
+ * - Owns a per-file `Y.UndoManager` that tracks only the local user's edits, so
+ *   Cmd+Z / Cmd+Shift+Z reverts only what they typed, the controls they moved and
+ *   the formatting they did, and never deletes a remote peer's text.
  * - Normalizes every bound model to LF before applying deltas so UTF-16 offsets
  *   match across macOS, Linux, and Windows peers.
  * - Provides `Y.RelativePosition` encode/resolve helpers for remote cursors and

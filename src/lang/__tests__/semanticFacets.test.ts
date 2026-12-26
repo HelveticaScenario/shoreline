@@ -728,7 +728,6 @@ describe('the label of an edit', () => {
         ['x: $v.buffer().write(pen)', 'pen', 'ink', 'write.signal'],
         ["x: $`0`.trans('0 2')", '0 2', '0 3', 'trans.rhs'],
         ["x: $`0`.trans.in('0 2')", '0 2', '0 3', 'in.rhs'],
-        ['x: trails.write(pen)', 'pen', 'ink', 'write.signal'],
         ['x: pen.hsv(1).write(trails)', 'trails', 'echo', 'write.buffer'],
         ["x: $`0`.trans.out('4').range(1, 5)", '5', '6', 'range.outMax'],
         ["x: $`0`.trans.mix('4')", '4', '5', 'mix.rhs'],
@@ -746,6 +745,14 @@ describe('the label of an edit', () => {
         ['x: $saw(1)', '$saw(1)', '$lpf($saw(1), 2)', 'lpf'],
         ["x: $enosc.scale.custom('0', 1)", '1', '2', 'custom.repeatsOctave'],
         ['x = $cycle(a, { lanes: 2 })', '2', '3', 'cycle.lanes'],
+        // A name of the patch's is what a method that only one kind has says.
+        ['x: pic.hsv(1).scale(2)', '2', '3', 'scale.zoom'],
+        ['x: pic.scale(2).out()', '2', '3', 'scale.zoom'],
+        ['x: lfo.range(0, 1).lpf(2)', '0', '3', 'range.outMin'],
+        ['x: osc.lpf(400).range(1, 5)', '(1', '(2', 'range.outMin'],
+        ['x: osc._gate.range(0, 5)', '0', '1', 'range.outMin'],
+        ['x: $saw(lead._pitch)', 'lead', 'pad', 'saw.freq'],
+        ['x: $adsr($clock._beatTrigger)', 'clock', 'input', 'adsr.gate'],
     ])('names the argument in %s', (from, was, is, label) => {
         expect(labelsOf(from, was, is)).toEqual([label]);
     });
@@ -798,6 +805,14 @@ describe('the label of an edit', () => {
         ['x: saw(1, 2)', '2', '3', 'saw argument'],
         ['x: a.lpf(Math.exp(1))', 'exp(1)', 'exp(2)', 'exp argument'],
         ['x: $saw(1).lpf(1)', '$saw(1)', 'b', 'source'],
+        // The two kinds of signal each have their own `scale` and `range`, and
+        // a video signal and a buffer their own `write`.
+        ['x: trails.write(pen)', 'pen', 'ink', 'write argument'],
+        ['x: pic.scale(2)', '2', '3', 'scale argument'],
+        ['x: pic.range(0, 1)', '0', '0.5', 'range argument'],
+        ['x: voice(1).scale(2)', '2', '3', 'scale argument'],
+        ["x: $cycle('c2 '.repeat(4))", '4', '5', 'repeat argument'],
+        ['x: $cycle(line.repeat(4))', '4', '5', 'repeat argument'],
     ])('says what has no name in %s without a number', (...edit) => {
         const [from, was, is, label] = edit;
         expect(labelsOf(from, was, is)).toEqual([label]);

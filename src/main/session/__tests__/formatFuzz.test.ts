@@ -4,7 +4,6 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { formatShorelineText } from '../../../lsp/formatting';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
 import { type State, textOf, updateOf } from '../changes/changes';
-import { formatIn } from '../changes/formatting';
 import { type Moment, Timeline } from '../changes/moments';
 import { compose } from '../changes/needs';
 import { keysOf, paramResolver } from './writtenEdits';
@@ -45,6 +44,8 @@ const anyEdit = fc.record({
         'add module',
         'add option',
         'add options',
+        'control',
+        'control',
         'delete line',
         'delete module',
         'format',
@@ -62,7 +63,7 @@ type Edit = typeof anyEdit extends fc.Arbitrary<infer T> ? T : never;
 
 /** Each edit, by what it goes in place of or after, and what it writes. */
 const EDITS: Record<
-    Exclude<Edit['kind'], 'ask' | 'format' | 'land'>,
+    Exclude<Edit['kind'], 'ask' | 'control' | 'format' | 'land'>,
     readonly [RegExp, (n: number) => string]
 > = {
     'add entry': [/(?<=\[[^\]]*)(?=\])/g, (n) => `,$sine(${n})`],
@@ -75,11 +76,16 @@ const EDITS: Record<
     value: [/'[^']*'|(?<![\w$])\d+(?=[,)}\s])/g, (n) => String(n)],
 };
 
+/** The value of the first gain, which a control moves. */
+const GAIN = /(?<=gain:\s*)\d+/;
+
 const isSame = (one: string, other: string) =>
     sameProgram(parseShoreline(one), parseShoreline(other));
 
-/** How many formats there were, and how many could not be laid out in full. */
-const seen = { formats: 0, partial: 0 };
+/** The updates after a format, and how many ask first that did not before it. */
+const seen = { asking: 0, updates: 0 };
+
+const wordsOf = (text: string) => text.match(/\w+/g) ?? [];
 
 function check(before: State, after: State): void {
     expect(isSame(before.playing, after.playing), 'what plays').toBe(true);
@@ -87,12 +93,21 @@ function check(before: State, after: State): void {
         const [was, is] = [before, after].map((state) => {
             const { needs, source } = compose(state, peer);
             return {
+                holds: state.changes
+                    .filter(({ owner }) => owner === peer)
+                    .flatMap(({ text }) => wordsOf(text)),
                 needs: needs.map(({ author }) => author),
                 own: updateOf(state, ({ owner }) => owner === peer),
                 source,
             };
         });
         const about = `${peer}'s update\n${was.own}\n---\n${is.own}`;
+        expect(is.holds, about).toEqual(was.holds);
+        seen.updates++;
+        if (was.needs.length === 0 && is.needs.length > 0) {
+            seen.asking++;
+            continue;
+        }
         expect(is.needs, about).toEqual(was.needs);
         if (was.source === null || is.source === null) {
             expect(is.source, about).toBe(was.source);
@@ -131,6 +146,28 @@ async function play(patch: string, edits: readonly Edit[], trace: string[]) {
                 ).toBe(true);
                 timeline.playingIs(playing);
             }
+        } else if (kind === 'control') {
+            const value = String(values++);
+            const isWritten = n % 2 === 0;
+            trace.push(
+                `${peer} turns the gain to ${value}${isWritten ? '' : ', unwritten'}`,
+            );
+            for (const run of asked) {
+                run.source = run.source.replace(GAIN, value);
+            }
+            timeline.playingIs(state.playing.replace(GAIN, value));
+            const found = GAIN.exec(live);
+            if (found && isWritten) {
+                const start = found.index;
+                const end = start + found[0].length;
+                timeline.write({
+                    author: peer,
+                    end,
+                    kind: 'control',
+                    start,
+                    text: value,
+                });
+            }
         } else if (kind === 'format') {
             if (parseShoreline(live).recovered) {
                 continue;
@@ -149,12 +186,7 @@ async function play(patch: string, edits: readonly Edit[], trace: string[]) {
             } as const;
             timeline.write(format);
             expect(textOf(timeline.state)).toBe(text);
-            seen.formats++;
-            if (textOf(formatIn(state, format)) === text) {
-                check(state, timeline.state);
-            } else {
-                seen.partial++;
-            }
+            check(state, timeline.state);
         } else {
             const [pattern, write] = EDITS[kind];
             const all = [...live.matchAll(pattern)];
@@ -175,10 +207,10 @@ async function play(patch: string, edits: readonly Edit[], trace: string[]) {
 }
 
 describe('formatting', () => {
-    // Taking out a line break that the edits of two performers share changes
-    // what one of them plays.
+    // Without a line break that the edits of two performers share, one of them
+    // needs the other's.
     afterAll(() => {
-        expect(seen.partial).toBeLessThanOrEqual(seen.formats * 0.03);
+        expect(seen.asking).toBeLessThanOrEqual(seen.updates * 0.01);
     });
 
     it.each(PATCHES)(

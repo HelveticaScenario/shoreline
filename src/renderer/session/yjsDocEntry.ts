@@ -39,8 +39,11 @@ const KIND_BY_ORIGIN: ReadonlyMap<unknown, EditKind> = new Map([
     [FORMAT_ORIGIN, 'format'],
 ]);
 
-/** What undoing a step is, from the least that is in it to the most. */
-const UNDO_KINDS = ['control', 'format', 'undo'] as const;
+/**
+ * What undoing a step can be: the last of these that is in it. A control's write
+ * changes code, so the layout made with it is the control's.
+ */
+const UNDO_KINDS = ['format', 'control', 'undo'] as const;
 type UndoKind = (typeof UNDO_KINDS)[number];
 /** Where an undo step keeps its `UndoKind`. */
 const UNDO_KIND = 'undo-kind';

@@ -118,7 +118,7 @@ export function diffExpr(
         return;
     }
 
-    if (diffChain(cUn, lUn, prefix, ctx)) {
+    if (diffChain(cUn, lUn, prefix, fallbackLabel, ctx)) {
         return;
     }
 

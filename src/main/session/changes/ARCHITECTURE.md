@@ -66,6 +66,9 @@ steps:
 An edit that someone else takes from you, by deleting it or typing in it, is
 remembered (`taken`), and is yours again once they undo that, delete what they
 added in it, or have what they typed against it stand as code of its own.
+An undo that leaves the text as others' edits alone would have left it leaves
+everyone what they would hold then (`unwriting.ts`). Any other is matched with
+what was taken (`undoing.ts`).
 `recalling.ts` keeps each in every form it can be told in, since edits beside it
 can leave room for only one of them. Once an update plays the start or the end of
 one, such as the line break left of a deleted track, the rest is kept too. Only
@@ -104,10 +107,12 @@ divide edits badly but cannot break the rules above:
   a control wrote it, as `src/main/session/ARCHITECTURE.md` describes. `turning.ts`
   picks the change that a value is part of, and writes only what is new.
 - **What formatting is.** The editor says that too. `formatting.ts` divides it at
-  the words that both layouts have, and lays out only as much as leaves what
-  plays, and every update, the same program (`sameProgram` in `src/lang/`). What
-  is left, such as a line break that two performers' edits share, is written as a
-  control's value is, so it takes no one's edit either.
+  the words that both layouts have, and writes each piece in the change it is in,
+  or as nobody's. What plays is laid out too as far as it, and every update, stays
+  the same program (`sameProgram` in `src/lang/`). Without a line break that two
+  performers' edits share, one of their updates can need the other's edit. What an
+  edit changes besides the layout is written as a control's value is, so it takes
+  no one's edit either.
 - **What a claim is.** A track or a module that has never played is one change, so
   whoever types in any of it takes all of it. So are the modules that someone put
   in another order, though not the rest of their chain. In code that plays, each
@@ -144,4 +149,4 @@ made them left them.
 someone else's gives it back, whatever else happened since.
 `src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9, and
 `src/main/session/__tests__/formatFuzz.test.ts` that formatting changes nothing
-that anyone plays or holds.
+that anyone plays or holds, whatever controls move and updates land around it.

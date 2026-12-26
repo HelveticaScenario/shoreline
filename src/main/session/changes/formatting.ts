@@ -1,4 +1,10 @@
-import { type Hunk, layoutHunksOf, sameProgram } from '@shoreline/lang';
+import {
+    applyEdit,
+    applyEdits,
+    diffEdits,
+    type Hunk,
+    layoutHunksOf,
+} from '@shoreline/lang';
 import type { Written } from './backlog';
 import {
     type Change,
@@ -11,75 +17,92 @@ import {
     turn,
 } from './changes';
 import { compose, type Update } from './needs';
-import { readPatch } from './patches';
+import { isSameCode } from './patches';
 import { placesOf } from './places';
 
 /**
- * The state after someone formatted the code. That is nobody's edit: what others
- * have not played is laid out in their edits, which stay theirs, and the rest is
- * laid out in what plays too. Any of it that would change what plays, or what an
- * update does, is left out.
+ * The state after someone formatted the code, and the edits to it that make what
+ * else they changed, as undoing a format does to code that has changed since.
  */
-export function formatIn(state: State, made: Written): State {
+export function formatIn(
+    state: State,
+    made: Written,
+): { state: State; rest: Written[] } {
     const live = textOf(state);
-    const after = live.slice(0, made.start) + made.text + live.slice(made.end);
+    const after = applyEdit(live, made);
+    if (isSameCode(live, after)) {
+        return { rest: [], state: laidOut(state, live, after) };
+    }
+    const hunks = layoutHunksOf(live, after).map(({ a, b, from, to }) => ({
+        end: to,
+        start: from,
+        text: after.slice(a, b),
+    }));
+    const layout = mostOf(hunks, (some) =>
+        isSameCode(live, applyEdits(live, some).text),
+    );
+    const next = applyEdits(live, layout).text;
+    return {
+        rest: diffEdits(next, after).map((each) => ({ ...made, ...each })),
+        state: laidOut(state, live, next),
+    };
+}
+
+/**
+ * `state` with its text laid out as `after`. That is nobody's edit: what others
+ * have not played is laid out in their edits, which stay theirs, and the rest is
+ * laid out in what plays too, but for what would change what plays or what an
+ * update does.
+ */
+function laidOut(state: State, live: string, after: string): State {
     const pieces = layoutHunksOf(live, after).flatMap((hunk) =>
         partsOf(hunk, live, after),
     );
-    const keeps = keeperOf(state);
-    const write = (some: readonly TextEdit[]) =>
-        some.reduceRight(writeIn, state);
-    const layoutOf = ({ changes }: State) =>
-        changes.filter(
-            (change) => change.owner === NOBODY && !has(state.changes, change),
-        );
-    const land = (next: State, some: readonly Change[]) => {
-        const landing = new Set(some);
-        return play(next, (change) => landing.has(change));
-    };
-    const all = write(pieces);
-    const whole = land(all, layoutOf(all));
-    if (isSameCode(live, after) && keeps(whole)) {
+    const write = (playing: ReadonlySet<TextEdit>) =>
+        pieces.reduceRight((next, piece) => {
+            const written = writeIn(next, piece);
+            return playing.has(piece)
+                ? play(
+                      written,
+                      (change) =>
+                          change.owner === NOBODY && !has(next.changes, change),
+                  )
+                : written;
+        }, state);
+    const whole = write(new Set(pieces));
+    if (keeperOf(state)(whole)) {
         return whole;
     }
-    const next = write(
-        mostOf(pieces, (some) => {
-            const written = write(some);
-            return isSameCode(live, textOf(written)) && keeps(written);
-        }),
-    );
-    return land(
-        next,
-        mostOf(layoutOf(next), (some) => keeps(land(next, some))),
+    const keeps = keeperOf(write(new Set()));
+    return write(
+        new Set(mostOf(pieces, (some) => keeps(write(new Set(some))))),
     );
 }
 
-/** As many of `all`, in order, as are fine together. */
+/**
+ * As many of `all`, in order, as are fine together. One can need the one before
+ * it, as the two quotes of a string do.
+ */
 function mostOf<T>(
     all: readonly T[],
     isFine: (some: readonly T[]) => boolean,
 ): readonly T[] {
+    let left: readonly T[] = [];
     const add = (found: readonly T[], some: readonly T[]): readonly T[] => {
         const both = [...found, ...some];
         if (some.length === 0 || isFine(both)) {
             return both;
         }
+        if (some.length === 1) {
+            const pair = [...found, ...left, ...some];
+            const isPair = left.length > 0 && isFine(pair);
+            left = isPair ? [] : some;
+            return isPair ? pair : found;
+        }
         const half = Math.ceil(some.length / 2);
-        return some.length === 1
-            ? found
-            : add(add(found, some.slice(0, half)), some.slice(half));
+        return add(add(found, some.slice(0, half)), some.slice(half));
     };
     return add([], all);
-}
-
-function isSameCode(before: string, after: string): boolean {
-    const [was, is] = [readPatch(before), readPatch(after)];
-    // Code that does not parse can read as code that does.
-    return (
-        before === after ||
-        (was.broken.length === is.broken.length &&
-            sameProgram(was.tree.parsed, is.tree.parsed))
-    );
 }
 
 /** Whether what plays, and each update of `state`, plays the same. */
@@ -119,7 +142,10 @@ function partsOf(
         const isPair =
             old !== undefined &&
             text !== undefined &&
-            isBlank(old) === isBlank(text);
+            (isBlank(old) === isBlank(text) ||
+                // A line break can end a statement in place of a `;`.
+                (old === ';' && olds.length <= news.length) ||
+                (text === ';' && news.length <= olds.length));
         // Of two that differ, the one with more of its own to come goes alone.
         const isGone = isPair || (old && olds.length >= news.length);
         const isNew = isPair || !isGone;
@@ -138,6 +164,10 @@ interface Cell {
     readonly start: number;
     readonly end: number;
 }
+
+/** Whether a cell is in place of code that plays. */
+const isReplacing = ({ change }: Cell) =>
+    change !== null && (change.from < change.to || change.owner === NOBODY);
 
 function cellsOf(state: State): Cell[] {
     const cells: Cell[] = [];
@@ -162,11 +192,15 @@ function writeIn(state: State, made: TextEdit): State {
     );
     if (start === end) {
         const isOpen = ({ change }: Cell) => change === null;
-        // Space goes with the code after it, and a comma with what plays.
-        const cell = isBlank(text)
-            ? (near.find((each) => start < each.end) ?? near.findLast(isOpen))
-            : (near.findLast(isOpen) ?? near[0]);
-        return writeAt(state, made, cell!);
+        // Space goes with new code after it, and all else with what plays.
+        const next = isBlank(text) && near.find((each) => start < each.end);
+        const cell =
+            next && !(next.start === start && isReplacing(next))
+                ? next
+                : near.findLast(
+                      (each) => isOpen(each) && (!next || each.k === next.k),
+                  );
+        return writeAt(state, made, cell ?? near[0]);
     }
     const inside = near.filter(
         (cell) => Math.max(start, cell.start) < Math.min(end, cell.end),

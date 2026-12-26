@@ -150,27 +150,92 @@ const isVideoMethod = (name: string) => name === 'read' || name === 'write';
 const isAudioOfVideo = (name: string) =>
     name === 'toCV' || name === 'audio' || name.startsWith('_');
 
+/** What a method is called on: a signal of either kind, or plain JavaScript. */
+type Receiver = 'signal' | 'video' | 'either' | 'script';
+
+/** Values that are never signals. */
+const SCRIPT_VALUES: ReadonlySet<string> = new Set([
+    'ArrayExpression',
+    'ArrowFunctionExpression',
+    'Literal',
+    'NewExpression',
+    'ObjectExpression',
+    'TemplateLiteral',
+]);
+
+/** Whether a string or a list has a method `name` of its own. */
+const isScriptMethod = (name: string) =>
+    name in String.prototype || name in Array.prototype;
+
+/** What a chain starts from, as far as its start tells. */
+function startOf({ kind, name, node }: Without<ChainHead, 'key'>): Receiver {
+    const root = kind === 'call' ? namePath(node.callee).root : node;
+    const start = isIdentifier(root) ? root.name : '';
+    if (start === 'Math' || SCRIPT_VALUES.has(node.type)) {
+        return 'script';
+    }
+    if (name === 'pattern') {
+        return 'signal';
+    }
+    if (!start.startsWith('$')) {
+        return 'either';
+    }
+    const isVideo = kind === 'call' ? givesVideo(name) : start === '$v';
+    return isVideo ? 'video' : 'signal';
+}
+
+/** The names that two lists of parameters have in common, by place. */
+const commonNames = (some: ParamNames, others: ParamNames): ParamNames =>
+    some.map((name, i) => (name === others[i] ? name : ''));
+
 /**
  * Tells the parameters of each method of a chain in order. Signals and video
- * signals have methods of one name, `scale`, that take different ones.
+ * signals have methods of one name, `scale`, that take different ones. Which of
+ * them a name of the patch's is shows in the first method that only one has.
  */
 function methodParams(
     head: Without<ChainHead, 'key'>,
+    links: readonly Link[],
     paramsOf: FacetParamResolver,
 ): (step: Link) => ParamNames {
-    const start = isIdentifier(head.node) ? head.node.name : null;
-    let isVideo = head.kind === 'call' ? givesVideo(head.name) : start === '$v';
-    return ({ kind, name }) => {
-        let params: ParamNames | undefined;
-        if (kind === 'method' && start !== 'Math') {
-            params = paramsOf(name, isVideo ? 'video' : 'signal');
-            if (!params) {
-                params = paramsOf(name, isVideo ? 'signal' : 'video');
-                isVideo = params ? !isVideo : isVideo;
-            }
+    const namesOf = ({ kind, name }: Link) => {
+        const isMethod = kind === 'method';
+        const signal = isMethod ? paramsOf(name, 'signal') : undefined;
+        const video = isMethod ? paramsOf(name, 'video') : undefined;
+        const only: Receiver | null =
+            signal && !video ? 'signal' : video && !signal ? 'video' : null;
+        return { only, signal, video };
+    };
+    let on = startOf(head);
+    if (on === 'either') {
+        // An output is an audio signal, whatever it is of.
+        const output = links.findIndex(({ name }) => name.startsWith('_'));
+        on =
+            links
+                .slice(0, output === -1 ? undefined : output)
+                .filter(({ name }) => !isScriptMethod(name))
+                .map((link) => namesOf(link).only)
+                .find((only) => only !== null) ?? on;
+    }
+    return (link) => {
+        const { name } = link;
+        if (on === 'script' || (on === 'either' && isScriptMethod(name))) {
+            return [];
         }
-        isVideo = isVideoMethod(name) || (isVideo && !isAudioOfVideo(name));
-        return params ?? [];
+        const { only, signal = [], video = [] } = namesOf(link);
+        on = only ?? on;
+        const params =
+            on === 'either'
+                ? commonNames(signal, video)
+                : on === 'video'
+                  ? video
+                  : signal;
+        if (isVideoMethod(name)) {
+            on = 'video';
+        } else if (isAudioOfVideo(name)) {
+            on = 'signal';
+        }
+        return params;
     };
 }
 
@@ -202,10 +267,11 @@ export function unwindChain(
     }
     const head = headOf(node, outer, called, paramsOf);
     const keyOf = stepKeys();
-    const paramsAt = methodParams(head, paramsOf);
+    const tail = links.reverse();
+    const paramsAt = methodParams(head, tail, paramsOf);
     return {
         head: { ...head, key: keyOf(head.name) },
-        tail: links.reverse().map((link) => ({
+        tail: tail.map((link) => ({
             ...link,
             key: keyOf(link.name),
             params: paramsAt(link),

@@ -1,4 +1,4 @@
-import { diffEdits, type FacetParamResolver } from '@shoreline/lang';
+import type { FacetParamResolver } from '@shoreline/lang';
 import {
     type Change,
     move,
@@ -15,6 +15,7 @@ import { remembered } from './recalling';
 import { turnIn } from './turning';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
+import { type Step, unwritten } from './unwriting';
 import { holderOf, movesIn } from './adding';
 import { compose } from './needs';
 import { settle } from './settle';
@@ -30,11 +31,20 @@ export class Moment {
 
 const WAYS = {
     control: turnIn,
-    // What it changed besides the layout takes no one's code either.
+    // What it changes besides the layout takes no one's code either.
     format: turnIn,
     typing: typeIn,
     undo: undoIn,
 };
+
+/** A state, and the latest edits that led to it since what plays changed. */
+interface Replayed {
+    readonly state: State;
+    readonly steps: readonly Step[];
+}
+
+/** How many edits back an undo is looked for whole. */
+const STEPS = 500;
 
 /** `state` with all of the text playing. */
 const whole = (state: State): State => ({
@@ -48,6 +58,7 @@ export class Timeline {
     private readonly open = new Set<Moment>();
     /** What was written since the first moment that is open. */
     private backlog: Written[] = [];
+    private steps: readonly Step[] = [];
 
     constructor(
         public state: State,
@@ -59,7 +70,7 @@ export class Timeline {
     }
 
     write(written: Written): void {
-        this.state = this.replay(this.state, [written]);
+        this.become(this.replay(this.state, [written], this.steps));
         if (this.hasOpen) {
             this.backlog = withWritten(
                 this.backlog,
@@ -85,10 +96,16 @@ export class Timeline {
 
     /** Takes `playing` as what plays, after a control moved. */
     playingIs(playing: string): void {
-        if (playing === this.state.playing) {
+        const was = this.state.playing;
+        if (playing === was) {
             return;
         }
-        this.setAll((state) => playAs(state, playing, this.paramResolver()));
+        // An update asked for before a format has the control in what it lands as.
+        this.setAll((state) =>
+            state.playing === was
+                ? playAs(state, playing, this.paramResolver())
+                : state,
+        );
     }
 
     /**
@@ -100,7 +117,7 @@ export class Timeline {
     }
 
     private setAll(change: (state: State) => State): void {
-        this.state = change(this.state);
+        this.become({ state: change(this.state), steps: [] });
         for (const moment of this.open) {
             moment.state = change(moment.state);
         }
@@ -114,7 +131,7 @@ export class Timeline {
         moment: Moment,
         author: string,
         withNeeds: boolean,
-        playing?: string,
+        playing: string,
     ): void {
         const { plays } = compose(moment.state, author);
         const landed = play(
@@ -123,48 +140,65 @@ export class Timeline {
                 plays.has(change) &&
                 (withNeeds || [author, NOBODY].includes(change.owner)),
         );
-        const base =
-            playing === undefined
-                ? landed
-                : playAs(landed, playing, this.paramResolver());
+        const base = playAs(landed, playing, this.paramResolver());
         const { at } = moment;
         const { backlog } = this;
         this.close(moment);
         for (const other of this.open) {
-            other.state = this.replay(base, backlog.slice(at, other.at));
+            other.state = this.replay(base, backlog.slice(at, other.at)).state;
             other.at = Math.max(at, other.at);
         }
-        this.state = this.replay(base, backlog.slice(at));
+        this.become(this.replay(base, backlog.slice(at)));
     }
 
-    private replay(base: State, edits: readonly Written[]): State {
-        return edits.reduce((before, written) => {
-            const { edits: left, state: laidOut } =
-                written.kind === 'format'
-                    ? formatted(before, written)
-                    : { edits: [written], state: before };
-            const next = left.reduceRight((state, each) => {
-                const { made, state: clear } = clearOf(state, each);
-                return WAYS[made.kind](clear, made, this.paramResolver());
-            }, laidOut);
-            return remembered(next);
-        }, remembered(base));
+    private become({ state, steps }: Replayed): void {
+        this.state = state;
+        this.steps = steps;
     }
-}
 
-/** `state` with the layout that `written` made, and the edits that it made too. */
-function formatted(
-    state: State,
-    written: Written,
-): { edits: Written[]; state: State } {
-    const { end, start, text } = written;
-    const live = textOf(state);
-    const after = live.slice(0, start) + text + live.slice(end);
-    const next = formatIn(state, written);
-    const edits = diffEdits(textOf(next), after);
-    return {
-        edits: edits.map((each) => ({ ...written, ...each })),
-        state: next,
+    /** `edits` made to `base`, to which `steps` led. */
+    private replay(
+        base: State,
+        edits: readonly Written[],
+        steps: readonly Step[] = [],
+    ): Replayed {
+        return edits.reduce(
+            (now, written) => {
+                const before = now.state;
+                const state = remembered(this.after(now, written));
+                const isPlaying = state.playing === before.playing;
+                return {
+                    state,
+                    steps: isPlaying
+                        ? [...now.steps, { before, written }].slice(-STEPS)
+                        : [],
+                };
+            },
+            { state: remembered(base), steps },
+        );
+    }
+
+    /** The state that `written` leaves. */
+    private after({ state, steps }: Replayed, written: Written): State {
+        if (written.kind === 'format') {
+            const { rest, state: laidOut } = formatIn(state, written);
+            return rest.reduceRight(this.edited, laidOut);
+        }
+        const undone =
+            written.kind === 'undo'
+                ? unwritten(
+                      state,
+                      written,
+                      steps,
+                      (...all) => this.replay(...all).state,
+                  )
+                : null;
+        return undone ?? this.edited(state, written);
+    }
+
+    private readonly edited = (state: State, written: Written): State => {
+        const { made, state: clear } = clearOf(state, written);
+        return WAYS[made.kind](clear, made, this.paramResolver());
     };
 }
 

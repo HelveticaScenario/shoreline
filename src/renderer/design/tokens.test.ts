@@ -468,6 +468,10 @@ describe('design tokens', () => {
             expect(
                 Math.abs(hueOf(shade) - hueOf(SESSION_HUES.own)),
             ).toBeLessThan(5);
+            // A comment, the darkest text there is, still shows on it.
+            expect(
+                contrastRatio(tokens.color.syntax.comment, shade),
+            ).toBeGreaterThanOrEqual(1.4);
         }
     });
 

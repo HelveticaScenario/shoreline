@@ -72,11 +72,11 @@ export class SharedBuffer {
         return made ? [made] : [];
     }
 
-    /** Takes `text` as what `author` made of it. */
-    become(text: string, author: string): void {
+    /** Takes `text` as what `author` made of it, by an edit of `kind`. */
+    become(text: string, author: string, kind: EditKind): void {
         const made = diffEdit(this.text, text);
         if (made) {
-            this.edit([made], author);
+            this.edit([made], author, kind);
         }
     }
 
