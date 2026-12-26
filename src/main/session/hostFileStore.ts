@@ -1,11 +1,11 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
+import { moveEntry } from '../moveEntry';
 import {
     deleteWorkspacePath,
     normalizeRelativePath,
     readDiskForEditor,
-    renameWorkspacePath,
     resolveInsideWorkspace,
     writeDiskFromEditor,
 } from './hostWorkspaceFs';
@@ -284,7 +284,7 @@ export class HostFileStore {
             newNorm,
         );
         this.fsMutationGen++;
-        await renameWorkspacePath(absOld, absNew);
+        await moveEntry(absOld, absNew);
         this.hooks.docs.rename(oldNorm, newNorm);
         this.hooks.bridge.onPathRenamed?.({
             newPath: newNorm,

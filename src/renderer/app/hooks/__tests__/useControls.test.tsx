@@ -442,6 +442,7 @@ test('streams throttled live slider moves, acquires/releases lock, and commits o
         applyCodePreviewEdits: () => false,
         encodeRelPos: () => undefined,
         getModelText: () => null,
+        rename: () => {},
         resolveRelPos: () => null,
         resyncModel: () => {},
         syncLocalPreviewToYjs: (bufferId) => {

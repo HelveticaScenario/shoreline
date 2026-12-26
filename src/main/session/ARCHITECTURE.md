@@ -60,6 +60,9 @@ editor → renderer's document → main → host → every other guest with the 
 that counts, and only the host writes files to disk (`hostFileStore.ts`). A file
 that changes on the host's disk during a session counts as the host's edit.
 
+The host tells everyone of a rename before it sends the new tab list, so each
+guest moves the open tab along rather than closing it and opening another.
+
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
 

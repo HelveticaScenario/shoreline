@@ -140,27 +140,10 @@ export function useEditorBuffers({
     const closeRemoteBuffer = (bufferId: string) =>
         dispatch({ bufferId, type: 'close' });
 
-    const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
-        const prefix = `${oldPath}/`;
-        for (const buf of buffers) {
-            if (buf.kind === 'untitled' && buf.id === oldPath) {
-                viewStates.move(oldPath, newPath);
-                continue;
-            }
-            if (buf.kind !== 'file') {
-                continue;
-            }
-            if (buf.filePath === oldPath) {
-                viewStates.move(oldPath, newPath);
-            } else if (buf.filePath.startsWith(prefix)) {
-                viewStates.move(
-                    buf.filePath,
-                    `${newPath}${buf.filePath.slice(oldPath.length)}`,
-                );
-            }
-        }
-        dispatch({ newPath, oldPath, type: 'remotePathRenamed' });
-    };
+    // The session has already replaced the shared text of a buffer something
+    // moves onto, so there are no edits of its own left to keep.
+    const applyRemotePathRenamed = (oldPath: string, newPath: string) =>
+        files.applyPathRenamed(oldPath, newPath, false);
 
     const adoptBufferId = (filePath: string, id: string) =>
         dispatch({ filePath, id, type: 'adoptId' });

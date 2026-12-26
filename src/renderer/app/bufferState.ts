@@ -9,6 +9,7 @@ import {
     withoutPreview,
     withUntitledSavedAs,
 } from './bufferList';
+import { withPathRenamed } from './bufferRename';
 import {
     getBufferId,
     withBufferContent,
@@ -64,8 +65,14 @@ export type BufferAction =
     | { type: 'close'; bufferId: string }
     /** Close the buffer of a file removed from disk. */
     | { type: 'deleteFile'; filePath: string }
-    /** Carry the buffer of a file moved on disk to its new path. */
-    | { type: 'renameFile'; oldPath: string; newPath: string }
+    /** Carry open buffers along when a file or folder is renamed or moved;
+     *  see `withPathRenamed`. */
+    | {
+          type: 'pathRenamed';
+          oldPath: string;
+          newPath: string;
+          keepReplaced: boolean;
+      }
     /** An untitled buffer was written to `filePath` as `savedContent`. */
     | {
           type: 'saveUntitledAs';
@@ -92,8 +99,6 @@ export type BufferAction =
     | { type: 'revertToDisk'; bufferId: string; diskContent: string }
     /** Close every file buffer with unsaved changes, dropping the changes. */
     | { type: 'discardUnsavedFiles' }
-    /** Carry open buffers along when a remote peer renames a file or folder. */
-    | { type: 'remotePathRenamed'; oldPath: string; newPath: string }
     /** Close open buffers when a remote peer deletes a file or folder. */
     | { type: 'remotePathDeleted'; filePath: string };
 
@@ -269,20 +274,13 @@ export const bufferReducer = (
                 state,
                 (b) => b.kind === 'file' && b.filePath === action.filePath,
             );
-        case 'renameFile':
-            if (!findFileBuffer(buffers, action.oldPath)) {
-                return state;
-            }
-            return {
-                activeBufferId:
-                    activeBufferId === action.oldPath
-                        ? action.newPath
-                        : activeBufferId,
-                buffers: updateFileBuffer(buffers, action.oldPath, (b) => ({
-                    ...b,
-                    filePath: action.newPath,
-                })),
-            };
+        case 'pathRenamed':
+            return withPathRenamed(
+                state,
+                action.oldPath,
+                action.newPath,
+                action.keepReplaced,
+            );
         case 'saveUntitledAs':
             if (!findBuffer(buffers, action.untitledId)) {
                 return state;
@@ -343,51 +341,6 @@ export const bufferReducer = (
             };
         case 'discardUnsavedFiles':
             return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
-        case 'remotePathRenamed': {
-            const untitledSource = findBuffer(buffers, action.oldPath);
-            if (untitledSource && untitledSource.kind === 'untitled') {
-                return {
-                    activeBufferId:
-                        activeBufferId === action.oldPath
-                            ? action.newPath
-                            : activeBufferId,
-                    buffers: withUntitledSavedAs(
-                        buffers,
-                        action.oldPath,
-                        action.newPath,
-                        untitledSource.content,
-                    ),
-                };
-            }
-            const prefix = `${action.oldPath}/`;
-            const remap = (p: string): string =>
-                p === action.oldPath
-                    ? action.newPath
-                    : p.startsWith(prefix)
-                      ? `${action.newPath}${p.slice(action.oldPath.length)}`
-                      : p;
-            let changed = false;
-            const nextBuffers = buffers.map((b) => {
-                if (b.kind !== 'file') {
-                    return b;
-                }
-                const nextPath = remap(b.filePath);
-                if (nextPath === b.filePath) {
-                    return b;
-                }
-                changed = true;
-                return { ...b, filePath: nextPath };
-            });
-            if (!changed) {
-                return state;
-            }
-            return {
-                activeBufferId: activeBufferId
-                    ? remap(activeBufferId)
-                    : activeBufferId,
-                buffers: nextBuffers,
-            };
-        }
         case 'remotePathDeleted': {
             const prefix = `${action.filePath}/`;
             return withoutBuffers(

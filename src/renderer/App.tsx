@@ -147,13 +147,6 @@ function App() {
     const activeSourceId =
         buffers.find((b) => getBufferId(b) === activeBufferId)?.id ??
         activeBufferId;
-    const fileActions = useFileActions({
-        chooseWorkspace: workspace.choose,
-        ensureKeybindingsFile: keybindingsFile.ensureFile,
-        files,
-        showError: errors.show,
-    });
-
     const { getCode, handleEditorChange } = useLatestCode(
         patchCode,
         files.handlePatchChange,
@@ -169,6 +162,13 @@ function App() {
         mixer,
     });
     const { isClockRunning, patchUi } = patch;
+    const fileActions = useFileActions({
+        chooseWorkspace: workspace.choose,
+        ensureKeybindingsFile: keybindingsFile.ensureFile,
+        files,
+        onPathRenamed: patch.renameRunningBuffer,
+        showError: errors.show,
+    });
     const playbackGenRef = useRef(0);
     const applyRemotePlaybackLatest = useEffectEvent(
         (command: Parameters<typeof patch.applySessionPlayback>[0]) => {
@@ -483,6 +483,7 @@ function App() {
                                 currentFile={activeBufferId}
                                 viewStates={files.viewStates}
                                 openFiles={buffers.map(getBufferId)}
+                                openSourceIds={buffers.map((b) => b.id)}
                                 onChange={handleEditorChange}
                                 onEditorChange={setEditorInstance}
                                 scopeViews={patchUi.scopeViews}
@@ -542,7 +543,7 @@ function App() {
                             buffers={buffers}
                             activeBufferId={activeBufferId}
                             runningBufferId={patch.runningBufferId}
-                            renamingPath={files.renamingPath}
+                            renaming={files.renaming}
                             formatLabel={fileName}
                             onSelectBuffer={files.setActiveBufferId}
                             onOpenFile={fileActions.open}
@@ -550,8 +551,9 @@ function App() {
                             onCloseBuffer={files.closeBuffer}
                             onRefreshTree={workspace.refreshFileTree}
                             onRenameCommit={fileActions.commitRename}
-                            onRenameCancel={() => files.setRenamingPath(null)}
+                            onRenameCancel={files.cancelRename}
                             onKeepBuffer={files.keepBuffer}
+                            onMoveEntry={fileActions.move}
                         />
                     }
                     performContent={<PerformancePanel />}

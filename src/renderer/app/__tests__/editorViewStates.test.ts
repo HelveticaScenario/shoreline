@@ -54,6 +54,21 @@ describe('createEditorViewStates', () => {
         expect(ed.line).toBe(40);
     });
 
+    test('a moved folder takes the view states of the files in it along', () => {
+        const viewStates = createEditorViewStates();
+        const ed = fakeEditor();
+        show(viewStates, ed, '/w/set/a.sl');
+        ed.line = 40;
+        show(viewStates, ed, '/w/settle.sl');
+        ed.line = 20;
+        show(viewStates, ed, undefined);
+        viewStates.move('/w/set', '/w/live');
+        show(viewStates, ed, '/w/live/a.sl');
+        expect(ed.line).toBe(40);
+        show(viewStates, ed, '/w/settle.sl');
+        expect(ed.line).toBe(20);
+    });
+
     test('a move onto an open buffer replaces its view state', () => {
         const viewStates = createEditorViewStates();
         const ed = fakeEditor();

@@ -395,6 +395,8 @@ export interface ContextMenuAction {
     command: ContextMenuCommand;
     path?: string;
     bufferId?: string;
+    /** Whether the menu was opened on a row of the workspace tree. */
+    isWorkspaceFile?: boolean;
     /** Set for `editor` and `docsExample`: the id to dispatch in the renderer. */
     commandId?: string;
 }

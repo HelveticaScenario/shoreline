@@ -46,6 +46,7 @@ import { codeStyleFromPrettier } from '@shoreline/lang';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import { createPlayingPatchReader } from './playingPatch';
 import { readInstallIdentity } from './session/installIdentity';
+import { remapPath } from './session/sessionPathMaps';
 import { SessionManager } from './session/sessionManager';
 import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
@@ -129,6 +130,7 @@ import * as net from 'net';
 import * as os from 'os';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
+import { DestinationTakenError, moveEntry } from './moveEntry';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
@@ -917,28 +919,6 @@ function watchMissingTarget(target: string): fs.FSWatcher | null {
 }
 
 /**
- * Move a file or folder. A linked folder can sit on another drive, where a
- * rename cannot reach, so the move falls back to a copy and a delete there.
- */
-function moveEntry(from: string, to: string): void {
-    try {
-        fs.renameSync(from, to);
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') {
-            throw error;
-        }
-        fs.cpSync(from, to, {
-            errorOnExist: true,
-            force: false,
-            preserveTimestamps: true,
-            recursive: true,
-            verbatimSymlinks: true,
-        });
-        fs.rmSync(from, { recursive: true });
-    }
-}
-
-/**
  * Type-safe IPC handler registration
  */
 function registerIPCHandler<T extends keyof typeof IPC_CHANNELS>(
@@ -1527,6 +1507,7 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
                         command: 'rename',
                         path: options.path,
                         bufferId: options.bufferId,
+                        isWorkspaceFile: options.isWorkspaceFile,
                     }),
                 label: 'Rename...',
             }),
@@ -1780,6 +1761,39 @@ registerIPCHandler('FS_WATCH_OPEN_FILES', (filePaths) => {
 /** Content this process last wrote to each file, as the editor sees it. */
 const lastWrittenContent = new Map<string, string>();
 
+/** Records `content` as this process's own for a file, under its path as given
+ *  and its real one, so the watcher does not take it for an outside edit. */
+function noteOwnContent(absolutePath: string, content: string): void {
+    lastWrittenContent.set(absolutePath, content);
+    try {
+        lastWrittenContent.set(fs.realpathSync(absolutePath), content);
+    } catch {
+        // Not on disk yet.
+    }
+}
+
+/** Notes what the open files a session moved hold at their new paths. The
+ *  shared text can be ahead of it, and stays. */
+function noteMovedContent(oldPath: string, newPath: string): void {
+    const root = activeWorkspaceRoot();
+    if (!root) {
+        return;
+    }
+    for (const filePath of new Set(watchedPathSpellings.values())) {
+        const relative = sessionRelPath(filePath);
+        const moved = relative && remapPath(relative, oldPath, newPath);
+        if (!moved || moved === relative) {
+            continue;
+        }
+        const absolutePath = path.join(root, moved);
+        try {
+            noteOwnContent(absolutePath, readEditorContent(absolutePath));
+        } catch {
+            // Gone again: there is nothing to compare with.
+        }
+    }
+}
+
 // @ts-expect-error - async when reading via an active multiplayer session
 registerIPCHandler('FS_READ_FILE', async (relativePath) => {
     if (sessionManager.isConnected()) {
@@ -1894,6 +1908,18 @@ registerIPCHandler(
     },
 );
 
+/** What a rename or move that threw `error` answers the renderer. */
+function moveFailure(error: unknown, fallback: string) {
+    if (error instanceof DestinationTakenError) {
+        return {
+            error: 'A file with that name already exists.',
+            success: false,
+        };
+    }
+    console.error(`${fallback}:`, error);
+    return { error: fallback, success: false };
+}
+
 // @ts-expect-error - async when renaming via an active multiplayer session
 registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
     const sessionResult = await runInSessionFs(
@@ -1917,39 +1943,10 @@ registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
     }
 
     try {
-        // Ensure target directory exists
-        const dir = path.dirname(newAbsolutePath);
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
-        }
-
-        // Check for collision
-        if (fs.existsSync(newAbsolutePath)) {
-            // Check if it's the same file (e.g. case-only rename on case-insensitive FS)
-            try {
-                const oldStat = fs.statSync(oldAbsolutePath);
-                const newStat = fs.statSync(newAbsolutePath);
-                // If inodes coincide, it's the same file, so allow rename (case change)
-                if (oldStat.ino !== newStat.ino) {
-                    return {
-                        error: 'A file with that name already exists.',
-                        success: false,
-                    };
-                }
-            } catch {
-                // If we can't verify, be safe and prevent overwrite
-                return {
-                    error: 'A file with that name already exists.',
-                    success: false,
-                };
-            }
-        }
-
-        moveEntry(oldAbsolutePath, newAbsolutePath);
+        await moveEntry(oldAbsolutePath, newAbsolutePath);
         return { success: true };
     } catch (error) {
-        console.error('Error renaming file:', error);
-        return { error: `Failed to rename file: ${oldPath}`, success: false };
+        return moveFailure(error, `Failed to rename file: ${oldPath}`);
     }
 });
 
@@ -2009,17 +2006,10 @@ registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
     }
 
     try {
-        // Ensure target directory exists
-        const dir = path.dirname(destAbsolutePath);
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
-        }
-
-        moveEntry(sourceAbsolutePath, destAbsolutePath);
+        await moveEntry(sourceAbsolutePath, destAbsolutePath);
         return { success: true };
     } catch (error) {
-        console.error('Error moving file:', error);
-        return { error: `Failed to move file: ${sourcePath}`, success: false };
+        return moveFailure(error, `Failed to move file: ${sourcePath}`);
     }
 });
 
@@ -2955,6 +2945,9 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_DELETED, event);
     },
     onPathRenamed: (event) => {
+        if (sessionManager.getRole() === 'host') {
+            noteMovedContent(event.oldPath, event.newPath);
+        }
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_RENAMED, event);
     },
     onPlaybackCommand: (command) => {
@@ -2988,15 +2981,7 @@ const sessionManager = new SessionManager({
             : content;
         // Record before writing (under both raw and realpath spellings) so the
         // file watcher firing synchronously on write recognises our own save.
-        lastWrittenContent.set(absPath, content);
-        try {
-            const real = fs.realpathSync(absPath);
-            if (real !== absPath) {
-                lastWrittenContent.set(real, content);
-            }
-        } catch {
-            // File may not exist yet; raw spelling covers creation.
-        }
+        noteOwnContent(absPath, content);
         await fs.promises.writeFile(absPath, toWrite, 'utf-8');
     },
 });

@@ -28,6 +28,15 @@ export function isIgnoredName(name: string): boolean {
     return name.startsWith('.') || name === 'node_modules';
 }
 
+/** Whether `folder` holds nothing but files the explorer ignores. */
+function isEmptyFolder(folder: string): boolean {
+    try {
+        return fs.readdirSync(folder).every(isIgnoredName);
+    } catch {
+        return false;
+    }
+}
+
 /** The explorer's file type for a patch or an asset a patch can load, or undefined for any other file. */
 function explorerFileType(filename: string): FileTreeEntry['fileType'] {
     if (isPatchPath(filename)) {
@@ -39,7 +48,8 @@ function explorerFileType(filename: string): FileTreeEntry['fileType'] {
 /**
  * Read the workspace folder, following links to files and folders wherever
  * they point. Hidden files and `node_modules` are skipped, as are broken
- * links and a link back into a folder it sits in, which would never end.
+ * links and a link back into a folder it sits in, which would never end. A
+ * folder is listed when it is empty or a file of the explorer's is in it.
  */
 export function readWorkspaceTree(root: string): WorkspaceTree {
     const linkedFolders = new Map<string, string>();
@@ -128,7 +138,7 @@ export function readWorkspaceTree(root: string): WorkspaceTree {
                     itemRelativePath,
                     new Set(ancestors).add(real),
                 );
-                if (children.length > 0) {
+                if (children.length > 0 || isEmptyFolder(itemAbsolutePath)) {
                     entries.push({
                         children,
                         name: item.name,

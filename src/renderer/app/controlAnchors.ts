@@ -49,9 +49,9 @@ export function createControlAnchors(
             const index = controls.findIndex((c) => c.moduleId === moduleId);
             const range = ranges.getRange(index);
             return range &&
-                model.getValueLengthInRange(range) ===
+                ranges.model.getValueLengthInRange(range) ===
                     controls[index].fnName.length
-                ? model.getOffsetAt(range.getStartPosition())
+                ? ranges.model.getOffsetAt(range.getStartPosition())
                 : null;
         },
     };

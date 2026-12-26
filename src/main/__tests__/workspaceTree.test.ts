@@ -128,6 +128,29 @@ describe('readWorkspaceTree file types', () => {
     });
 });
 
+describe('readWorkspaceTree folders', () => {
+    test('an empty folder is listed, one without the explorer’s files is not', () => {
+        const root = folder('tree-empty');
+        for (const name of ['drained', 'fresh', 'notes', 'nested']) {
+            fs.mkdirSync(path.join(root, name));
+        }
+        fs.writeFileSync(path.join(root, 'drained', '.DS_Store'), '');
+        fs.writeFileSync(path.join(root, 'notes', 'todo.txt'), '');
+        fs.mkdirSync(path.join(root, 'nested', 'inner'));
+
+        expect(readWorkspaceTree(root).entries).toEqual([
+            expect.objectContaining({ children: [], name: 'drained' }),
+            expect.objectContaining({ children: [], name: 'fresh' }),
+            expect.objectContaining({
+                children: [
+                    expect.objectContaining({ children: [], name: 'inner' }),
+                ],
+                name: 'nested',
+            }),
+        ]);
+    });
+});
+
 describe('resolveWorkspacePath through links', () => {
     let root: string;
     let library: string;
