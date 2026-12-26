@@ -11,7 +11,10 @@ import { makeBridge } from './sessionPeerDocs';
  * A real `HostSession` over `files`, on no network. Any id is a guest of it,
  * whose edits arrive as they do over the wire.
  */
-export async function createHostSim(files: Record<string, string>) {
+export async function createHostSim(
+    files: Record<string, string>,
+    workspace = '/tmp/ws',
+) {
     let release: (() => void) | null = null;
     let held: Promise<void> | null = null;
     const bridge = makeBridge({
@@ -26,7 +29,7 @@ export async function createHostSim(files: Record<string, string>) {
         join: () => ({ flushed: async () => {} }),
         on: () => {},
     } as unknown as Hyperswarm;
-    const host = new HostSession(bridge, () => swarm, '/tmp/ws', {
+    const host = new HostSession(bridge, () => swarm, workspace, {
         displayName: 'Host',
         initialBuffers: Object.entries(files).map(([path, content]) => ({
             content,

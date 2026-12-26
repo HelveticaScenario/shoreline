@@ -265,7 +265,7 @@ describe('a session run', () => {
         expect(discardPrepared).toHaveBeenCalledOnce();
     });
 
-    test('whose buffer is renamed or deleted while guests prepare settles as cancelled', async () => {
+    test('whose buffer is renamed or deleted while guests prepare tells its performer', async () => {
         const barrier = gate<AssetBarrierResult>();
         const held = vi.fn(() => barrier.promise);
         const { assetBarrier, finalizeRun, run, runner } = makeRunner({
@@ -284,7 +284,7 @@ describe('a session run', () => {
         expect(assetBarrier.cancel).not.toHaveBeenCalled();
 
         runner.cancelRunOn('song.sl');
-        await expect(pending).resolves.toEqual(CANCELLED);
+        await expect(pending).rejects.toThrow('moved, renamed or deleted');
         expect(finalizeRun).not.toHaveBeenCalled();
     });
 

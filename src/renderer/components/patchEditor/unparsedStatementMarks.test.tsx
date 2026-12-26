@@ -76,6 +76,20 @@ describe('a statement that does not parse', () => {
         expect(song.shown()).toBe('a: $saw([5 ← 1]).\n$setTempo([6 ← 2]).');
     });
 
+    it.each([
+        ['.gain(3)', "'x"],
+        ['.gain(4)', '}'],
+        ['.gain(4)', '2'],
+    ])('is no new one where it still parses (%s, %s)', (step, typed) => {
+        const song = songEditor('a: $saw(1).gain(3)', `a: $saw(1)${step}`);
+        let at = endOf(song, '$saw(1)');
+        for (const key of typed) {
+            song.type(at++, key);
+            wait();
+            expect(song.shown()).toMatch(/^a: \$saw\(1\)\{\.gain\(3\)\}/);
+        }
+    });
+
     it('is compared with the one of its kind that it was', () => {
         const song = songEditor(
             '$out($saw(1))\n$out($sine(2))',

@@ -2,6 +2,7 @@ import type { Written } from './backlog';
 import {
     type Change,
     has,
+    isAlike,
     overlap,
     retell,
     type State,
@@ -18,32 +19,53 @@ import { give, isSeparator } from './telling';
  * they wrote beside and are done with. One that they typed again is theirs.
  */
 export function givenBack(before: State, now: State, made: Written): State {
-    const own = new Set(
-        before.changes
-            .filter(({ owner }) => owner === made.author)
-            .flatMap((change) => waysOf(before.playing, change))
-            .map(({ text }) => text),
-    );
+    const own = before.changes
+        .filter(({ owner }) => owner === made.author)
+        .flatMap((change) => waysOf(before.playing, change));
     const live = textOf(now);
-    // Whoever deletes some of what it takes to parse holds what is left.
+    // Whoever types in it holds it until what they typed parses, and whoever
+    // deletes some of what it takes to parse holds what is left.
     const isBroken =
         made.kind !== 'undo' &&
-        made.text === '' &&
         readPatch(live).broken.some(
             ({ end, start }) => start <= made.start && made.start <= end,
         );
     const gone = [...before.changes, ...cutFrom(before, made)];
-    const canBeBack = (text: string) =>
+    const isUncommented = ({ from, text, to }: Change) =>
+        text === '' &&
+        made.text !== '' &&
+        isMark(before.playing.slice(from, to));
+    const canBeBack = (was: Change) =>
         !isBroken &&
-        live.includes(text) &&
-        (made.kind === 'undo' || (text.trim() !== '' && !own.has(text)));
-    return [...before.taken, ...before.changes]
-        .filter(({ owner, text }) => owner !== made.author && canBeBack(text))
+        live.includes(was.text) &&
+        (made.kind === 'undo' ||
+            ((was.text.trim() !== '' || isUncommented(was)) &&
+                !own.some((each) => isAlike(each, was))));
+    const back = [...before.taken, ...before.changes]
+        .filter((was) => was.owner !== made.author && canBeBack(was))
         .reduceRight(
             (next, was) => withBack(next, was, made, before.changes, gone),
             now,
         );
+    return isBroken ? back : withDeletions(before, back, made);
 }
+
+/**
+ * `now` with each deletion of someone else's that an edit left as it was theirs
+ * again: what it deletes was not there for the edit's author to delete.
+ */
+const withDeletions = (before: State, now: State, { author }: Written): State =>
+    now.changes.reduce((next, change, k) => {
+        const was =
+            change.owner === author &&
+            change.text === '' &&
+            !has(before.changes, change) &&
+            before.changes.find((each) => isAlike(each, change));
+        return was ? give(next, k, was.owner) : next;
+    }, now);
+
+/** Whether some code only comments out what comes after it. */
+const isMark = (text: string) => text.trim() === '//';
 
 /** From where to where of what plays. */
 type Stretch = Pick<Change, 'from' | 'to'>;
@@ -61,6 +83,26 @@ function cutFrom(state: State, { end, start }: Written): Stretch[] {
             };
         })
         .filter(({ from, to }) => from < to);
+}
+
+/** Whether the performer of a change had already cut all it does, in `cs`. */
+const isCut = (cs: readonly Change[], change: Change): boolean =>
+    cs.reduce(
+        (at, { from, owner, to }) =>
+            owner === change.owner && from <= at ? Math.max(at, to) : at,
+        change.from,
+    ) >= change.to;
+
+/** A change that only adds to what plays there, as only what it adds. */
+function leastOf(change: Change, playing: string): Change {
+    const { from, text, to } = change;
+    const was = playing.slice(from, to);
+    if (text.startsWith(was)) {
+        return { ...change, from: to, text: text.slice(was.length) };
+    }
+    return text.endsWith(was)
+        ? { ...change, text: text.slice(0, -was.length), to: from }
+        : change;
 }
 
 /** Whether code that plays in a stretch is in none of `others`. */
@@ -152,16 +194,22 @@ function toldAs(
         first,
         ...run.flatMap((each) => [each.start, each.end]),
         last,
+        // Lines typed above or below it are apart from it.
+        ...(text.startsWith('\n') ? [start] : []),
+        ...(text.endsWith('\n') ? [start + text.length] : []),
     ];
     const replaced = [...run.map(({ change }) => change), ...gone];
     const isSeam = (at: number) =>
         seams.some((seam) =>
             isSeparator(live.slice(Math.min(seam, at), Math.max(seam, at))),
         );
-    const isTyped = (at: number, end: number) =>
-        !isSeparator(
-            live.slice(Math.max(at, start), Math.min(end, start + text.length)),
+    const isTyped = (at: number, end: number) => {
+        const part = live.slice(
+            Math.max(at, start),
+            Math.min(end, start + text.length),
         );
+        return !isSeparator(part) || (part !== '' && isMark(was.text));
+    };
     for (let at = first; at + was.text.length <= last; at++) {
         const end = at + was.text.length;
         if (!live.startsWith(was.text, at)) {
@@ -171,7 +219,9 @@ function toldAs(
             { from, owner: author, text: live.slice(first, at), to: was.from },
             { from: was.to, owner: author, text: live.slice(end, last), to },
         ].map((each) =>
-            each.text === playing.slice(each.from, each.to) ? [] : [each],
+            each.text === playing.slice(each.from, each.to)
+                ? []
+                : [leastOf(each, playing)],
         );
         const isApart =
             (before.length === 0 || isSeam(at)) &&
@@ -199,13 +249,19 @@ function toldAs(
             isBack = hasMore && !isTyped(at, end);
         }
         const isMixed =
-            added.some((each) => each.from < each.to) &&
+            added.some((each) => each.from < each.to && !isCut(old, each)) &&
             added.some((each) => each.text !== '');
         // `was` can read as code that plays, such as what it became.
         const replacesMore = added.some((each) =>
             hasMoreThan(replaced, playing, each),
         );
-        if (!isBack || isMixed || replacesMore) {
+        // The same code gone on one side of `was` and new on the other: it is on
+        // the other side of that code.
+        const isElsewhere =
+            hasMore &&
+            added.map((each) => each.text).join('') ===
+                added.map((each) => playing.slice(each.from, each.to)).join('');
+        if (!isBack || isMixed || isElsewhere || replacesMore) {
             continue;
         }
         const told = retell(

@@ -204,6 +204,8 @@ export type SemanticControlIntent =
           group: string[];
           label: string;
           pressed: boolean;
+          /** True for code-only edits that do not change live audio. */
+          codeOnly?: boolean;
       }
     | {
           kind: 'groupCollapse';

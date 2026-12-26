@@ -192,10 +192,36 @@ module Edits {
     }
   }
 
-  /** Whether an edit is neither in nor right beside a change that `you` hold. */
+  /** Where all of what an edit is in or right beside starts. */
+  function ReachStart(cs: seq<Change>, shift: int, start: int, end: int): (r: int)
+    ensures r <= start
+  {
+    if cs == [] then start
+    else
+      var first := cs[0].from + shift;
+      var rest := ReachStart(cs[1..], shift + Growth([cs[0]]), start, end);
+      if first <= end && start <= first + |cs[0].text| && first < rest then first else rest
+  }
+
+  /** Where all of what an edit is in or right beside ends. */
+  function ReachEnd(cs: seq<Change>, shift: int, start: int, end: int): (r: int)
+    ensures end <= r
+  {
+    if cs == [] then end
+    else
+      var last := cs[0].from + shift + |cs[0].text|;
+      var rest := ReachEnd(cs[1..], shift + Growth([cs[0]]), start, end);
+      if cs[0].from + shift <= end && start <= last && rest < last then last else rest
+  }
+
+  /**
+   * Whether `you` hold no change that an edit is in or right beside, nor one
+   * right beside a change that it is in or right beside.
+   */
   predicate Elsewhere(s: State, start: nat, end: nat, you: string) {
     forall k :: 0 <= k < |s.changes| && s.changes[k].owner == you ==>
-      End(s.changes, k) < start || end < Start(s.changes, k)
+      End(s.changes, k) < ReachStart(s.changes, 0, start, end)
+      || ReachEnd(s.changes, 0, start, end) < Start(s.changes, k)
   }
 
   lemma EditElsewhere(
@@ -215,8 +241,8 @@ module Edits {
     PickSwap(r.left, r.mid, r.right, Made(s, start, end, text, author, r), IsBy(you));
   }
 
-  /** The changes that an edit is neither in nor right beside. */
-  function Apart(cs: seq<Change>, shift: int, start: nat, end: nat): seq<Change> {
+  /** The changes that are neither in nor right beside a stretch of the text. */
+  function Apart(cs: seq<Change>, shift: int, start: int, end: int): seq<Change> {
     if cs == [] then []
     else
       var first := cs[0].from + shift;
@@ -224,10 +250,44 @@ module Edits {
         + Apart(cs[1..], shift + Growth([cs[0]]), start, end)
   }
 
+  /** The changes that are neither in nor right beside what an edit reaches. */
+  function ApartFrom(s: State, start: nat, end: nat): seq<Change> {
+    Apart(s.changes, 0, ReachStart(s.changes, 0, start, end), ReachEnd(s.changes, 0, start, end))
+  }
+
+  /**
+   * Those that others than `author` hold of them, and any that is the same as
+   * one of those.
+   */
+  function KeptFrom(s: State, start: nat, end: nat, author: string): seq<Change> {
+    var far := ApartFrom(s, start, end);
+    Pick(s.changes, (c: Change) => c.owner != author && c in far)
+  }
+
+  // It is all that you hold when an edit is elsewhere.
+  lemma KeptHas(s: State, start: nat, end: nat, author: string, you: string)
+    requires author != you && Elsewhere(s, start, end, you)
+    ensures Pick(KeptFrom(s, start, end, author), IsBy(you)) == Pick(s.changes, IsBy(you))
+  {
+    var far := ApartFrom(s, start, end);
+    var isKept := (c: Change) => c.owner != author && c in far;
+    ApartHas(s.changes, 0, ReachStart(s.changes, 0, start, end), ReachEnd(s.changes, 0, start, end), you);
+    PickIn(s.changes, IsBy(you));
+    PickIn(far, IsBy(you));
+    forall c <- s.changes ensures (isKept(c) && c.owner == you) == IsBy(you)(c) {
+      if c.owner == you {
+        assert c in Pick(s.changes, IsBy(you));
+        assert c in Pick(far, IsBy(you));
+      }
+    }
+    PickPick(s.changes, isKept, IsBy(you));
+    PickAgree(s.changes, IsBy(you), (c: Change) => isKept(c) && IsBy(you)(c));
+  }
+
   /**
    * Whether `told` is another way to tell `plain`, which an edit to `s` by
-   * `author` left. The text is the same, others keep every change that the edit
-   * is not beside, and nobody holds one that was not theirs.
+   * `author` left. The text is the same, others keep every change that is not
+   * beside what the edit reaches, and nobody holds one that was not theirs.
    */
   predicate IsFair(
     s: State, start: nat, end: nat, author: string, h: Habits, plain: State, told: State
@@ -235,7 +295,7 @@ module Edits {
     requires Valid(s) && Valid(plain) && start <= end <= |Text(s)|
   {
     var theirs := Pick(told.changes, IsNotBy(author));
-    var kept := Pick(Apart(s.changes, 0, start, end), IsNotBy(author));
+    var kept := KeptFrom(s, start, end, author);
     && told.playing == s.playing
     && Fits(told.changes, 0, |s.playing|)
     && Read(s.playing, told.changes, 0, |s.playing|) == Text(plain)
@@ -301,7 +361,7 @@ module Edits {
     PickIn(s.taken + Pick(s.changes, IsNotBy(author)), (c: Change) => !IsMadeIn(c, changes));
   }
 
-  lemma ApartHas(cs: seq<Change>, shift: int, start: nat, end: nat, you: string)
+  lemma ApartHas(cs: seq<Change>, shift: int, start: int, end: int, you: string)
     requires forall k :: 0 <= k < |cs| && cs[k].owner == you ==>
       End(cs, k) + shift < start || end < Start(cs, k) + shift
     ensures Pick(Apart(cs, shift, start, end), IsBy(you)) == Pick(cs, IsBy(you))
@@ -344,16 +404,14 @@ module Edits {
     var t := Type(s, start, end, text, author, h, told);
     if IsFair(s, start, end, author, h, plain, told) {
       var theirs := Pick(told.changes, others);
-      var apart := Apart(s.changes, 0, start, end);
-      var kept := Pick(apart, others);
+      var kept := KeptFrom(s, start, end, author);
       var isKept := (c: Change) => c in kept;
-      ApartHas(s.changes, 0, start, end, you);
+      KeptHas(s, start, end, author, you);
       PickIn(s.changes, mine);
-      PickIn(apart, mine);
-      PickIn(apart, others);
+      PickIn(kept, mine);
       PickIn(told.changes, others);
       forall c <- theirs ensures (isKept(c) && mine(c)) == mine(c) {
-        if mine(c) { assert c in s.changes; assert c in Pick(apart, mine); }
+        if mine(c) { assert c in s.changes; assert c in Pick(kept, mine); }
       }
       calc {
         Pick(told.changes, mine);
@@ -363,9 +421,6 @@ module Edits {
         { PickPick(theirs, isKept, mine);
           PickAgree(theirs, mine, (c: Change) => isKept(c) && mine(c)); }
         Pick(kept, mine);
-        { PickPick(apart, others, mine);
-          PickAgree(apart, mine, (c: Change) => others(c) && mine(c)); }
-        Pick(apart, mine);
         Pick(s.changes, mine);
       }
     } else {
@@ -388,11 +443,9 @@ module Edits {
     assert c in Pick(s.changes, mine);
     if IsFair(s, start, end, author, h, plain, told) {
       var theirs := Pick(told.changes, others);
-      var apart := Apart(s.changes, 0, start, end);
-      var kept := Pick(apart, others);
-      ApartHas(s.changes, 0, start, end, c.owner);
-      PickIn(apart, mine);
-      PickIn(apart, others);
+      var kept := KeptFrom(s, start, end, author);
+      KeptHas(s, start, end, author, c.owner);
+      PickIn(kept, mine);
       assert c in kept;
       PickIn(theirs, (d: Change) => d in kept);
       PickIn(told.changes, others);

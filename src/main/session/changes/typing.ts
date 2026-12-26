@@ -12,7 +12,7 @@ import {
 import type { Written } from './backlog';
 import { readPatch } from './patches';
 import { placesOf } from './places';
-import { isWord, placeBeside, withWords } from './placing';
+import { isWord, placeBeside, withRest, withWords } from './placing';
 import { givenBack } from './returning';
 import { settle } from './settle';
 
@@ -32,7 +32,12 @@ export const tidy = (
     plain: State,
     made: Written,
     paramResolver: FacetParamResolver | undefined,
-): State => settle(placeBeside(plain, made), made.author, paramResolver);
+): State =>
+    settle(
+        withRest(placeBeside(plain, made), made.author),
+        made.author,
+        paramResolver,
+    );
 
 /** Whether a deletion leaves its author's update unreadable where it is. */
 function isUndone(state: State, change: Change): boolean {
@@ -54,8 +59,18 @@ export function habitsOf(
     const live = textOf(state);
     const before = live[start - 1];
     const after = live[end];
-    // On the line it is typed on, an edit stays with the code before it.
-    const isBefore = before !== undefined && before !== '\n';
+    // On the line it is typed on, an edit stays with the code before it. A line
+    // with nothing on it yet is whoever's who started it.
+    const isStarted =
+        before === '\n' &&
+        (after === undefined || after === '\n') &&
+        placesOf(changes).some(
+            ({ change, ...place }) =>
+                place.end === start &&
+                change.owner === author &&
+                change.text.endsWith('\n'),
+        );
+    const isBefore = isStarted || (before !== undefined && before !== '\n');
     const canJoin = (change: Change, isDeletion: boolean, isLeft: boolean) => {
         const isOneWord =
             !isDeletion &&

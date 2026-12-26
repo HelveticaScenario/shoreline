@@ -136,6 +136,19 @@ describe.each(MOVERS)('a control that %s moves during a run', (_, mover) => {
         expect(sim.owners(SONG)).toEqual([]);
     });
 
+    it('plays when it is a toggle that its performer does not hear yet', async () => {
+        sim = await createHostSim({ [SONG]: patch({}) });
+        const { intent } = CONTROLS['a toggle'];
+        const played = await moveDuringRun(async () => {
+            await sim.host.commitControlIntent(
+                { ...intent, codeOnly: true },
+                mover(),
+            );
+        });
+        expect(played).toBe(patch({ isOn: 'true' }));
+        expect(sim.owners(SONG)).toEqual([]);
+    });
+
     it('plays when the text has the value already', async () => {
         sim = await createHostSim({ [SONG]: patch({}) });
         const { from, intent, to } = CONTROLS['a toggle'];
@@ -222,6 +235,26 @@ describe('a control that moves during a run of another file', () => {
         sim.land();
         expect(await running).toBe(patch({}));
         expect(sim.text(SONG)).toBe(patch({ gain: '3' }));
+    });
+});
+
+describe('a toggle clicked while the update that has it waits for its bar', () => {
+    it('is an edit of whoever clicked it, as it is not heard', async () => {
+        sim = await createHostSim({ 'next.sl': patch({}), [SONG]: patch({}) });
+        await sim.run('ana', SONG);
+        await sim.run('ana', 'next.sl', 'NextBar');
+        await sim.host.commitControlIntent(
+            {
+                ...CONTROLS['a toggle'].intent,
+                bufferPath: 'next.sl',
+                codeOnly: true,
+            },
+            'ben',
+        );
+        expect(sim.text('next.sl')).toBe(patch({ isOn: 'true' }));
+        expect(sim.owners('next.sl')).toEqual(['ben']);
+        expect(await sim.run('ana', 'next.sl')).toBe(patch({}));
+        expect(await sim.run('ben', 'next.sl')).toBe(patch({ isOn: 'true' }));
     });
 });
 

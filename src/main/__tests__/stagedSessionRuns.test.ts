@@ -43,6 +43,16 @@ describe('a run whose patch a session staged ahead of it', () => {
         expect(result.source).toBe(sine(3).join('\n'));
     });
 
+    it('takes the staged patch when its text has the move too', async () => {
+        const { moveCut, played, runStaged, stage } = await playing();
+        await stage(sine(1));
+        moveCut(SONG, 3);
+
+        await runStaged(sine(3));
+
+        expect(played()).toBe(sine(3).join('\n'));
+    });
+
     it('plays a control moved while the patch compiled', async () => {
         const { moveCut, played, runStaged, stage } = await playing();
         const staging = stage(sine(1));

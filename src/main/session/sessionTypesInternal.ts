@@ -39,6 +39,8 @@ export interface PlayingPatch {
     /** The transport position in bars at wall time `atMs`. */
     bar: number;
     atMs: number;
+    /** Whether an update waits for its bar to take its place. */
+    isChanging?: boolean;
 }
 
 export interface SessionHostBridge {

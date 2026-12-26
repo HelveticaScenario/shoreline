@@ -42,8 +42,8 @@ steps:
 1. **Nothing is lost.** The text is always exactly what was typed and what
    controls wrote.
 2. **Your edits stay yours** while others type or move controls anywhere but in
-   or right beside them, or land updates. Each still replaces the same code with
-   the same.
+   or right beside them, or in or right beside an edit that is, or land updates.
+   Each still replaces the same code with the same.
 3. **What others write elsewhere never reaches your update.** It plays the same,
    to the character. The one thing it can gain is an edit of yours that they took
    and give back.
@@ -84,11 +84,13 @@ Run it after any change to `changes.ts` or `proof/`. The unit tests do not.
 Everything that reads the language is outside the proof, so a mistake in it can
 divide edits badly but cannot break the rules above:
 
-- **How an edit is told.** `clearing.ts` first tells what others added as beside
-  the edit where it can, and a deletion from the end of the code before it as one
-  of that code alone. `typing.ts` picks which changes an edit joins, and
+- **How an edit is told.** `clearing.ts` first tells what others added or deleted
+  as beside the edit where it can (`sliding.ts`), and a deletion from the end of the code before
+  it as one of that code alone. A line that someone emptied is one they deleted
+  and a blank one, so whoever writes on it takes only that. `typing.ts` picks which changes an edit joins, and
   `undoing.ts` which one that puts code back does. Each then offers a tidier way
   to tell the result: `placing.ts` says which side of a deletion new code goes,
+  and that code which goes on from what someone else started is part of that,
   `settle.ts` divides an author's changes into one for each thing they edited
   (`units.ts`, `dividing.ts`, `src/lang/textDiff.ts`), and `returning.ts` gives
   back what they took and left whole. `type` takes it only if the text is the
@@ -103,21 +105,30 @@ divide edits badly but cannot break the rules above:
   value is its own, and so is each entry added to a list, with one comma.
 - **Whether an update can play.** `needs.ts` refuses one whose own code does not
   parse, and finds the changes of others that it makes no sense without: those
-  that declare a name it uses, or that hold the entry its own comes after.
+  that declare a name it uses, that hold the entry its own comes after, that are
+  the other half of a rename (`renaming.ts`), or without which its code would be
+  in another statement than it was written in (`straying.ts`).
   Nothing of anyone else's plays but what the sender was shown and agreed to.
 - **What is outlined.** `owners.ts` says who holds each part of a statement. It
   tells which statement is which with `pairSlots` (`src/lang/pairing.ts`), as the
-  editor's outlines do, so both mean the same one by an ID.
+  editor's outlines do, so both mean the same one by an ID. While a statement does
+  not parse, both tell its parts as they were when it last did.
 - **What a control changed.** `moments.ts` works out the moves from the
-  statements that play. It also holds the buffer as it was when each update was
-  asked for, and types what came after on top once it lands. `backlog.ts` keeps
-  that, with what one performer goes on typing in one place as one edit.
+  statements that play. Where a control adds an option or a call that someone has
+  typed but not played, `adding.ts` has their update leave the added one out. It
+  also holds the buffer as it was when each update was asked for, and types what
+  came after on top once it lands. `backlog.ts` keeps that, with what one performer
+  goes on typing in one place as one edit.
 
 `src/main/session/__tests__/brokenCode.test.ts` checks rule 3 through all of
 this, `src/main/session/__tests__/besideEdits.test.ts` and
 `src/main/session/__tests__/besideEntries.test.ts` check code written right
 beside someone else's, and `src/main/session/__tests__/facetFuzz.test.ts` and
 `src/main/session/__tests__/trackFuzz.test.ts` check who ends up holding what.
+`src/main/session/__tests__/sharedLines.test.ts` and
+`src/main/session/__tests__/renamedTracks.test.ts` check edits to the same lines,
+and `src/main/session/__tests__/lineFuzz.test.ts` that random ones play as whoever
+made them left them.
 `src/main/session/__tests__/undoneEdits.test.ts` checks that undoing an edit to
 someone else's gives it back, whatever else happened since.
 `src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9.

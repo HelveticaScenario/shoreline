@@ -25,7 +25,9 @@ export function isLiveAppliedControlIntent(
         return false;
     }
     if (
-        (intent.kind === 'mixer' || intent.kind === 'slider') &&
+        (intent.kind === 'button' ||
+            intent.kind === 'mixer' ||
+            intent.kind === 'slider') &&
         intent.codeOnly === true
     ) {
         return false;

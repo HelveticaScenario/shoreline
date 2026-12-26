@@ -37,6 +37,8 @@ export class HistoryStore {
      * where its file is now, when the file does not hold it.
      */
     private readonly startTexts = new Map<string, string>();
+    /** The history being read before it goes in `loaded`, and the path of its patch. */
+    private opening: { historyId: string; rel: string } | null = null;
     private isScanned = false;
     /** Opens, moves and saves in order, so two files never take one history. */
     private readonly tasks = new TaskQueue();
@@ -128,8 +130,11 @@ export class HistoryStore {
         if (!this.isScanned || !this.identities.isSettled) {
             return file?.id ?? null;
         }
+        const opening = this.opening?.rel === rel ? this.opening : null;
         const found =
-            this.loadedAt(rel, file) ?? this.identities.identify(rel, file);
+            this.loadedAt(rel, file) ??
+            opening ??
+            this.identities.identify(rel, file);
         return found.historyId;
     }
 
@@ -351,7 +356,12 @@ export class HistoryStore {
         const held = this.byId.get(historyId);
         const history = held ?? new OpenHistory(historyId);
         if (!held) {
-            await this.refresh(history, create);
+            this.opening = { historyId, rel };
+            try {
+                await this.refresh(history, create);
+            } finally {
+                this.opening = null;
+            }
         }
         this.identities.replaced.delete(rel);
         for (const [at, other] of this.loaded) {

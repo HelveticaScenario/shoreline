@@ -3,7 +3,7 @@ import type { EditKind } from '../../shared/sessionTypes';
 import type { TextEdit } from './changes/changes';
 import { textOf } from './changes/changes';
 import { type Moment, Timeline } from './changes/moments';
-import { ownersOf } from './changes/owners';
+import { type HeldPart, heldParts, movedParts } from './changes/owners';
 import type { SlotOwners } from './hostClaims';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 
@@ -15,6 +15,8 @@ export class SharedBuffer {
     private readonly timeline: Timeline;
     /** Every performer who edited it, the latest last. */
     private lately: readonly string[] = [];
+    /** Who held what when `owners` was last read, where it is since. */
+    private held: readonly HeldPart[] = [];
 
     constructor(
         public path: string,
@@ -48,6 +50,7 @@ export class SharedBuffer {
         }
         for (const each of edits) {
             this.timeline.write({ ...each, author, kind });
+            this.held = movedParts(this.held, each);
         }
     }
 
@@ -95,7 +98,17 @@ export class SharedBuffer {
 
     /** Who holds each slot and facet that differs from what plays. */
     get owners(): SlotOwners {
-        return ownersOf(this.timeline.state, this.lately, this.paramResolver());
+        this.held = heldParts(
+            this.timeline.state,
+            this.lately,
+            this.paramResolver(),
+            this.held,
+        );
+        return new Map(
+            this.held.flatMap(({ ids, owner }) =>
+                ids.map((id) => [id, owner] as const),
+            ),
+        );
     }
 
     isUnder(path: string): boolean {

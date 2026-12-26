@@ -161,6 +161,23 @@ describe('HistoryRecorder', () => {
         },
     );
 
+    it('keeps a control moved in a saved buffer out of the history of the next one with its id', async () => {
+        const { cancel, control, land, recorder, run, written } = setup();
+        land(run(BASE, { file: undefined, sourceId: 'untitled-1' }));
+        recorder.noteUntitledSaved('untitled-1', FILE);
+        const queued = run(
+            { bass: 'b=1' },
+            { file: undefined, sourceId: 'untitled-1' },
+        );
+        control('cut', 1);
+        cancel(queued);
+        control('cut', 2);
+        expect(await written()).toEqual([
+            expect.objectContaining({ file: FILE, src: sourceOf(BASE) }),
+            expect.objectContaining({ control: true, file: FILE, parent: 0 }),
+        ]);
+    });
+
     it('gives a new untitled buffer its own history when it plays the code of the one before', async () => {
         const { land, recorder, run, written } = setup();
         const untitled = { file: undefined, sourceId: 'untitled-1' };
@@ -239,6 +256,26 @@ describe('HistoryRecorder', () => {
             0,
             1,
         ]);
+    });
+
+    it('writes a control’s move once it has rested for ten seconds', async () => {
+        vi.useFakeTimers();
+        try {
+            const { control, land, run, store } = setup();
+            const count = async (ms: number) => {
+                await vi.advanceTimersByTimeAsync(ms);
+                await store.flush();
+                return store.updates().length;
+            };
+            land(run(BASE));
+            control('cut', 3);
+            expect(await count(6_000)).toBe(1);
+            control('cut', 4);
+            expect(await count(9_900)).toBe(1);
+            expect(await count(200)).toBe(2);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('keeps an update whose facet summary fails, so the next names a parent on disk', async () => {

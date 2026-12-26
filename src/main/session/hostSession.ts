@@ -26,7 +26,7 @@ import { HostHeldGates } from './hostHeldGates';
 import {
     applyHostControlEvent,
     type HostControlDeps,
-    moveSlidersInRuns,
+    moveControlsInRuns,
     playControl,
 } from './hostLiveControl';
 import { HostOpenEditors } from './hostOpenEditors';
@@ -115,7 +115,7 @@ export class HostSession implements HostRpcTarget {
             onTextMutated: (mutation) => {
                 if (!this.disposed) {
                     this.slotClaims.handleTextMutation(mutation);
-                    moveSlidersInRuns(this.playback, mutation);
+                    moveControlsInRuns(this.playback, mutation);
                 }
             },
         });
@@ -161,6 +161,9 @@ export class HostSession implements HostRpcTarget {
                     path: normalized,
                     type: 'pathDeleted',
                 });
+            },
+            onOverwritten: (normalized, authorPeerId) => {
+                this.slotClaims.handleOverwrite(normalized, authorPeerId);
             },
             onPathRenamed: (oldNorm, newNorm) => {
                 this.runner.cancelRunOn(oldNorm);
@@ -304,18 +307,6 @@ export class HostSession implements HostRpcTarget {
             throw new Error('Session cancelled');
         }
         this.fileTree = tree;
-        // A host already playing keeps playing: the session starts from its
-        // patch at the bar it has reached, so a guest joins into it.
-        const adopted = adoptedRun(
-            this.initialPlaying,
-            this.bridge.getPlayingPatch?.() ?? null,
-            this.peerRegistry.selfId,
-        );
-        if (adopted) {
-            this.playback.adopt(adopted);
-            this.slotClaims.syncPlaying(adopted.bufferPath);
-        }
-
         void this.assetStore
             .rebuildManifest(this.fileTree)
             .then((manifest) => {
@@ -338,15 +329,42 @@ export class HostSession implements HostRpcTarget {
 
         const discovery = swarm.join(topic, { client: false, server: true });
         await discovery.flushed();
+        await this.adoptPlaying();
         if (this.abortController.signal.aborted) {
             await swarm.destroy().catch(() => {});
             throw new Error('Session cancelled');
         }
-
         this.status = 'connected';
         this.playback.publishInitialClock();
         this.emitState(true);
         return this.getSnapshot();
+    }
+
+    /**
+     * A host already playing keeps playing: the session starts from its patch
+     * at the bar it has reached, so a guest joins into it. An update that waits
+     * for its bar lands first.
+     */
+    private async adoptPlaying(): Promise<void> {
+        const read = () => this.bridge.getPlayingPatch?.() ?? null;
+        const { signal } = this.abortController;
+        let patch = read();
+        while (patch?.isChanging && !signal.aborted) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            patch = read();
+        }
+        if (signal.aborted) {
+            return;
+        }
+        const adopted = adoptedRun(
+            this.initialPlaying,
+            patch,
+            this.peerRegistry.selfId,
+        );
+        if (adopted) {
+            this.playback.adopt(adopted);
+            this.slotClaims.syncPlaying(adopted.bufferPath);
+        }
     }
 
     dispose(): Promise<void> {
@@ -549,11 +567,13 @@ export class HostSession implements HostRpcTarget {
         untitledPath: string,
         filePath: string,
         rawContent: string,
+        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.promoteUntitledToFile(
             untitledPath,
             filePath,
             rawContent,
+            senderId,
         );
     }
 

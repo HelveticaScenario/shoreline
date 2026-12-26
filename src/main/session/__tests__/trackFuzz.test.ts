@@ -7,6 +7,16 @@ import { createSessionSim, type SessionSim } from './sessionSim';
 const schemas = schemasJson as unknown as ModuleSchema[];
 const PEERS = ['host', 'g1', 'g2'] as const;
 const NAMES = ['bass', 'lead', 'kick', 'pad'] as const;
+/**
+ * The module of each track. No two have the same one, since a track deleted
+ * beside one that reads the same is a renamed one.
+ */
+const MODULES: Readonly<Record<string, string>> = {
+    bass: 'saw',
+    kick: 'pulse',
+    lead: 'sine',
+    pad: 'supersaw',
+};
 const NOTES = ["'c2'", "'d2'", "'e3'"] as const;
 
 const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 150);
@@ -105,7 +115,7 @@ class Session {
 
     private lineOf(name: string): string {
         const { breaker, live } = this.tracks.get(name)!;
-        return `${name}: $saw(${breaker ? '' : `${live})`}`;
+        return `${name}: $${MODULES[name]}(${breaker ? '' : `${live})`}`;
     }
 
     private isBroken(): boolean {
@@ -271,7 +281,7 @@ class Session {
             .sort();
         const expected = [...this.tracks]
             .filter(([, t]) => t.committed !== null)
-            .map(([name, t]) => `${name}: $saw(${t.committed})`)
+            .map(([name, t]) => `${name}: $${MODULES[name]}(${t.committed})`)
             .sort();
         expect(playing, 'what plays').toEqual(expected);
         if (this.isBroken()) {
@@ -285,7 +295,7 @@ class Session {
                         ? '::delete'
                         : t.committed === null
                           ? ''
-                          : '::saw.freq';
+                          : `::${MODULES[name]}.freq`;
                 owners[`track:${name}${facet}`] = t.owner;
             }
         }

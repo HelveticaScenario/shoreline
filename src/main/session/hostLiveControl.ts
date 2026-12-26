@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { controlKey, extractControls } from '@shoreline/lang';
 import { controlLockIdForApplyEvent } from '../../shared/controlLockIds';
 import {
@@ -68,42 +69,66 @@ export function playControl(
 }
 
 /**
- * Writes the sliders that a control's edit moved, and that do not play yet, in
- * the runs of their buffer on their way, as only the text says that those
- * moved. One that plays moves by an event, and its text alone changes when that
- * is undone, which plays with the next update of whoever undid it.
+ * Writes the sliders and toggles that a control's edit moved, and that do not
+ * play yet, in the runs of their buffer on their way, as only the text says that
+ * those moved. One that plays moves by an event, and its text alone changes when
+ * that is undone, which plays with the next update of whoever undid it.
  */
-export function moveSlidersInRuns(
+export function moveControlsInRuns(
     playback: HostPlaybackController,
     { afterText, beforeText, filePath, kind }: DocTextMutation,
 ): void {
     if (kind !== 'control' || !playback.isComing(filePath)) {
         return;
     }
-    const slidersOf = (source: string) =>
-        extractControls(source).sliders.flatMap((slider) =>
-            'incomplete' in slider ? [] : [slider],
-        );
-    const byKey = (source: string) =>
+    const movesIn = (source: string) =>
         new Map(
-            slidersOf(source).map((slider) => [controlKey(slider), slider]),
+            movableIn(source, filePath).map((intent) => [
+                `${intent.kind} ${controlKey(intent)}`,
+                intent,
+            ]),
         );
-    const before = byKey(beforeText);
-    const playing = byKey(playback.playingSource(filePath) ?? '');
-    for (const slider of slidersOf(afterText)) {
-        const { group, label, value } = slider;
-        const key = controlKey(slider);
+    const before = movesIn(beforeText);
+    const playing = movesIn(playback.playingSource(filePath) ?? '');
+    for (const [key, intent] of movesIn(afterText)) {
         const was = before.get(key);
-        if (was && was.value !== value && !playing.has(key)) {
-            playback.applyToComing(filePath, {
-                bufferPath: filePath,
-                group,
-                kind: 'slider',
-                label,
-                value,
-            });
+        if (was && !isDeepStrictEqual(was, intent) && !playing.has(key)) {
+            playback.applyToComing(filePath, intent);
         }
     }
+}
+
+/** Each slider and toggle in `source`, as a move to where it is there. */
+function movableIn(source: string, bufferPath: string) {
+    const { buttons, sliders } = extractControls(source);
+    return [
+        ...sliders.flatMap((slider) =>
+            'incomplete' in slider
+                ? []
+                : [
+                      {
+                          bufferPath,
+                          group: slider.group,
+                          kind: 'slider' as const,
+                          label: slider.label,
+                          value: slider.value,
+                      },
+                  ],
+        ),
+        ...buttons.flatMap((button) =>
+            'incomplete' in button || button.mode === 'gate'
+                ? []
+                : [
+                      {
+                          bufferPath,
+                          group: button.group,
+                          kind: 'button' as const,
+                          label: button.label,
+                          pressed: button.value,
+                      },
+                  ],
+        ),
+    ];
 }
 
 /**

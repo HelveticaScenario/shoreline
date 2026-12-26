@@ -134,6 +134,33 @@ describe('files moved and saved while the histories are still being read', () =>
         expect(await sourcesOf(recorder, LEAD())).toEqual(['one', 'two']);
     });
 
+    it('keeps the first play of a copy that is saved while its history opens', async () => {
+        const app = startApp(root);
+        app.play(A(), 'one');
+        await app.recorder.flush();
+        app.save(A(), 'one');
+        fs.copyFileSync(A(), LEAD());
+        const stat = fs.promises.lstat;
+        let isSaved = false;
+        const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (
+            ...args: Parameters<typeof stat>
+        ) => {
+            const at = String(args[0]);
+            if (at.endsWith('.jsonl') && !fs.existsSync(at) && !isSaved) {
+                isSaved = true;
+                app.save(LEAD(), 'two');
+            }
+            return stat(...args);
+        }) as typeof stat);
+        app.play(LEAD(), 'two');
+        await app.recorder.flush();
+        spy.mockRestore();
+        expect(isSaved).toBe(true);
+        expect(await app.tree(LEAD())).toContainEqual(
+            expect.stringMatching(/^two </),
+        );
+    });
+
     it('keeps the moves made just after another workspace opens', async () => {
         const release = holdScans();
         const { move, play, recorder } = startApp(root);

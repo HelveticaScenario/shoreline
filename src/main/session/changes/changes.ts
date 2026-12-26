@@ -202,13 +202,30 @@ const isSame = (one: Change, other: Change): boolean =>
 export const has = (cs: readonly Change[], change: Change): boolean =>
     cs.some((each) => isSame(each, change));
 
-/** The changes that an edit is neither in nor right beside. */
-export function apart(
+/** An edit, with all of what it is in or right beside. */
+export function reachOf(
     { changes }: State,
     { end, start }: TextEdit,
-): readonly Change[] {
+): { start: number; end: number } {
+    const reach = { end, start };
     let shift = 0;
-    return changes.filter((change) => {
+    for (const change of changes) {
+        const first = change.from + shift;
+        const last = first + change.text.length;
+        shift += growth([change]);
+        if (first <= end && start <= last) {
+            reach.start = Math.min(reach.start, first);
+            reach.end = Math.max(reach.end, last);
+        }
+    }
+    return reach;
+}
+
+/** The changes that are neither in nor right beside what an edit reaches. */
+export function apart(state: State, made: TextEdit): readonly Change[] {
+    const { end, start } = reachOf(state, made);
+    let shift = 0;
+    return state.changes.filter((change) => {
         const first = change.from + shift;
         shift += growth([change]);
         return first + change.text.length < start || end < first;
@@ -229,7 +246,11 @@ export function isFair(
 ): boolean {
     const isTheirs = ({ owner }: Change) => owner !== author;
     const theirs = told.changes.filter(isTheirs);
-    const kept = apart(state, made).filter(isTheirs);
+    const far = apart(state, made);
+    // Two can be the same, such as blank lines on either side of a line.
+    const kept = state.changes.filter(
+        (change) => isTheirs(change) && has(far, change),
+    );
     const still = theirs.filter((change) => has(kept, change));
     return (
         told.playing === state.playing &&

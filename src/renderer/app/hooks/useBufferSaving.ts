@@ -3,6 +3,7 @@ import { PATCH_EXTENSION } from '../../../shared/patchFiles';
 import { isSessionUntitledPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
+    isGuestSession,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -48,11 +49,13 @@ export function useBufferSaving({
 
     const saveUntitled = async (buffer: EditorBuffer) => {
         const savedContent = buffer.content;
+        const asGuest = isGuestSession();
         const input = await electronAPI.filesystem.showSaveDialog(
             `untitled${PATCH_EXTENSION}`,
         );
         const normalized = input ? normalizeFileName(input) : '';
-        if (!normalized) {
+        // Joining or leaving a session gives the id to another buffer.
+        if (!normalized || isGuestSession() !== asGuest) {
             return undefined;
         }
 

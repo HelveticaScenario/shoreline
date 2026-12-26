@@ -205,10 +205,14 @@ function settleLater(
 
 /**
  * The live buffer from before the first move of each EQ or keyframes call that
- * had no sure place in what plays. What plays still has the call as it is
- * there, so its later moves are placed by it too.
+ * had no sure place in what plays, and as its last move left it. What plays
+ * still has the call as it is in the first, so its later moves are placed by
+ * that too, until anything else is edited.
  */
-const unplaced = new Map<string, LiveControlAnchor>();
+const unplaced = new Map<
+    string,
+    { before: LiveControlAnchor; moved: string }
+>();
 
 /** What a control intent edits, without the value it sets. An op that
  *  reshapes a list (EQ, keyframes) is its own identity. */
@@ -284,17 +288,22 @@ export function syncCommittedControlIntent(
             ? [intent.kind, intent.anchorRelPos ?? intent.anchorOffset]
             : intent.kind,
     );
-    const options = { liveAnchor: unplaced.get(call) ?? liveAnchor, style };
+    const last = unplaced.get(call);
+    const isAsLeft =
+        last !== undefined &&
+        (liveAnchor === undefined ||
+            [last.before.source, last.moved].includes(liveAnchor.source));
+    const options = { liveAnchor: isAsLeft ? last.before : liveAnchor, style };
     const source = withControlPlaying(currentState.source, intent, options);
     if (source === null) {
-        const isMove =
-            liveAnchor !== undefined &&
+        const moved =
+            liveAnchor &&
             withControlPlaying(liveAnchor.source, intent, {
                 liveAnchor,
                 style,
-            }) !== null;
-        if (isMove && options.liveAnchor) {
-            unplaced.set(call, options.liveAnchor);
+            });
+        if (moved && options.liveAnchor) {
+            unplaced.set(call, { before: options.liveAnchor, moved });
         }
         return;
     }

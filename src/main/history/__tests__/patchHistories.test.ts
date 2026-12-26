@@ -199,6 +199,30 @@ describe('an untitled buffer saved into a folder that cannot be written to', () 
         expect(await startApp(root).tree(file())).toEqual(played);
     });
 
+    it('keeps it there until the disk has the file’s', async () => {
+        const app = startApp(root);
+        app.play('untitled-1', 'one');
+        await app.recorder.flush();
+        const open = fs.promises.open;
+        const spy = vi.spyOn(fs.promises, 'open').mockImplementation((async (
+            ...args: Parameters<typeof open>
+        ) => {
+            const handle = await open(...args);
+            handle.sync = () => Promise.reject(new Error('EIO'));
+            return handle;
+        }) as typeof open);
+        app.save(file(), 'one', 'untitled-1');
+        await app.recorder.flush();
+        const all = [expect.any(String)];
+        expect(historyFilesIn(root)).toEqual({ files: all, untitled: all });
+
+        spy.mockRestore();
+        const next = startApp(root);
+        next.recorder.noteReopened(next.histories, []);
+        expect(await next.tree(file())).toEqual(['one < -']);
+        expect(historyFilesIn(root)).toEqual({ files: all, untitled: [] });
+    });
+
     it('keeps it there while another workspace is open', async () => {
         await saveUnwritten();
         const elsewhere = path.join(root, 'elsewhere');

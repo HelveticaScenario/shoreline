@@ -4,7 +4,7 @@ import type { State, TextEdit } from '../changes/changes';
 import { Timeline } from '../changes/moments';
 import { cachedFacetParamResolver } from '../facetParamResolver';
 
-const paramResolver = cachedFacetParamResolver(
+export const paramResolver = cachedFacetParamResolver(
     () => schemasJson as unknown as ModuleSchema[],
 );
 
@@ -13,7 +13,7 @@ export interface AuthoredEdit extends TextEdit {
 }
 
 /** An edit at once, or typed: a key at a time, deleting backwards. */
-function keysOf(edit: TextEdit, isTyped: boolean): TextEdit[] {
+export function keysOf(edit: TextEdit, isTyped: boolean): TextEdit[] {
     const { end, start, text } = edit;
     if (!isTyped) {
         return [edit];

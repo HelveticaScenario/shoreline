@@ -24,6 +24,12 @@ interface Divider {
 
 /** Where a statement, or a new module or param, meets the code before it. */
 function seamsOf({ source, tree }: Patch, units: readonly Unit[]): Seam[] {
+    const comments = tree.parsed.comments.filter(({ start }, i, all) =>
+        tree.slots.some(
+            ({ span }) =>
+                span.end <= start && (all[i - 1]?.start ?? 0) <= span.start,
+        ),
+    );
     const parts = units.flatMap(({ now, played }) =>
         now && !played ? [now.start] : [],
     );
@@ -32,11 +38,26 @@ function seamsOf({ source, tree }: Patch, units: readonly Unit[]): Seam[] {
             end: endOf(source, tree.slots[i].span.end),
             start: span.start,
         })),
+        ...comments.map(({ start }) => ({ end: endOf(source, start), start })),
         ...parts.map((start) => ({
             end: source.slice(0, start).replace(/[\s,]+$/, '').length,
             start,
         })),
     ];
+}
+
+/** How much of the start and the end of two lines is the same. */
+function alike(one: string, other: string): number {
+    const most = Math.min(one.length, other.length);
+    let first = 0;
+    while (first < most && one[first] === other[first]) {
+        first++;
+    }
+    let last = 0;
+    while (last < most - first && one.at(-1 - last) === other.at(-1 - last)) {
+        last++;
+    }
+    return first + last;
 }
 
 /** Where the code before `at` ends, less the space after it. */
@@ -61,16 +82,24 @@ function cut(
     const isAtLine = from === to && /^$|\n$/.test(playing.slice(0, from));
     const isLines = isAtLine && /\n$/.test(text);
     const isApartFirst = !isLines && /^[\s,]/.test(text);
+    // Lines written below a line start with the break after it.
+    const isAtEnd = !/\n$/.test(text) && /^(\n|$)/.test(playing.slice(to));
     // A line added where code was deleted is not what replaced that code.
     const isLineFirst = from < to && /^[ \t]*\n/.test(text);
     const places = seams
         .filter(({ start }) => a < start && start < b)
-        .map(({ end, start }) => (isApartFirst ? Math.max(a, end) : start))
+        .map(({ end, start }) =>
+            isApartFirst ||
+            (isAtEnd && source.slice(Math.max(a, end), start).includes('\n'))
+                ? Math.max(a, end)
+                : start,
+        )
         .filter((at) => isLineFirst || !isSeparator(source.slice(a, at)));
     const isBlank = text.trim() === '';
-    const [above, below] = isLines
-        ? [/^\s*\n/, /(?<=\n)\s*\n$/]
-        : [/^\s*\n(?=[ \t]*\n)/, /\n\s*$/];
+    const above = isLines ? /^\s*\n/ : /^\s*\n(?=[ \t]*\n)/;
+    // Where lines end in a break of their own, blank ones come after that.
+    const isEnded = isLines || was.endsWith('\n');
+    const below = isEnded ? /(?<=\n)\s*\n$/ : /\n\s*$/;
     const lead = isBlank ? '' : (above.exec(text)?.[0] ?? '');
     const tail = isBlank ? '' : (below.exec(text)?.[0] ?? '');
     // What comes before a line and what is added to the line are two things.
@@ -84,7 +113,9 @@ function cut(
             ...(lines ? [a + lines.length] : []),
             // Those that play already were not added.
             ...(was.startsWith(lead) ? [] : [a + lead.length]),
-            ...(was.endsWith(tail) ? [] : [b - tail.length]),
+            ...(tail === '' || was.endsWith(isEnded ? `\n${tail}` : tail)
+                ? []
+                : [b - tail.length]),
         ]),
     ].sort((x, y) => x - y);
     return [...cuts, b].map((end, i) => ({
@@ -118,16 +149,29 @@ export function plainly(hunk: Hunk, playing: string, source: string): Hunk {
 export function dividerOf(
     playing: string,
     now: Patch,
-    { added, gone, kept, units }: Units,
+    { added, addedComments, gone, goneComments, kept, units }: Units,
 ): Divider {
     const { source } = now;
     const seams = seamsOf(now, units);
     const news = seams.filter(({ start }) =>
         units.some((unit) => unit.now?.start === start && !unit.played),
     );
+    const isIn = (spans: readonly SourceSpan[], from: number, to: number) =>
+        spans.some(({ end, start }) => from <= start && end <= to);
+    const isMixed = (
+        { a, b, from, to }: Hunk,
+        ofNow: readonly SourceSpan[],
+        ofPlaying: readonly SourceSpan[],
+    ) => isIn(ofNow, a, b) && isIn(ofPlaying, from, to);
+    // A comment has nothing in common with a statement.
+    const isComment = (hunk: Hunk) =>
+        isMixed(hunk, addedComments, gone) ||
+        isMixed(hunk, added, goneComments);
     // What broken code was before cannot be told, so it stays one change.
     const told = (whole: Hunk): Hunk[] =>
-        now.broken.some(({ end, start }) => start <= whole.b && whole.a <= end)
+        now.broken.some(
+            ({ end, start }) => start <= whole.b && whole.a <= end,
+        ) || isComment(whole)
             ? [whole]
             : hunksOf(playing, whole, source);
     // What is new goes after the code that plays, so what plays after all of it
@@ -148,12 +192,10 @@ export function dividerOf(
             ? { ...whole, b: whole.b - rest.length, to: whole.to - rest.length }
             : whole;
     };
-    // The last line goes with the newline before it, so lines written above it
-    // hold the one before them and leave it that.
-    const raised = (each: Hunk, least: number): Hunk =>
+    // Lines added above a line, with the newline before them for the one after.
+    const up = (each: Hunk, least: number): Hunk =>
         each.from === each.to &&
         each.from > least &&
-        each.from > playing.lastIndexOf('\n') &&
         playing[each.from - 1] === '\n' &&
         source[each.b - 1] === '\n'
             ? {
@@ -163,6 +205,84 @@ export function dividerOf(
                   to: each.to - 1,
               }
             : each;
+    // The last line goes with the newline before it, so lines written above it
+    // hold the one before them and leave it that.
+    const raised = (each: Hunk, least: number): Hunk =>
+        each.from > playing.lastIndexOf('\n') ? up(each, least) : each;
+    // The line above keeps the end that it has in both.
+    const lowered = (each: Hunk): Hunk =>
+        each.a < each.b &&
+        each.from < each.to &&
+        source[each.a] === '\n' &&
+        playing[each.from] === '\n'
+            ? { ...each, a: each.a + 1, from: each.from + 1 }
+            : each;
+    // Lines written above the line that code was replaced in, or below it.
+    const above = (each: Hunk): Hunk[] => {
+        const isOnLine =
+            each.from < each.to &&
+            /(^|\n)$/.test(playing.slice(0, each.from)) &&
+            !playing.slice(each.from, each.to).includes('\n');
+        const at = source.lastIndexOf('\n', each.b - 1) + 1;
+        const isBelow =
+            source[each.a] === '\n' && /^(\n|$)/.test(playing.slice(each.to));
+        if (isOnLine && isBelow) {
+            return [
+                { ...each, b: each.a },
+                { ...each, from: each.to },
+            ];
+        }
+        return isOnLine && each.a < at
+            ? [
+                  { ...each, b: at, to: each.from },
+                  { ...each, a: at },
+              ]
+            : [each];
+    };
+    // One line where several were is the one most like it. The others are gone,
+    // the last of them with their code only where each left a blank line.
+    const nearest = (each: Hunk): Hunk[] => {
+        const { a, b, from, to } = each;
+        const text = source.slice(a, b).replace(/\n+$/, '');
+        const lines = playing.slice(from, to).split('\n');
+        const left = lines.length - (b - a - text.length);
+        const isOne = text !== '' && !text.includes('\n') && lines.at(-1);
+        if (!isOne || left < 1 || lines.length < 2 || !isIn(gone, from, to)) {
+            return [each];
+        }
+        const startOf = (n: number) =>
+            lines.slice(0, n).reduce((at, { length }) => at + length + 1, from);
+        const stopOf = (n: number) => startOf(n) + lines[n].length;
+        const likeness = lines.slice(0, left).map((line) => alike(line, text));
+        const k = likeness.indexOf(Math.max(...likeness));
+        const end = a + text.length;
+        return [
+            { a, b: a, from, to: startOf(k) },
+            { a, b: end, from: startOf(k), to: stopOf(k) },
+            { a: end, b: end, from: stopOf(k), to: stopOf(left - 1) },
+            ...lines.slice(left).map((_, i) => ({
+                a: end + i + 1,
+                b: end + i + 1,
+                from: startOf(left + i),
+                to: stopOf(left + i),
+            })),
+        ].filter((part) => part.a < part.b || part.from < part.to);
+    };
+    // Lines that changed, apart from what was typed on the lines beside them.
+    const lined = (each: Hunk): Hunk[] => {
+        const { a, b, from, to } = each;
+        const was = playing.slice(from, to);
+        const text = source.slice(a, b);
+        const first = was.startsWith('\n') ? /^.*/.exec(text)![0].length : 0;
+        const last = was.endsWith('\n')
+            ? /.*$/.exec(text.slice(first))![0].length
+            : 0;
+        return [
+            { a, b: a + first, from, to: from },
+            lowered({ a: a + first, b: b - last, from, to }),
+            { a: b - last, b, from: to, to },
+        ].filter((part) => part.a < part.b || part.from < part.to);
+    };
     const divide = (whole: Hunk, least: number) => {
         const pieces: Hunk[] = [];
         let { a, from } = whole;
@@ -183,31 +303,44 @@ export function dividerOf(
             }
         }
         return [...pieces, { ...whole, a, from }]
-            .map((each) => plainly(each, playing, source))
+            .map((each) => plainly(lowered(each), playing, source))
             .filter((each) => each.a < each.b || each.from < each.to)
+            .flatMap(lined)
+            .flatMap(above)
+            .flatMap(nearest)
             .map((each, i, all) => raised(each, i > 0 ? all[i - 1].to : least))
             .flatMap((each) => cut(playing, upToNew(each), news, source))
             .flatMap(told)
             .flatMap((each) => cut(playing, each, seams, source));
     };
-    const isIn = (spans: readonly SourceSpan[], from: number, to: number) =>
-        spans.some(({ end, start }) => from <= start && end <= to);
-    const unmix = (hunks: readonly Hunk[], { least, most }: Limits) =>
-        hunks.flatMap((hunk, i) => {
-            const isMixed =
-                isIn(added, hunk.a, hunk.b) && isIn(gone, hunk.from, hunk.to);
-            const parts = isMixed
-                ? partsOf(playing, source, hunk, {
-                      least: hunks[i - 1]?.to ?? least,
-                      most: hunks[i + 1]?.from ?? most,
-                  })
-                : null;
-            return (
-                parts?.flatMap((each) => cut(playing, each, seams, source)) ?? [
-                    hunk,
-                ]
+    const unmix = (hunks: readonly Hunk[], { least, most }: Limits) => {
+        const out: Hunk[] = [];
+        hunks.forEach((hunk, i) => {
+            if (!isMixed(hunk, added, gone) && !isComment(hunk)) {
+                out.push(hunk);
+                return;
+            }
+            const partsAfter = (prior: Hunk | undefined) =>
+                partsOf(playing, source, hunk, {
+                    least: prior?.to ?? least,
+                    most: hunks[i + 1]?.from ?? most,
+                });
+            const prior = out.at(-1);
+            let parts = partsAfter(prior);
+            if (prior && !parts) {
+                // What is added above can leave it the newline between them.
+                const higher = up(prior, out.at(-2)?.to ?? least);
+                parts = partsAfter(higher);
+                out[out.length - 1] = parts ? higher : prior;
+            }
+            out.push(
+                ...(parts?.flatMap((each) =>
+                    cut(playing, each, seams, source),
+                ) ?? [hunk]),
             );
         });
+        return out;
+    };
     return { divide, unmix };
 }
 

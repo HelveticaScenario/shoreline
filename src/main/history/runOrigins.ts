@@ -24,8 +24,8 @@ interface StartingRun {
 export class RunOrigins {
     /** The id of the last run the engine took. */
     lastSubmitted = 0;
-    /** The patch file of each buffer, by source id; an untitled buffer's id stands for its file. */
-    private readonly files = new Map<string, string>();
+    /** The patch file of each run that plays or may still land, by update id; an untitled buffer's id stands for its file. */
+    private readonly files = new Map<number, string>();
     /** The name of the player who sent each run still to land, by update id. */
     private readonly senders = new Map<number, string | undefined>();
     private starting: StartingRun | null = null;
@@ -45,10 +45,8 @@ export class RunOrigins {
                 this.starting?.sourceId === sourceId
                     ? this.starting.file
                     : (filePath ?? sourceId);
-            if (file === null) {
-                this.files.delete(sourceId);
-            } else {
-                this.files.set(sourceId, file);
+            if (file !== null) {
+                this.files.set(updateId, file);
             }
         }
         for (const taken of this.submissionWaits) {
@@ -96,16 +94,18 @@ export class RunOrigins {
         });
     }
 
-    /** The patch file, or untitled buffer's id, of the runs from buffer `sourceId`. */
-    fileOf(sourceId: string | null | undefined): string | null {
-        return (sourceId && this.files.get(sourceId)) || null;
+    /** The patch file, or untitled buffer's id, of run `updateId`. */
+    fileOf(updateId: number | undefined): string | null {
+        return (updateId !== undefined && this.files.get(updateId)) || null;
     }
 
     /** Who sent run `updateId`, which landed; no run before it can land any more. */
     landedSender(updateId: number): string | undefined {
-        for (const id of this.senders.keys()) {
-            if (id < updateId) {
-                this.senders.delete(id);
+        for (const runs of [this.files, this.senders]) {
+            for (const id of runs.keys()) {
+                if (id < updateId) {
+                    runs.delete(id);
+                }
             }
         }
         return this.senders.get(updateId);
@@ -113,10 +113,10 @@ export class RunOrigins {
 
     /** Notes that untitled buffer `sourceId` was saved as the file at `absPath`. */
     untitledSaved(sourceId: string, absPath: string): void {
-        // An id whose buffer has a file belongs to that file: a new untitled
-        // buffer takes the lowest id no open buffer has, and has not run.
-        if (this.files.get(sourceId) === sourceId) {
-            this.files.set(sourceId, absPath);
+        for (const [updateId, file] of this.files) {
+            if (file === sourceId) {
+                this.files.set(updateId, absPath);
+            }
         }
         if (this.starting?.file === sourceId) {
             this.starting.file = absPath;
@@ -125,8 +125,10 @@ export class RunOrigins {
 
     /** Notes that untitled buffer `sourceId` closed: its runs still to land are no patch's. */
     untitledClosed(sourceId: string): void {
-        if (this.files.get(sourceId) === sourceId) {
-            this.files.delete(sourceId);
+        for (const [updateId, file] of this.files) {
+            if (file === sourceId) {
+                this.files.delete(updateId);
+            }
         }
         if (this.starting?.file === sourceId) {
             this.starting.file = null;
@@ -144,8 +146,8 @@ export class RunOrigins {
 
     /** Notes that the file or folder at `fromAbs` moved to `toAbs`. */
     moved(fromAbs: string, toAbs: string): void {
-        for (const [sourceId, file] of this.files) {
-            this.files.set(sourceId, movedFile(file, fromAbs, toAbs) ?? file);
+        for (const [updateId, file] of this.files) {
+            this.files.set(updateId, movedFile(file, fromAbs, toAbs) ?? file);
         }
         if (this.starting?.file) {
             this.starting.file =

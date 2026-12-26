@@ -1,4 +1,4 @@
-import { diffEdits, type FacetParamResolver } from '@shoreline/lang';
+import type { FacetParamResolver } from '@shoreline/lang';
 import {
     type Change,
     move,
@@ -14,7 +14,9 @@ import { remembered } from './recalling';
 import { turnIn } from './turning';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
+import { holderOf, movesIn } from './adding';
 import { compose } from './needs';
+import { settle } from './settle';
 
 /** The buffer as it was when someone asked for an update, until it lands. */
 export class Moment {
@@ -76,7 +78,7 @@ export class Timeline {
 
     /** Takes `playing` as what plays, after a control moved. */
     playingIs(playing: string): void {
-        this.setAll((state) => playAs(state, playing));
+        this.setAll((state) => playAs(state, playing, this.paramResolver()));
     }
 
     /**
@@ -123,7 +125,11 @@ export class Timeline {
 }
 
 /** `state` once `playing` plays, with the text everyone sees as it was. */
-export function playAs(state: State, playing: string): State {
+export function playAs(
+    state: State,
+    playing: string,
+    paramResolver?: FacetParamResolver,
+): State {
     if (playing === state.playing) {
         return state;
     }
@@ -133,13 +139,16 @@ export function playAs(state: State, playing: string): State {
     );
     return written
         ? play(state, (change) => change === written)
-        : diffEdits(state.playing, playing)
+        : movesIn(state.playing, playing)
               .toReversed()
-              .reduce(
-                  (next, { end, start, text }) =>
-                      move(next, [start, end], text, NOBODY, isLine),
-                  state,
-              );
+              .reduce((next, { end, start, text }) => {
+                  const holder =
+                      start === end ? holderOf(next, start, text) : NOBODY;
+                  const moved = move(next, [start, end], text, holder, isLine);
+                  return holder === NOBODY
+                      ? moved
+                      : settle(moved, holder, paramResolver);
+              }, state);
 }
 
 /** Whether a change starts a line, so that nothing before it is added to it. */

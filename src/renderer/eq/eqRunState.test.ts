@@ -135,6 +135,50 @@ describe('an EQ drag in what plays', () => {
             expect(inMain(playing)).toBe(playing);
         });
 
+        test('is found again once its neighbor is back', () => {
+            const bufferId = '/workspace/twins.sl';
+            const playing = mix(c, c);
+            recordSlotRun(
+                beginSlotRun({ bufferId, source: playing, sourceId: 'twins' }),
+            );
+            const song = eqOn(
+                playing,
+                { sections: [{ freq: '1000hz', gain: 3, type: 'peak' }] },
+                `file://${bufferId}.mts`,
+            );
+            const move = (gainDb: number) => {
+                changeSection(
+                    song.ctx,
+                    song.panel,
+                    0,
+                    { gainDb },
+                    'move',
+                    false,
+                );
+                frames.next();
+                changeSection(
+                    song.ctx,
+                    song.panel,
+                    0,
+                    { gainDb },
+                    'commit',
+                    false,
+                );
+                vi.runAllTimers();
+            };
+            const twin = `, ${c}`;
+            const at = playing.lastIndexOf(twin);
+            song.type(at, '', at + twin.length);
+            move(-0.3);
+            expect(played()).toBe(playing);
+
+            song.type(song.text().lastIndexOf('])'), twin);
+            move(-0.5);
+            expect(song.text()).toBe(mix(moved, c));
+            expect(played()).toBe(song.text());
+            expect(inMain(playing)).toBe(song.text());
+        });
+
         test.each([
             ['alone', [a, b, c], [c], [a, b, moved]],
             ['before a new one', [a, c], [c, eq('b2', 4)], [a, moved]],

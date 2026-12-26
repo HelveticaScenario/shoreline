@@ -79,6 +79,7 @@ export interface HostRpcTarget {
         untitledPath: string,
         filePath: string,
         content: string,
+        senderId: string,
     ) => Promise<{ path: string; savedContent: string }>;
     /** The host's patch histories, by workspace-relative path; none when it records none. */
     readonly history: HistoryMarker | undefined;
@@ -180,6 +181,7 @@ export function registerHostRpcResponders(
             untitledPath,
             filePath,
             content,
+            peerId,
         );
         guest.openFiles.add(res.path);
         const step2 = target.docs.encodeSyncStep2(res.path);

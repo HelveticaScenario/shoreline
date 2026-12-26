@@ -91,6 +91,11 @@ export class SliderDrags {
     /** Live mid-drag slider values streamed to peers. */
     private readonly liveSends = new LiveThrottle(sendLiveSlider);
 
+    /** The session slider being dragged, or null. */
+    get held(): SessionSliderDrag | null {
+        return this.session;
+    }
+
     clearLiveThrottle(): void {
         this.liveSends.clear();
     }

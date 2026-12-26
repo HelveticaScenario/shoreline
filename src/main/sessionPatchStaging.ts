@@ -157,9 +157,14 @@ export function createSessionPatchStaging(
         const transport = synth.getTransportState();
         appliedPatch.resolve(transport.lastCancelledUpdateId);
         const baseline = appliedPatch.baseline(transport.lastAppliedUpdateId);
-        const { placement } = staged;
+        const { placement, started } = staged;
+        // The command has each control as it was last left, and so does the
+        // staged run of the buffer that plays once the control moves here too.
+        const isItsPatch =
+            request.source === started.request.source ||
+            (placement.reconciled && request.source === started.source);
         if (
-            staged.started.request.source !== request.source ||
+            !isItsPatch ||
             transport.lastAppliedUpdateId !== placement.baselineUpdateId ||
             isSameSource(request.sourceId)(baseline.sourceId) !==
                 placement.reconciled

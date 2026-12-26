@@ -3,7 +3,7 @@ import { type Change, type State, type TextEdit, type } from './changes';
 import type { Written } from './backlog';
 import { habitsIn, placesBeside } from './placing';
 import { givenBack } from './returning';
-import { swap } from './telling';
+import { swap, withoutNone } from './telling';
 import { habitsOf, tidy } from './typing';
 
 /**
@@ -25,7 +25,7 @@ export function undoIn(
             end: start + text.length,
             start,
             text,
-        }).map(({ k }) => swap(now, k));
+        }).flatMap(({ k }) => [swap(now, k - 1), swap(now, k)]);
         for (const way of [now, ...ways]) {
             const back = givenBack(state, way, made);
             if (back !== way) {
@@ -35,7 +35,7 @@ export function undoIn(
         return now;
     };
     return type(state, made, author, habits, (plain) =>
-        giveBack(tidy(giveBack(plain), made, paramResolver)),
+        withoutNone(giveBack(tidy(giveBack(plain), made, paramResolver))),
     );
 }
 

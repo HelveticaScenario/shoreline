@@ -35,6 +35,21 @@ async function makeDir(dir: string): Promise<void> {
     }
 }
 
+/** Whether the disk itself holds all of `file`, which it is made to. */
+async function isSynced(file: string): Promise<boolean> {
+    try {
+        const handle = await fs.promises.open(file, 'r+');
+        try {
+            await handle.sync();
+        } finally {
+            await handle.close();
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** Adds the union merge line to `.gitattributes` unless it has it. */
 async function ensureGitAttributes(shorelineDir: string): Promise<void> {
     const file = path.join(shorelineDir, '.gitattributes');
@@ -101,7 +116,8 @@ export class HistoryWriter {
 
     /**
      * Writes the records in history file `file` that `historyId`'s lacks, but
-     * for the paths. False while `file` cannot be read or its own written.
+     * for the paths. False while `file` cannot be read or its own written:
+     * once it is true, a power cut leaves them there too.
      */
     async take(historyId: string, file: string): Promise<boolean> {
         const read = await unlessFailed(readHistoryFile(file), true);
@@ -113,7 +129,10 @@ export class HistoryWriter {
             read.records.filter(({ t }) => t !== 'path'),
         );
         await this.flush();
-        return this.pending(historyId).length === 0;
+        return (
+            this.pending(historyId).length === 0 &&
+            (await isSynced(this.fileOf(historyId)))
+        );
     }
 
     /** The records for `historyId`'s file not yet on disk, oldest first. */

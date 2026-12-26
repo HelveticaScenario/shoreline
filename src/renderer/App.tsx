@@ -318,6 +318,7 @@ function App() {
     });
     const controlActions = useControlActions({
         codeStyle,
+        controlAnchors: patch.patchUi.controlAnchors,
         editorInstance,
         onUse: revealInPerformance,
         setButtonValue: patch.setButtonValue,

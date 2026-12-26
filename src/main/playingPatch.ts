@@ -31,6 +31,12 @@ export function createPlayingPatchReader(
             atMs,
             bar: transport.bar + transport.barPhase,
             denominator: transport.timeSigDenominator,
+            isChanging: submittedRuns
+                .standing(
+                    transport.lastAppliedUpdateId,
+                    transport.lastCancelledUpdateId,
+                )
+                .some(({ waiting }) => waiting),
             numerator: transport.timeSigNumerator,
             tempo: transport.bpm,
         };

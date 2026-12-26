@@ -148,6 +148,7 @@ export function useControlViews(
  */
 export function useControlActions({
     views,
+    controlAnchors,
     editorInstance,
     codeStyle,
     onUse,
@@ -155,6 +156,8 @@ export function useControlActions({
     setButtonValue,
 }: {
     views: ReturnType<typeof useControlViews>['views'];
+    /** The running patch's anchors, which each patch shown brings its own of. */
+    controlAnchors: RunningPatchUi['controlAnchors'];
     editorInstance: editor.IStandaloneCodeEditor | null;
     /** How generated code is laid out. */
     codeStyle: CodeStyle;
@@ -372,6 +375,19 @@ export function useControlActions({
         }
     };
 
+    /** Gives a patch that lands under a slider held still the slider's value. */
+    const onPatchShown = useEffectEvent(() => {
+        const held = drags.held;
+        const slider = views.sliders.find(
+            ({ group, label }) =>
+                sliderControlLockId(group, label) === held?.controlId,
+        );
+        if (held && slider && slider.moduleId !== null) {
+            changeSlider(slider.callStart, held.value, 'move');
+        }
+    });
+    useEffect(() => onPatchShown(), [controlAnchors]);
+
     const changeButton = (callStart: number, pressed: boolean) => {
         const button = views.buttons.find((b) => b.callStart === callStart);
         if (!button) {
@@ -422,6 +438,7 @@ export function useControlActions({
             if (button.mode === 'toggle') {
                 void commitSessionControl({
                     bufferPath,
+                    codeOnly: !isLive || undefined,
                     group: button.group,
                     kind: 'button',
                     label: button.label,

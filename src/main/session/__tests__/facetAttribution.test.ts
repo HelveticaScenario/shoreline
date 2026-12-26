@@ -187,6 +187,60 @@ describe('facet attribution across peers', () => {
     );
 });
 
+describe('an edit beside others', () => {
+    it.each([
+        ['[1, 2]', '[8, 9, 1, 2]', '2]', '7]', '])', ']).'],
+        ['.lpf(800)', '.lpf(300).lpf(800)', '800', '900', 'gain(2)', 'gain(2'],
+    ])(
+        'stays with whoever made it while the track does not parse (%s)',
+        async (list, longer, value, other, whole, broken) => {
+            const s = await start(['a: $saw([1, 2]).lpf(800).gain(2)']);
+            edit('g1', list, longer);
+            edit('g2', value, other);
+            const held = s.claimOwners();
+            for (const breaker of ['host', 'g2']) {
+                edit(breaker, whole, broken);
+                expect(s.claimOwners()).toMatchObject(held);
+                edit(breaker, broken, whole);
+                expect(s.claimOwners()).toEqual(held);
+            }
+        },
+    );
+
+    it('is nobody’s once it plays, though the track does not parse', async () => {
+        const s = await start(['a: $saw([1, 2]).gain(3)']);
+        edit('g1', '1', '8');
+        edit('g2', 'gain(3)', 'gain(4');
+        expect(s.claimOwners()).toMatchObject({ 'track:a::saw.freq.0': 'g1' });
+        await s.run('g1');
+        expect(Object.values(s.claimOwners())).not.toContain('g1');
+    });
+
+    it('that comments code out or in is held by whoever made it', async () => {
+        const s = await start([
+            'kick: $saw(1)',
+            '// hat: $saw(2)',
+            'bass: $saw(3)',
+            '    .lpf(4)',
+            'lead: $saw(5)',
+            '    // .hpf(6)',
+        ]);
+        const at = (code: string) => s.docText().indexOf(code);
+        s.editAt('g1', at('kick'), 0, '// ');
+        s.editAt('g2', at('// hat'), 3, '');
+        s.editAt('host', at('.lpf'), 0, '// ');
+        s.editAt('g1', at('// .hpf'), 3, '');
+        s.editAt('g2', at('// kick'), 0, 'snare: $saw(7)\n');
+        expect(s.claimOwners()).toEqual({
+            'track:bass::lpf': 'host',
+            'track:hat': 'g2',
+            'track:kick::delete': 'g1',
+            'track:lead::hpf': 'g1',
+            'track:snare': 'g2',
+        });
+    });
+});
+
 describe('statements of the same kind', () => {
     const [ONE, TWO, THREE, FOUR] = [1, 2, 3, 4].map(
         (n) => `$out($sine(${n}))`,

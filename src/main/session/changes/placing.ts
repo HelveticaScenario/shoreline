@@ -1,4 +1,8 @@
-import { pairSlots, type PatchSlotNode } from '@shoreline/lang';
+import {
+    pairSlots,
+    type PatchSlotNode,
+    type SourceSpan,
+} from '@shoreline/lang';
 import {
     around,
     type Change,
@@ -12,7 +16,7 @@ import {
 import type { Written } from './backlog';
 import { type Patch, readPatch } from './patches';
 import { type Place, placesOf } from './places';
-import { give, swap } from './telling';
+import { asOne, give, isSeparator, swap } from './telling';
 
 export const isWord = (char: string | undefined) =>
     char !== undefined && /[\w$]/.test(char);
@@ -95,7 +99,7 @@ export function placeBeside(
     state: State,
     { author, start: at, text }: Written,
 ): State {
-    let next = state;
+    let next = ontoBlank(state, author, at);
     for (const isBefore of [true, false]) {
         const own = changeAt(next, author, at);
         const k = isBefore ? own - 1 : own;
@@ -117,14 +121,91 @@ export function placeBeside(
                 beyond?.owner === next.changes[theirs].owner &&
                 (isBefore ? beyond.to === one.from : beyond.from === other.to);
             const isPutBack = one.text + other.text === back && !isPart;
+            const { end, start } = placesOf(next.changes)[theirs];
+            // Only what their code goes on into is theirs further off.
+            const ways =
+                start <= at + text.length && at <= end
+                    ? [next, swap(next, k), text === '' ? next : taking]
+                    : [];
             next = isPutBack
                 ? taking
-                : ([next, swap(next, k), text === '' ? next : taking].find(
-                      (each) => isClear(each, k, author),
-                  ) ?? next);
+                : (ways.find((each) => isClear(each, k, author)) ??
+                  (text !== '' && goesOn(next, own, theirs)
+                      ? asOne(taking, k)
+                      : next));
         }
     }
     return next;
+}
+
+/**
+ * Code right beside a deletion, as on the other side of it if the blank line
+ * that the code is on is there.
+ */
+function ontoBlank(state: State, author: string, at: number): State {
+    const { changes } = state;
+    const k = changeAt(state, author, at);
+    const side = [-1, 1].find((by) => {
+        const [gone, blank] = [changes.at(k + by), changes.at(k + 2 * by)];
+        return (
+            k + 2 * by >= 0 &&
+            gone?.text === '' &&
+            blank?.text === '\n' &&
+            blank.owner !== author &&
+            (by < 0 ? blank.to === gone.from : gone.to === blank.from)
+        );
+    });
+    return k === -1 || !side ? state : swap(state, Math.min(k, k + side));
+}
+
+/**
+ * What someone else deleted at the end of a statement goes with the rest of it
+ * once the author deletes or replaces that. It would be left on the statement
+ * before.
+ */
+export function withRest(state: State, author: string): State {
+    const { slots } = readPatch(state.playing).tree;
+    let next = state;
+    let first = 0;
+    let last = -1;
+    state.changes.forEach(({ from, owner, text, to }, k) => {
+        const isBeside = from === last;
+        const isRest =
+            isBeside &&
+            text === '' &&
+            owner !== author &&
+            slots.some(({ sourceText, span: { start } }) => {
+                const end = start + sourceText.trimEnd().length;
+                return (
+                    first <= start &&
+                    start < from &&
+                    from < end &&
+                    isSeparator(state.playing.slice(end, to))
+                );
+            });
+        if (isRest) {
+            next = give(next, k, author);
+        }
+        if (owner === author || isRest) {
+            first = isBeside ? first : from;
+            last = to;
+        } else {
+            last = -1;
+        }
+    });
+    return next;
+}
+
+/** Whether the code of change `k` is in what change `theirs` starts. */
+function goesOn(state: State, k: number, theirs: number): boolean {
+    const { end, start } = placesOf(state.changes)[theirs];
+    const live = readPatch(textOf(state));
+    const isAll = () => true;
+    const first =
+        commentAt(live, state, k, isAll)?.start ??
+        statementAt(live, state, k, isAll)?.span.start ??
+        -1;
+    return state.changes[k].text.trim() !== '' && start <= first && first < end;
 }
 
 /** The change by `author` with code at `at` in the text everyone sees. */
@@ -148,8 +229,16 @@ function isClear(state: State, k: number, author: string): boolean {
     const played = readPatch(state.playing).tree.slots;
     const inOwn = pairSlots(played, own.tree.slots);
     const inLive = pairSlots(played, live.tree.slots);
-    const isLost = played.some((slot) => !inOwn.has(slot) && inLive.has(slot));
+    const inOthers = pairSlots(
+        played,
+        readPatch(updateOf(state, (change) => !isOwn(change))).tree.slots,
+    );
+    // A statement that others deleted is not there for the author to delete.
+    const isLost = played.some(
+        (slot) => !inOwn.has(slot) && (inLive.has(slot) || !inOthers.has(slot)),
+    );
     const pairs = pairSlots(own.tree.slots, live.tree.slots);
+    const codeOf = ({ sourceText }: PatchSlotNode) => sourceText.trimEnd();
     return (
         !isLost &&
         [k, k + 1].every((i) => {
@@ -162,8 +251,17 @@ function isClear(state: State, k: number, author: string): boolean {
             }
             const mine = statementAt(own, state, i, isOwn);
             const shared = statementAt(live, state, i, () => true);
+            const isCommented = commentAt(own, state, i, isOwn) !== undefined;
+            if (
+                isCommented !==
+                (commentAt(live, state, i, () => true) !== undefined)
+            ) {
+                return false;
+            }
             return mine && shared
-                ? pairs.get(mine) === shared
+                ? pairs.get(mine) === shared &&
+                      // One that has never played is as whole in both.
+                      (inOwn.has(mine) || codeOf(mine) === codeOf(shared))
                 : mine === shared;
         })
     );
@@ -196,17 +294,39 @@ function isInside(
     );
 }
 
-/** The statement that the code of change `k` is in, with `picked` made. */
-function statementAt(
-    { tree }: Patch,
+/** Where the code of change `k` starts, with `picked` made. */
+function codeStart(
     { changes }: State,
     k: number,
     picked: (change: Change) => boolean,
-): PatchSlotNode | undefined {
+): number {
     const { from, text } = changes[k];
     const start = from + growth(changes.slice(0, k).filter(picked));
-    const at = start + (text.length - text.trimStart().length);
+    return start + (text.length - text.trimStart().length);
+}
+
+/** The statement that the code of change `k` is in, with `picked` made. */
+function statementAt(
+    { tree }: Patch,
+    state: State,
+    k: number,
+    picked: (change: Change) => boolean,
+): PatchSlotNode | undefined {
+    const at = codeStart(state, k, picked);
     return tree.slots.findLast(
         ({ span }) => span.start <= at && at <= span.end,
+    );
+}
+
+/** The comment that the code of change `k` goes on, with `picked` made. */
+function commentAt(
+    { tree }: Patch,
+    state: State,
+    k: number,
+    picked: (change: Change) => boolean,
+): SourceSpan | undefined {
+    const at = codeStart(state, k, picked);
+    return tree.parsed.comments.find(
+        ({ end, start }) => start < at && at <= end,
     );
 }

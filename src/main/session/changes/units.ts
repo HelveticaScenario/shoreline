@@ -25,6 +25,9 @@ export interface Units {
     readonly units: readonly Unit[];
     /** Statements that play and are still there, with where they are in each. */
     readonly kept: readonly Hunk[];
+    /** Comments between statements, other than statements commented out. */
+    readonly addedComments: readonly SourceSpan[];
+    readonly goneComments: readonly SourceSpan[];
     /** The other statements there are, and where those that are gone play. */
     readonly added: readonly SourceSpan[];
     readonly gone: readonly SourceSpan[];
@@ -128,14 +131,33 @@ export function unitsOf(
     }
     for (const slot of played.tree.slots) {
         if (!isKept.has(slot)) {
-            units.push({ now: null, played: slot.span, whole: 'never' });
+            units.push({ now: null, played: codeOf(slot), whole: 'never' });
         }
     }
     const others = ({ tree }: Patch) =>
-        tree.slots.filter((slot) => !isKept.has(slot)).map(codeOf);
+        tree.slots.filter((slot) => !isKept.has(slot));
+    const [added, gone] = [others(now), others(played)];
+    // One with the name of a statement that `was` there is that commented out.
+    const commentsIn = (
+        { source, tree }: Patch,
+        was: readonly PatchSlotNode[],
+    ) =>
+        tree.parsed.comments.filter(({ end, start }) => {
+            const words = source.slice(start, end).split(/[^\w$]+/);
+            return (
+                !was.some(
+                    ({ name }) => name !== null && words.includes(name),
+                ) &&
+                !tree.slots.some(
+                    ({ span }) => span.start <= start && end <= span.end,
+                )
+            );
+        });
     return {
-        added: others(now),
-        gone: others(played),
+        added: added.map(codeOf),
+        addedComments: commentsIn(now, gone),
+        gone: gone.map(codeOf),
+        goneComments: commentsIn(played, added),
         kept,
         units,
     };

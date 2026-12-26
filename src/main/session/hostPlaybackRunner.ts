@@ -78,6 +78,8 @@ class RunRequest {
     /** The text it is of and the run that comes of it, once that is read. */
     asked: Pick<AskedRun, 'moment' | 'run'> | null = null;
     isCancelled = false;
+    /** What to tell its performer, if they did not cancel it themselves. */
+    private cancelReason: string | null = null;
     private settle!: () => void;
     /** Resolves once the request no longer holds up those after it. */
     readonly settled = new Promise<void>((resolve) => {
@@ -90,9 +92,18 @@ class RunRequest {
         this.settle();
     }
 
-    cancel(): void {
+    cancel(reason: string | null = null): void {
         this.isCancelled = true;
+        this.cancelReason = reason;
         this.finish();
+    }
+
+    /** What it settles to once cancelled, or the error that says why. */
+    cancelled(cause?: unknown): SessionPlaybackRunResult {
+        if (this.cancelReason !== null) {
+            throw new Error(this.cancelReason, { cause });
+        }
+        return CANCELLED;
     }
 }
 
@@ -135,12 +146,13 @@ export class HostPlaybackRunner {
 
     /**
      * Cancels the runs whose buffer is at or under `normalized`, which is
-     * being renamed or deleted.
+     * being renamed or deleted, and tells their performers.
      */
     cancelRunOn(normalized: string): void {
         const active = this.requests.at(0);
         this.cancel(
             ({ path }) => path !== null && matchesOrUnder(path, normalized),
+            'The file was moved, renamed or deleted before your update could play. Update again.',
         );
         if (active?.isCancelled) {
             this.dropActive();
@@ -172,18 +184,21 @@ export class HostPlaybackRunner {
         }
     }
 
-    private cancel(isMeant: (request: RunRequest) => boolean): void {
+    private cancel(
+        isMeant: (request: RunRequest) => boolean,
+        reason?: string,
+    ): void {
         const meant = this.requests.filter(isMeant);
         this.requests = this.requests.filter((each) => !meant.includes(each));
-        meant.forEach((request) => request.cancel());
+        meant.forEach((request) => request.cancel(reason));
     }
 
     /**
      * Settles to the committed command, to the edits of others it needs, or to
      * `cancelled` once the run is superseded or its asset sync is cancelled; a
      * superseded run reports no error whatever it threw. Rejects only for a
-     * real failure. It plays the edits of others that it needs once they are
-     * all `accepted`.
+     * real failure, or when its file is moved, renamed or deleted. It plays the
+     * edits of others that it needs once they are all `accepted`.
      */
     async run(
         bufferPath: string,
@@ -226,10 +241,11 @@ export class HostPlaybackRunner {
                 assertCurrent,
             );
             this.deps.bridge.onRunStarting?.(normalized, running);
-            return await running;
+            const result = await running;
+            return result.kind === 'cancelled' ? request.cancelled() : result;
         } catch (err) {
             if (!isCurrent()) {
-                return CANCELLED;
+                return request.cancelled(err);
             }
             throw err;
         } finally {

@@ -5,6 +5,8 @@ import {
 } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
+    hostedSessionReady,
+    isGuestSession,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -70,6 +72,10 @@ export function useBufferTabs({
 
     /** Show the buffer open on `absPath`, reading the file if none is. */
     const openPath = async (absPath: string, preview: boolean | undefined) => {
+        const ready = hostedSessionReady();
+        if (ready) {
+            await ready;
+        }
         const keep = preview === false;
         const sessionRel = isInMultiplayerSession()
             ? toSessionBufferPath(absPath)
@@ -130,6 +136,11 @@ export function useBufferTabs({
     const openAbsoluteFile = (absPath: string) => openPath(absPath, undefined);
 
     const createUntitledFile = () => {
+        const ready = hostedSessionReady();
+        if (ready) {
+            void ready.then(createUntitledFile);
+            return;
+        }
         if (!isInMultiplayerSession()) {
             dispatch({ content: defaultPatch, type: 'createUntitled' });
             return;
@@ -175,10 +186,13 @@ export function useBufferTabs({
             return;
         }
 
+        const asGuest = isGuestSession();
         const response = await electronAPI.showUnsavedChangesDialog(
             formatBufferLabel(buffer),
         );
-        if (response === 2) {
+        // A guest's own untitled buffers and the host's share ids, and
+        // joining or leaving a session swaps the one for the other.
+        if (response === 2 || isGuestSession() !== asGuest) {
             return;
         }
         if (response !== 0) {

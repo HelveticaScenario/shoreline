@@ -34,9 +34,9 @@ export function lastParsed(
     const kept = new Map<PatchSlotNode, readonly PlacedMark[]>();
     const read = slots.flatMap((slot) => {
         const inside = marks.filter(
-            ({ span }) =>
+            ({ span, statement }) =>
                 slot.broken &&
-                slot.span.start <= span.start &&
+                slot.span.start <= statement.span.start &&
                 span.end <= slot.span.end,
         );
         if (inside.length === 0) {

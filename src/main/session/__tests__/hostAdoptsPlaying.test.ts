@@ -210,6 +210,29 @@ describe('hosting while the engine plays', () => {
         expect(guest.syncs[0].bytesTotal).toBe(SAMPLE.byteLength);
     });
 
+    it('starts from the update that waited for its bar as it began', async () => {
+        let hasLanded = false;
+        setTimeout(() => {
+            hasLanded = true;
+        }, 100);
+        const h = await hostPlaying(
+            () =>
+                playingPatch(
+                    hasLanded ? { source: EDITED } : { isChanging: true },
+                ),
+            { path: 'main.sl', sourceId: 'buffer-1' },
+        );
+        expect(h.manager.getSnapshot().claims?.['main.sl'] ?? {}).toEqual({});
+        const guest = await admit(h, 'G');
+        await waitFor(
+            () =>
+                guest.syncs.length > 0 &&
+                !guest.manager.getSnapshot().assetSync,
+            "the guest's sample sync",
+        );
+        expect(guest.playbacks[0]).toMatchObject({ source: EDITED });
+    });
+
     it('holds what the host has yet to play as theirs from the start', async () => {
         const h = await hostPlaying(() => playingPatch(), {
             path: 'main.sl',

@@ -1,7 +1,8 @@
-import type { FacetParamResolver, Hunk, SourceSpan } from '@shoreline/lang';
+import type { FacetParamResolver, Hunk } from '@shoreline/lang';
 import { growth, retell, type State, updateOf } from './changes';
 import { dividerOf, type Limits, plainly } from './dividing';
 import { type Patch, readPatch } from './patches';
+import { meets } from './places';
 import { type Unit, type Units, unitsOf } from './units';
 
 /**
@@ -54,15 +55,28 @@ function settleRun(
         most: changes.at(last)?.from ?? playing.length,
     };
     const { divide, unmix } = dividerOf(playing, now, told);
+    // Code that ends where something broken starts is not in it.
     const isBroken = ({ a, b }: Hunk) =>
-        now.broken.some(({ end, start }) => start <= b && a <= end);
+        now.broken.some(
+            ({ end, start }) => (start < b || start === a) && a <= end,
+        );
     const wholes: Hunk[] = [];
     let shift = before;
     for (const { from, text, to } of run) {
         const a = from + shift;
         const whole = { a, b: a + text.length, from, to };
         const prior = wholes.at(-1);
-        const both = prior?.to === from ? { ...prior, b: whole.b, to } : null;
+        // What is typed at the start of a line is not in place of those above.
+        const isOnLine =
+            text !== '' &&
+            !text.includes('\n') &&
+            prior?.a === prior?.b &&
+            /(^|\n)$/.test(playing.slice(0, prior?.from)) &&
+            playing[from - 1] === '\n';
+        const both =
+            prior?.to === from && !isOnLine
+                ? { ...prior, b: whole.b, to }
+                : null;
         if (both && !isBroken(both)) {
             wholes[wholes.length - 1] = both;
         } else {
@@ -74,7 +88,9 @@ function settleRun(
         divide(whole, i > 0 ? wholes[i - 1].to : limits.least),
     );
     const groups = unmix(
-        joined(closed(divided, playing), told.units, limits, before),
+        joined(closed(divided, playing), told.units, limits, before).map(
+            (each) => plainly(each, playing, now.source),
+        ),
         limits,
     );
     const cs = groups
@@ -121,12 +137,6 @@ function closed(hunks: readonly Hunk[], playing: string): Hunk[] {
     return out;
 }
 
-const meets = (span: SourceSpan | null, start: number, end: number) =>
-    span !== null &&
-    (start === end
-        ? span.start < start && start < span.end
-        : span.start < end && start < span.end);
-
 /** Hunks of one unit as one, over all of it where nobody else's is in the way. */
 function joined(
     hunks: readonly Hunk[],
@@ -137,7 +147,10 @@ function joined(
     let groups = [...hunks];
     for (const unit of units) {
         const isOf = ({ a, b, from, to }: Hunk) =>
-            meets(unit.now, a, b) || meets(unit.played, from, to);
+            meets(unit.now, { end: b, start: a }) ||
+            // Code added before a statement is not part of deleting it.
+            ((unit.now !== null || from < to) &&
+                meets(unit.played, { end: to, start: from }));
         const first = groups.findIndex(isOf);
         if (first === -1) {
             continue;

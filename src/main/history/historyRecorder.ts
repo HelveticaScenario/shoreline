@@ -51,7 +51,7 @@ export class HistoryRecorder {
                 ...(revised ? { control: this.control } : {}),
             };
             const { store } = this;
-            const file = this.origins.fileOf(played?.sourceId);
+            const file = this.origins.fileOf(played?.updateId);
             this.enqueue(() => this.notePlayed(store, played, file, heard));
         });
     }
@@ -125,7 +125,7 @@ export class HistoryRecorder {
         // Hears of a run that landed since what plays was last read.
         this.deps.playedRuns.check();
         const waiting = this.deps.playedRuns.waiting();
-        const waitingFile = this.origins.fileOf(waiting?.sourceId);
+        const waitingFile = this.origins.fileOf(waiting?.updateId);
         if (waiting && waitingFile && isSamePath(waitingFile, file)) {
             const { updateId } = waiting;
             this.starred = { by, updateId };

@@ -175,7 +175,10 @@ describe('who owns an edit', () => {
         await start(LEAD);
         edit('g1', LEAD, `${LEAD}.hpf(200)`);
         edit('g2', '200', '200 +');
-        expect(sim.claimOwners()).toEqual({ 'track:lead': 'g2' });
+        expect(sim.claimOwners()).toEqual({
+            'track:lead': 'g2',
+            'track:lead::hpf': 'g2',
+        });
         backspace('host', ' +');
         expect(sim.claimOwners()).toEqual({ 'track:lead::hpf': 'g1' });
     });

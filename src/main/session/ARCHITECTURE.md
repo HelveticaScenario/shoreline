@@ -158,8 +158,8 @@ code.
 - **While an update is on its way**, from when it is asked for until it lands,
   every control that moves is written in it too (`comingRun.ts`), whether or not
   the file plays yet, so it lands with each control as it was last left. A slider
-  that does not play yet changes only the text, so the host reads that move from
-  there (`hostLiveControl.ts`).
+  or toggle that does not play yet changes only the text, so the host reads that
+  move from there (`hostLiveControl.ts`).
 - **Whoever holds the code still does.** Each edit is sent with what made it
   (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, or undoing
   what was typed. `src/renderer/session/yjsDocEntry.ts` tells them apart, and

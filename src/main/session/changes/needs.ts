@@ -1,7 +1,14 @@
-import { buildScopes, type SourceSpan, walkAst } from '@shoreline/lang';
+import {
+    buildScopes,
+    type PatchSlotNode,
+    type SourceSpan,
+    walkAst,
+} from '@shoreline/lang';
 import { type Change, growth, type State, textOf, updateOf } from './changes';
 import { type Patch, readPatch } from './patches';
 import { type Place, placesOf } from './places';
+import { otherHalves } from './renaming';
+import { straysIn } from './straying';
 
 /** Someone else's edit that an update makes no sense without. */
 export interface Need {
@@ -42,19 +49,22 @@ export function compose(state: State, author: string): Update {
         state.changes.filter(({ owner }) => owner === author),
     );
     const needs = new Map<string, Need>();
+    const bring = (change: Change, need = needOf(state, change)) => {
+        plays.add(change);
+        needs.set(JSON.stringify(need), need);
+    };
+    otherHalves(state, plays).forEach((change) => bring(change));
     let faults = plays.size > 0 ? faultsOf(state, plays) : [];
     while (faults.length > 0) {
         const found = neededFor(state, plays, faults);
         if (!found) {
             break;
         }
-        for (const change of found.changes) {
-            plays.add(change);
-        }
-        for (const need of found.needs) {
-            needs.set(JSON.stringify(need), need);
-        }
+        found.forEach((need, change) => bring(change, need));
         faults = faultsOf(state, plays);
+    }
+    if (faults.length === 0) {
+        holdersOf(state, plays).forEach((change) => bring(change));
     }
     const problems = faults.map(({ name, span }) => ({
         author: ownerAt(state, plays, span) ?? author,
@@ -68,6 +78,61 @@ export function compose(state: State, author: string): Update {
         source: faults.length > 0 ? null : read(state, plays).source,
     };
 }
+
+/**
+ * Others' changes that keep what `plays` in the statement it was written in.
+ * Without them, some of it would be in the one beside that.
+ */
+function holdersOf(state: State, plays: ReadonlySet<Change>): Change[] {
+    const picked = new Set(plays);
+    const strays = () => straysIn(state, (change) => picked.has(change));
+    const holders: Change[] = [];
+    let left = strays();
+    const isBetterWith = (change: Change) => {
+        picked.add(change);
+        const rest = strays();
+        if (rest < left && read(state, picked).broken.length === 0) {
+            left = rest;
+            return true;
+        }
+        picked.delete(change);
+        return false;
+    };
+    let holder: Change | undefined;
+    do {
+        holder =
+            left > 0
+                ? placesIn(state, new Set(state.changes))
+                      .map(({ change }) => change)
+                      .find((each) => !picked.has(each) && isBetterWith(each))
+                : undefined;
+        holders.push(...(holder ? [holder] : []));
+    } while (holder);
+    return holders;
+}
+
+/** What someone else's change is, to whoever is asked about it. */
+function needOf(state: State, change: Change): Need {
+    const { from, owner, text, to } = change;
+    const place = placesOf(state.changes).find(
+        (each) => each.change === change,
+    );
+    const was = { end: to, start: from };
+    const slot =
+        slotAt(readPatch(textOf(state)), place ?? was) ??
+        slotAt(readPatch(state.playing), was);
+    const code = text.trim() || state.playing.slice(from, to).trim();
+    return { author: owner, what: slot ? nameOf(slot) : startOf(code) };
+}
+
+/** The first statement that has any of its code in a stretch of the text. */
+const slotAt = ({ tree }: Patch, { end, start }: SourceSpan) =>
+    tree.slots.find(({ span }) => span.start < end && start < span.end);
+
+const nameOf = ({ name, sourceText }: PatchSlotNode): string =>
+    name ?? startOf(sourceText);
+
+const startOf = (code: string): string => code.split('\n')[0].slice(0, 40);
 
 const read = (state: State, plays: ReadonlySet<Change>): Patch =>
     readPatch(updateOf(state, (change) => plays.has(change)));
@@ -157,7 +222,7 @@ function neededFor(
     state: State,
     plays: ReadonlySet<Change>,
     faults: readonly Fault[],
-): { changes: Change[]; needs: Need[] } | null {
+): ReadonlyMap<Change, Need> | null {
     for (const owner of ownersOf(state)) {
         const theirs = state.changes.filter(
             (change) => change.owner === owner && !plays.has(change),
@@ -182,17 +247,12 @@ function neededFor(
             for (const { change } of inside) {
                 needed.set(change, {
                     author: owner,
-                    what:
-                        slot?.name ??
-                        (slot?.sourceText ?? '').split('\n')[0].slice(0, 40),
+                    what: slot ? nameOf(slot) : '',
                 });
             }
         }
         if (needed.size > 0) {
-            return {
-                changes: [...needed.keys()],
-                needs: [...needed.values()],
-            };
+            return needed;
         }
     }
     return null;
@@ -286,6 +346,8 @@ function ownerAt(
     plays: ReadonlySet<Change>,
     span: SourceSpan,
 ): string | null {
-    const at = placesIn(state, plays).findLast((place) => touches(place, span));
+    const near = placesIn(state, plays).filter((place) => touches(place, span));
+    // Code in it before code deleted beside it.
+    const at = near.findLast(({ end, start }) => start < end) ?? near.at(-1);
     return at?.change.owner ?? null;
 }

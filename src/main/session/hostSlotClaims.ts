@@ -122,10 +122,21 @@ export class HostSlotClaims {
         }
     }
 
-    /** Re-syncs claims after what plays of a buffer changes. */
-    syncPlaying(normalized: string): boolean {
+    /** Attributes what a buffer saved over the one at `path` changes in it. */
+    handleOverwrite(path: string, author: string): void {
+        if (this.syncPlaying(path, author)) {
+            this.broadcastClaims();
+        }
+    }
+
+    /**
+     * Re-syncs claims after what plays of a buffer changes, or after `author`
+     * replaces its text.
+     */
+    syncPlaying(normalized: string, author?: string): boolean {
         const text = this.deps.docs.getContent(normalized);
-        const buffer = text === null ? null : this.bufferAt(normalized, text);
+        const buffer =
+            text === null ? null : this.bufferAt(normalized, text, author);
         return buffer
             ? this.updateClaims(buffer)
             : this.claims.deletePath(normalized);
@@ -146,14 +157,21 @@ export class HostSlotClaims {
         this.dropIdle();
     }
 
-    /** The buffer at `path` brought to `text`, if it plays or is awaited. */
-    private bufferAt(path: string, text: string): SharedBuffer | null {
+    /**
+     * The buffer at `path` brought to `text`, which `author` made of it, if it
+     * plays or is awaited.
+     */
+    private bufferAt(
+        path: string,
+        text: string,
+        author = this.deps.hostId(),
+    ): SharedBuffer | null {
         const playing = this.deps.playback.playingSource(path);
         const buffer =
             this.buffers.find((each) => each.path === path) ??
             (playing === null ? null : this.track(path, playing));
         buffer?.playingIs(playing);
-        buffer?.become(text, this.deps.hostId());
+        buffer?.become(text, author);
         return buffer;
     }
 

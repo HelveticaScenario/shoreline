@@ -109,7 +109,7 @@ export function computeLiveBufferVisuals(
     const lines = new LineIndex(source);
     const { kept, slots } = lastParsed(readPatchTree(source).slots, marks);
     const played = readPatchTree(playing).slots;
-    // The host names what it claims by the same pairs (`ownersOf`).
+    // The host names what it claims by the same pairs (`heldParts`).
     const pairs = pairSlots(played, slots);
     const paramResolver =
         schemas.length > 0 ? createFacetParamResolver(schemas) : undefined;

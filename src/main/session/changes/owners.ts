@@ -4,104 +4,147 @@ import {
     pairSlots,
     type SourceSpan,
 } from '@shoreline/lang';
-import { type State, textOf, updateOf } from './changes';
+import { type Change, type State, type TextEdit, textOf } from './changes';
 import { differencesIn, readPatch } from './patches';
-import { placesOf } from './places';
+import { meets, type Place, placesOf } from './places';
+
+/** A part of the text that does not play, and who holds it. */
+export interface HeldPart {
+    /** The slot or facets it is. */
+    readonly ids: readonly string[];
+    readonly owner: string;
+    readonly slotId: string;
+    /** Where it is, or null if it is gone from the text. */
+    readonly span: SourceSpan | null;
+}
 
 /**
- * Who holds each slot and facet of the text that does not play, by its id.
- * Where the text does not parse, each performer's are told from their own
- * update. `lately` has every performer who edited, the latest last.
+ * Who holds each slot and facet of the text that does not play. `lately` has
+ * every performer who edited, the latest last. A statement that does not parse
+ * has the parts it had when it last did: those of `before` that are in it. One
+ * that nobody has changed since is its holder's while they hold any of the
+ * statement.
  */
-export function ownersOf(
+export function heldParts(
     state: State,
     lately: readonly string[],
     paramResolver: FacetParamResolver | undefined,
-): Map<string, string> {
+    before: readonly HeldPart[],
+): HeldPart[] {
     const played = readPatch(state.playing).tree;
     const live = readPatch(textOf(state)).tree;
-    const owners = new Map<string, string>();
-    const own = (id: string, owner: string | null) => {
+    const held: HeldPart[] = [];
+    const own = (part: Omit<HeldPart, 'owner'>, owner: string | null) => {
         if (owner !== null) {
-            owners.set(id, owner);
+            held.push({ ...part, owner });
         }
     };
-    const holder = holderIn(state, lately);
+    const { holder, still } = holdersIn(state.changes, lately);
     const pairs = pairSlots(played.slots, live.slots);
     for (const slot of live.slots) {
+        const { id: slotId, span } = slot;
         const was = pairs.get(slot);
-        if (slot.broken) {
-            continue;
-        }
-        if (!was) {
+        if (slot.broken || !was) {
             if (slot.kind !== 'type') {
-                own(slot.id, holder(slot.span, null));
+                own({ ids: [slotId], slotId, span }, holder(span, null));
+            }
+            for (const part of slot.broken ? before : []) {
+                const isIn = part.span
+                    ? span.start <= part.span.start && part.span.end <= span.end
+                    : part.slotId === slotId;
+                if (isIn && !part.ids.includes(part.slotId)) {
+                    own(part, still(part, span));
+                }
             }
             continue;
         }
         for (const each of differencesIn(was, slot, paramResolver)) {
-            const owner = holder(each.now, each.played);
-            each.facetIds.forEach((id) => own(id, owner));
+            own(
+                { ids: each.facetIds, slotId, span: each.now },
+                holder(each.now, each.played),
+            );
         }
     }
-    for (const slot of played.slots) {
-        if (!pairs.has(slot) && slot.kind !== 'type') {
-            own(makeFacetId(slot.id, 'delete'), holder(null, slot.span));
+    for (const { id: slotId, kind, span } of played.slots.filter(
+        (slot) => !pairs.has(slot),
+    )) {
+        if (kind !== 'type') {
+            own(
+                { ids: [makeFacetId(slotId, 'delete')], slotId, span: null },
+                holder(null, span),
+            );
         }
     }
-    const broken = live.slots.filter((slot) => slot.broken);
-    if (broken.length > 0) {
-        for (const owner of lately) {
-            const theirs = readPatch(
-                updateOf(state, (change) => change.owner === owner),
-            ).tree;
-            const inTheirs = pairSlots(theirs.slots, live.slots);
-            const inPlayed = pairSlots(played.slots, theirs.slots);
-            for (const slot of broken) {
-                const their = inTheirs.get(slot);
-                if (!their) {
-                    continue;
-                }
-                const was = inPlayed.get(their);
-                if (their.broken || !was) {
-                    own(slot.id, owner);
-                    continue;
-                }
-                const named = { ...their, id: slot.id };
-                for (const { facetIds } of differencesIn(
-                    was,
-                    named,
-                    paramResolver,
-                )) {
-                    facetIds.forEach((id) => own(id, owner));
-                }
-            }
-        }
-    }
-    return owners;
+    return held;
 }
 
-/** Tells who holds the change at a place, or the latest of those who do. */
-function holderIn({ changes }: State, lately: readonly string[]) {
-    const places = placesOf(changes);
-    return (now: SourceSpan | null, was: SourceSpan | null): string | null => {
-        const isIn = places.filter((place) => meets(now, place));
-        const found =
-            isIn.length > 0
-                ? isIn
-                : places.filter(({ change: { from, to } }) =>
-                      meets(was, { end: to, start: from }),
-                  );
-        return (
-            lately.findLast((each) =>
-                found.some(({ change }) => change.owner === each),
-            ) ?? null
-        );
+/** `parts` once `edit` is made. */
+export const movedParts = (
+    parts: readonly HeldPart[],
+    { end, start, text }: TextEdit,
+): HeldPart[] => {
+    const by = text.length - (end - start);
+    return parts.map(({ span, ...part }) => ({
+        ...part,
+        span: span && {
+            end: start < span.end ? Math.max(end, span.end) + by : span.end,
+            start:
+                end <= span.start
+                    ? span.start + by
+                    : Math.min(start, span.start),
+        },
+    }));
+};
+
+/** Tells who holds each part of the text that differs from what plays. */
+function holdersIn(changes: readonly Change[], lately: readonly string[]) {
+    const seen = placesOf(changes).filter(({ change }) =>
+        lately.includes(change.owner),
+    );
+    const played = seen.map(({ change }) => ({
+        change,
+        end: change.to,
+        start: change.from,
+    }));
+    /** Whoever holds a change in `span`, or the latest of those who do. */
+    const inside = (span: SourceSpan | null, places: readonly At[] = seen) =>
+        lately.findLast((each) =>
+            places.some(
+                (place) => place.change.owner === each && meets(span, place),
+            ),
+        ) ?? null;
+    const beside = (span: SourceSpan | null, places: readonly At[]) =>
+        span &&
+        (places.findLast(({ end }) => end === span.start) ??
+            places.find(({ start }) => start === span.end));
+    return {
+        /**
+         * Who holds what is at `now` and plays at `was`. Where no change is in
+         * it, one beside it makes it what it is, as the `//` that comments a
+         * line out does: the nearest before it, or else the one after it.
+         */
+        holder: (now: SourceSpan | null, was: SourceSpan | null) => {
+            const by =
+                inside(now) ??
+                inside(was, played) ??
+                (beside(now, seen) ?? beside(was, played))?.change.owner;
+            return by ?? null;
+        },
+        /** Who holds a part of `statement`, which `owner` last held. */
+        still: (
+            { owner, span }: HeldPart,
+            statement: SourceSpan,
+        ): string | null => {
+            const isHeld = seen.some(
+                ({ change, end, start }) =>
+                    change.owner === owner &&
+                    start <= statement.end &&
+                    statement.start <= end,
+            );
+            return inside(span) ?? (isHeld ? owner : null);
+        },
     };
 }
 
-const meets = (place: SourceSpan | null, change: SourceSpan) =>
-    place !== null &&
-    (change.start === change.end
-        ? place.start < change.start && change.start < place.end
-        : place.start < change.end && change.start < place.end);
+/** A change, by where it is in one of the texts. */
+type At = SourceSpan & Pick<Place, 'change'>;
