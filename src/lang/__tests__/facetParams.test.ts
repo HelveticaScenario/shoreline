@@ -1,97 +1,115 @@
 import schemas from '@modular/core/schemas.json';
 import { expect, test } from 'vitest';
 import { buildDeclarations } from '../../main/dsl/typescriptLibGen';
-import { BUILTIN_METHOD_PARAMS } from '../facets/params';
+import {
+    type CallReceiver,
+    createFacetParamResolver,
+    MODULE_GROUPS,
+} from '../facets/params';
 import { parseShoreline } from '../index';
 import { walkAst } from '../walk';
 
-type Node = {
+interface Node {
     type: string;
-    key?: { name?: string };
-    params?: Node[];
-    parameters?: Node[];
-    value?: Node;
-    typeAnnotation?: Node;
-    typeName?: Node;
+    argument?: Node;
     id?: Node;
+    key?: Node;
     name?: string;
-};
-
-/**
- * The parameter lists of the function types in `type`, not nested in others,
- * looking one alias deep.
- */
-function functionTypesIn(
-    type: Node,
-    aliases: ReadonlyMap<string, Node> = new Map(),
-): Node[][] {
-    const lists: Node[][] = [];
-    walkAst(type as never, (inner) => {
-        const node = inner as Node;
-        if (node.type === 'TSFunctionType') {
-            lists.push(node.parameters ?? node.params ?? []);
-            return false;
-        }
-        const alias = aliases.get(node.typeName?.name ?? '');
-        if (node.type === 'TSTypeReference' && alias) {
-            lists.push(...functionTypesIn(alias));
-            return false;
-        }
-    });
-    return lists;
+    parameters?: Node[];
+    params?: Node[];
+    typeAnnotation?: Node;
+    value?: Node;
 }
 
-const namesOf = (params: readonly Node[]): string =>
-    params
-        .map(({ name }) => name)
-        .filter((name) => name !== 'this')
-        .join(', ');
+/** What JavaScript has, which the DSL's names say nothing of. */
+const JAVASCRIPT = new Set(['Console']);
 
-/** The parameter names of every declaration of each method of the DSL. */
-function declaredMethodParams(): Map<string, Set<string>> {
+/**
+ * The parameter lists of every function and method that the library declares,
+ * each less a rest parameter, by what it is called on and its name.
+ */
+function declaredParams(): Map<string, Set<string>> {
     const { libSource } = buildDeclarations(schemas as never);
     const { program } = parseShoreline(libSource, {
         cache: false,
         recover: false,
     });
-    const aliases = new Map<string, Node>();
-    walkAst(program, (node) => {
-        const { id, type, typeAnnotation } = node as Node;
-        if (type === 'TSTypeAliasDeclaration' && id?.name && typeAnnotation) {
-            aliases.set(id.name, typeAnnotation);
-        }
-    });
     const found = new Map<string, Set<string>>();
-    const add = (name: string, params: readonly Node[]) => {
-        const lists = found.get(name) ?? new Set();
-        lists.add(namesOf(params));
-        found.set(name, lists);
-    };
-    walkAst(program, (node) => {
-        const { key, type, value, typeAnnotation } = node as Node;
-        const name = key?.name;
-        if (!name) {
+    walkAst(program, (node, _parent, _key, path) => {
+        const { id, key, params, parameters, type, typeAnnotation, value } =
+            node as unknown as Node;
+        const isFunction =
+            type === 'TSDeclareFunction' || type === 'FunctionDeclaration';
+        const functionType = typeAnnotation?.typeAnnotation;
+        const list = isFunction
+            ? params
+            : type === 'TSMethodSignature'
+              ? (parameters ?? params)
+              : type === 'MethodDefinition'
+                ? value?.params
+                : type === 'TSPropertySignature' &&
+                    functionType?.type === 'TSFunctionType'
+                  ? (functionType.parameters ?? functionType.params)
+                  : undefined;
+        const own = (isFunction ? id : key)?.name;
+        const owners = path
+            .map(({ node: outer }) => (outer as unknown as Node).id?.name)
+            .filter((name) => name !== undefined && name !== 'global');
+        if (!list || !own || owners.some((name) => JAVASCRIPT.has(name!))) {
             return;
         }
-        if (type === 'TSMethodSignature') {
-            const { params, parameters } = node as Node;
-            add(name, parameters ?? params ?? []);
-        } else if (type === 'MethodDefinition' && value) {
-            add(name, value.params ?? []);
-        } else if (type === 'TSPropertySignature' && typeAnnotation) {
-            for (const params of functionTypesIn(typeAnnotation, aliases)) {
-                add(name, params);
-            }
-        }
+        const names = list
+            .filter((param) => param.type !== 'RestElement')
+            .map(({ name }) => name)
+            .filter((name) => name !== 'this');
+        // `$mi` has functions and classes, and `ModuleChainMi` the methods of
+        // `sig.mi`.
+        const owner = owners.at(-1) ?? '';
+        const isGlobal =
+            isFunction ||
+            (owners[0]?.startsWith('$') &&
+                !path.some(({ node: { type: outer } }) =>
+                    /^(Class|TSInterface)Declaration$/.test(outer),
+                ));
+        const on: CallReceiver = isGlobal
+            ? 'none'
+            : owner === 'VideoSignal'
+              ? 'video'
+              : 'signal';
+        const chained = owner.match(/^ModuleChain(\w+)$/)?.[1].toLowerCase();
+        const prefix = isGlobal ? owners : chained ? [chained] : [];
+        const name = [...prefix, own].join('.');
+        const at = `${on} ${name.replace(/^\$/, '') || '$'}`;
+        found.set(at, (found.get(at) ?? new Set()).add(names.join(', ')));
+        return false;
     });
     return found;
 }
 
-test("names each chain method's parameters as one of its declarations does", () => {
-    const declared = declaredMethodParams();
-    for (const [name, params] of Object.entries(BUILTIN_METHOD_PARAMS)) {
-        expect([...(declared.get(name) ?? [])], name).toContain(
-            params.join(', '),
-        );
-    }
+test('names the parameters of every function and method as one of its declarations does', () => {
+    const paramsOf = createFacetParamResolver(schemas as never);
+    const declared = declaredParams();
+    expect(declared.size).toBeGreaterThan(400);
+    const unnamed = [...declared].flatMap(([at, lists]) => {
+        const [on, name] = at.split(' ') as [CallReceiver, string];
+        const names = paramsOf(name, on)?.join(', ') ?? '';
+        return lists.has(names)
+            ? []
+            : [`${at}: ${[...lists].join(' | ')} not ${names}`];
+    });
+    expect(unnamed).toEqual([]);
+
+    // `$buffer` takes a signal but gives none, so it is no method of one.
+    const undeclared = schemas
+        .map(({ name }) => name.slice(1))
+        .filter((name) => paramsOf(name, 'signal'))
+        .filter((name) => !declared.has(`signal ${name}`));
+    expect(undeclared).toEqual(['buffer']);
+});
+
+test('knows every group of modules', () => {
+    const groups = schemas
+        .filter(({ name }) => name.includes('.'))
+        .map(({ name }) => name.slice(1).split('.')[0]);
+    expect(MODULE_GROUPS).toEqual(new Set(groups));
 });

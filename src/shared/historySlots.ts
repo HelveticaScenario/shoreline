@@ -17,9 +17,6 @@ export type SlotChange =
           facets: readonly DirtySlotFacet[];
       };
 
-/** The name a history shows for `slot`. */
-export const slotNameOf = (slot: PatchSlotNode): string => slot.name ?? slot.id;
-
 /**
  * How the slots of `afterText` differ from those of `beforeText`, each
  * changed slot with its changed facets: those of the newer text in order, then
@@ -28,7 +25,7 @@ export const slotNameOf = (slot: PatchSlotNode): string => slot.name ?? slot.id;
 export function slotChanges(
     beforeText: string,
     afterText: string,
-    resolveParamName?: FacetParamResolver,
+    paramResolver?: FacetParamResolver,
 ): SlotChange[] {
     const before = slotsOf(beforeText);
     const after = slotsOf(afterText);
@@ -48,7 +45,7 @@ export function slotChanges(
                           sourceText,
                           id,
                           span.start,
-                          resolveParamName,
+                          paramResolver,
                       ),
                       kind: 'changed',
                       slot,

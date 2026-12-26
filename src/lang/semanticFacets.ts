@@ -5,7 +5,6 @@
  */
 export {
     facetCovers,
-    formatFacetLabel,
     makeFacetId,
     type DirtyFacetKind,
     type DirtySlotFacet,

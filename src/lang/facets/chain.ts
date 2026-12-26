@@ -6,7 +6,13 @@ import {
     type SourceSpan,
 } from '../ast';
 import { isPatternTag } from '../astLiterals';
+import { namePath } from '../moduleNames';
 import { dotMember, unwrapAssertions } from '../nodeQueries';
+import {
+    MODULE_GROUPS,
+    type FacetParamResolver,
+    type ParamNames,
+} from './params';
 import { canonicalEqual } from './syntax';
 
 /**
@@ -18,6 +24,7 @@ export type ChainHead =
           kind: 'call';
           name: string;
           key: string;
+          params: ParamNames;
           node: CallExpression;
           outer: SourceSpan;
       }
@@ -35,6 +42,7 @@ export type TailStep =
           kind: 'method';
           name: string;
           key: string;
+          params: ParamNames;
           node: CallExpression;
           dotStart: number;
       }
@@ -54,36 +62,65 @@ export interface Chain {
     readonly tail: readonly TailStep[];
 }
 
-type Unkeyed<Step> = Step extends unknown ? Omit<Step, 'key'> : never;
+type Without<Step, Key extends PropertyKey> = Step extends unknown
+    ? Omit<Step, Key>
+    : never;
 
-/** Extracts a dotted `$namespace.fn` base callee name (e.g. `$tr808.kick` -> `tr808.kick`), or null. */
-function namespaceCalleeName(callee: ShorelineNode): string | null {
-    const parts: string[] = [];
-    let cur: ShorelineNode = unwrapAssertions(callee);
-    while (cur.type === 'MemberExpression') {
-        const member = dotMember(cur);
-        if (!member) {
-            return null;
-        }
-        parts.push(member.name);
-        cur = unwrapAssertions(member.object);
-    }
-    if (isIdentifier(cur) && cur.name.startsWith('$')) {
-        parts.push(cur.name.slice(1) || '$');
-        return parts.reverse().join('.');
-    }
-    return null;
+/** A step before what is around it tells its key and parameters. */
+type Link = Without<TailStep, 'key' | 'params'>;
+
+/** A function that a call names, or a method and the object it is of. */
+interface Called {
+    readonly name: string;
+    readonly object: ShorelineNode | null;
 }
 
-function headOf(node: ShorelineNode, outer: SourceSpan): Unkeyed<ChainHead> {
-    if (node.type === 'CallExpression') {
-        const { callee } = node;
-        const name = isIdentifier(callee)
-            ? callee.name.replace(/^\$/, '') || '$'
-            : namespaceCalleeName(callee);
-        if (name !== null) {
-            return { kind: 'call', name, node, outer };
-        }
+/** What starts a path of names that is a signal's, and no function's. */
+const SIGNAL_PATH = /^\$(clock|input|inputMono|v\.time)\./;
+
+/**
+ * What `callee` calls, a function without its `$`. A path of names that is no
+ * known function ends in a known method, as `$clock._barTrigger.clockDivider`
+ * and `osc.mi.chorus` do. One that ends in no known name, as while it is typed,
+ * is a function in the group its `$` name starts, or else a method.
+ */
+function calledBy(
+    callee: ShorelineNode,
+    paramsOf: FacetParamResolver,
+): Called | null {
+    const { methods, path, root } = namePath(callee);
+    const full = isIdentifier(root) ? [root.name, path].join(path && '.') : '';
+    const isFunction =
+        !path || (full.startsWith('$') && !SIGNAL_PATH.test(full));
+    const direct =
+        full && isFunction
+            ? { name: full.replace(/^\$(?=.)/, ''), object: null }
+            : null;
+    if (direct && (!path || paramsOf(direct.name, 'none'))) {
+        return direct;
+    }
+    const known = methods.findLast(
+        ({ name }) => paramsOf(name, 'signal') ?? paramsOf(name, 'video'),
+    );
+    const grouped = methods.find(({ name }) =>
+        MODULE_GROUPS.has(name.split('.', 1)[0]),
+    );
+    return known ?? direct ?? grouped ?? methods.at(0) ?? null;
+}
+
+function headOf(
+    node: ShorelineNode,
+    outer: SourceSpan,
+    called: Called | null,
+    paramsOf: FacetParamResolver,
+): Without<ChainHead, 'key'> {
+    if (node.type === 'CallExpression' && called) {
+        const { name } = called;
+        // A patch's own function may have the name of one of the DSL's.
+        const { root } = namePath(node.callee);
+        const isDsl = isIdentifier(root) && root.name.startsWith('$');
+        const params = (isDsl && paramsOf(name, 'none')) || [];
+        return { kind: 'call', name, node, outer, params };
     }
     const isPattern =
         node.type === 'TaggedTemplateExpression' && isPatternTag(node);
@@ -101,23 +138,61 @@ function stepKeys(): (name: string) => string {
     };
 }
 
-export function unwindChain(expr: ShorelineNode): Chain {
-    const steps: Unkeyed<TailStep>[] = [];
+/** Whether the function `name` gives a video signal. */
+const givesVideo = (name: string) =>
+    name === 'scopeXY' ||
+    (name.startsWith('v.') && !/^v\.(toCV|buffer)$/.test(name));
+
+/** Whether the method `name` gives a video signal, whatever it is called on. */
+const isVideoMethod = (name: string) => name === 'read' || name === 'write';
+
+/** Whether the member `name` of a video signal is an audio signal. */
+const isAudioOfVideo = (name: string) =>
+    name === 'toCV' || name === 'audio' || name.startsWith('_');
+
+/**
+ * Tells the parameters of each method of a chain in order. Signals and video
+ * signals have methods of one name, `scale`, that take different ones.
+ */
+function methodParams(
+    head: Without<ChainHead, 'key'>,
+    paramsOf: FacetParamResolver,
+): (step: Link) => ParamNames {
+    const start = isIdentifier(head.node) ? head.node.name : null;
+    let isVideo = head.kind === 'call' ? givesVideo(head.name) : start === '$v';
+    return ({ kind, name }) => {
+        let params: ParamNames | undefined;
+        if (kind === 'method' && start !== 'Math') {
+            params = paramsOf(name, isVideo ? 'video' : 'signal');
+            if (!params) {
+                params = paramsOf(name, isVideo ? 'signal' : 'video');
+                isVideo = params ? !isVideo : isVideo;
+            }
+        }
+        isVideo = isVideoMethod(name) || (isVideo && !isAudioOfVideo(name));
+        return params ?? [];
+    };
+}
+
+/** Takes a fluent chain apart. */
+export function unwindChain(
+    expr: ShorelineNode,
+    paramsOf: FacetParamResolver,
+): Chain {
+    const links: Link[] = [];
     let node = unwrapAssertions(expr);
     let outer: SourceSpan = node;
+    let called: Called | null;
     while (true) {
         const call = node.type === 'CallExpression' ? node : null;
-        if (call && namespaceCalleeName(call.callee) !== null) {
+        called = call ? calledBy(call.callee, paramsOf) : dotMember(node);
+        if (!called?.object) {
             break;
         }
-        const member = dotMember(call ? call.callee : node);
-        if (!member) {
-            break;
-        }
-        const { name, object } = member;
+        const { name, object } = called;
         const objectRange = outerRange(object);
         const dotStart = objectRange.end;
-        steps.push(
+        links.push(
             call
                 ? { dotStart, kind: 'method', name, node: call }
                 : { dotStart, kind: 'member', name, node },
@@ -125,13 +200,16 @@ export function unwindChain(expr: ShorelineNode): Chain {
         outer = objectRange;
         node = unwrapAssertions(object);
     }
-    const head = headOf(node, outer);
+    const head = headOf(node, outer, called, paramsOf);
     const keyOf = stepKeys();
+    const paramsAt = methodParams(head, paramsOf);
     return {
         head: { ...head, key: keyOf(head.name) },
-        tail: steps
-            .reverse()
-            .map((step) => ({ ...step, key: keyOf(step.name) })),
+        tail: links.reverse().map((link) => ({
+            ...link,
+            key: keyOf(link.name),
+            params: paramsAt(link),
+        })),
     };
 }
 

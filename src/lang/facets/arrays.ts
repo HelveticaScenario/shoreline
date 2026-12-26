@@ -3,7 +3,8 @@ import { lcsPairs } from '../lcs';
 import { unwrapAssertions } from '../nodeQueries';
 import { unwindChain } from './chain';
 import { jointOf, reportFacet, type DiffContext } from './context';
-import { formatFacetLabel } from './ids';
+import { itemOf } from './ids';
+import type { FacetParamResolver } from './params';
 import {
     canonicalEqual,
     canonicalFingerprint,
@@ -33,7 +34,10 @@ function computeArrayLcsByKey(
 }
 
 /** Structural signature used to align edited array elements inside LCS gaps before falling back positionally. */
-function arrayElementSignature(node: ShorelineNode): string | null {
+function arrayElementSignature(
+    node: ShorelineNode,
+    paramsOf: FacetParamResolver,
+): string | null {
     const un = unwrapAssertions(node);
     if (isSimpleObject(un)) {
         return 'obj';
@@ -44,7 +48,7 @@ function arrayElementSignature(node: ShorelineNode): string | null {
     if (isBinaryExpression(un)) {
         return `bin:${un.operator}`;
     }
-    const { head, tail } = unwindChain(un);
+    const { head, tail } = unwindChain(un, paramsOf);
     if (head.kind === 'call') {
         return `call:${head.name}`;
     }
@@ -80,12 +84,14 @@ function isPureReorder(
 /**
  * Diffs two array literals: element by element when every unchanged one kept
  * its place, as one `order` facet when the elements only moved, and otherwise
- * by LCS anchors with the elements between them paired by shape.
+ * by LCS anchors with the elements between them paired by shape. `list` labels
+ * what holds the array, and is empty for a statement's own.
  */
 export function diffArray(
     cArr: ArrayNode,
     lArr: ArrayNode,
     pathKey: string,
+    list: string,
     ctx: DiffContext,
 ): void {
     const cleanKey = pathKey.endsWith('/') ? pathKey.slice(0, -1) : pathKey;
@@ -94,13 +100,14 @@ export function diffArray(
     const cEls = cArr.elements as ShorelineNode[];
     const lEls = lArr.elements as ShorelineNode[];
     if (isPureReorder(cEls, lEls)) {
-        reportFacet(ctx, keyAt('order'), 'modified', 'reorder', lArr, cArr);
+        const label = `${list} order`.trim();
+        reportFacet(ctx, keyAt('order'), 'modified', label, lArr, cArr);
         return;
     }
 
+    const label = itemOf(list);
     const diffPair = (ci: number, li: number): void => {
-        const key = keyAt(li);
-        ctx.diffExpr(cEls[ci], lEls[li], key, formatFacetLabel(key));
+        ctx.diffExpr(cEls[ci], lEls[li], keyAt(li), label);
     };
     const exact = computeArrayLcsByKey(cEls, lEls, canonicalFingerprint);
     if (cEls.length === lEls.length && exact.every(({ ci, li }) => ci === li)) {
@@ -120,10 +127,8 @@ export function diffArray(
             diffPair(cStart + k, lStart + k);
         }
         for (let li = lStart + paired; li < lEnd; li++) {
-            const key = keyAt(li);
-            const label = formatFacetLabel(key);
             const added = outerRange(lEls[li]);
-            reportFacet(ctx, key, 'added', label, added, null);
+            reportFacet(ctx, keyAt(li), 'added', label, added, null);
         }
         const before = lStart + paired > 0 ? lEls[lStart + paired - 1] : null;
         const at = before ? outerRange(before).end : lArr.start + 1;
@@ -132,7 +137,7 @@ export function diffArray(
                 ctx,
                 keyAt(`-${ci}`),
                 'removed',
-                'item',
+                label,
                 { end: at, start: at },
                 outerRange(cEls[ci]),
                 jointOf(ctx, at, lEls.length, before !== null, ci === 0),
@@ -147,7 +152,7 @@ export function diffArray(
         const shapes = computeArrayLcsByKey(
             cEls.slice(cFrom, anchor.ci),
             lEls.slice(lFrom, anchor.li),
-            arrayElementSignature,
+            (el) => arrayElementSignature(el, ctx.paramsOf),
         );
         for (const pair of shapes) {
             const ci = cFrom + pair.ci;

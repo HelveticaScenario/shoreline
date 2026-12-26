@@ -143,11 +143,13 @@ function diffHead(
     ctx: DiffContext,
 ): void {
     if (!isAligned) {
-        reportFacet(ctx, keyAt('base'), 'modified', l.name, l.outer, c.outer);
+        const isNamed = l.kind === 'call' || l.name === 'pattern';
+        const label = isNamed ? l.name : 'source';
+        reportFacet(ctx, keyAt('base'), 'modified', label, l.outer, c.outer);
     } else if (c.kind === 'call' && l.kind === 'call') {
         diffCallArgs(c, l, keyAt(c.key), ctx);
     } else if (c.name !== 'pattern') {
-        ctx.diffExpr(c.node, l.node, keyAt('base'), 'base');
+        ctx.diffExpr(c.node, l.node, keyAt('base'), 'source');
     } else if (!canonicalEqual(c.node, l.node)) {
         const key = keyAt('pattern');
         reportFacet(ctx, key, 'modified', 'pattern', l.node, c.node);
@@ -165,8 +167,8 @@ export function diffChain(
     prefix: string,
     ctx: DiffContext,
 ): boolean {
-    const c = unwindChain(cUn);
-    const l = unwindChain(lUn);
+    const c = unwindChain(cUn, ctx.paramsOf);
+    const l = unwindChain(lUn, ctx.paramsOf);
     const plan = planChain(c, l);
     if (!plan) {
         return false;

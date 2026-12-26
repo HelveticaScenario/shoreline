@@ -3,7 +3,9 @@ import { isPatternTag } from '../astLiterals';
 import { unwrapAssertions } from '../nodeQueries';
 import { diffArray } from './arrays';
 import { diffChain } from './chainDiff';
+import { unwindChain } from './chain';
 import { jointOf, reportFacet, type DiffContext } from './context';
+import { nameWithin } from './ids';
 import {
     canonicalEqual,
     isBinaryExpression,
@@ -21,11 +23,15 @@ function byName(obj: SimpleObject): Map<string, Property> {
     return new Map(props.map((prop) => [propertyKeyName(prop)!, prop]));
 }
 
-/** Diffs two object literals property by property, keyed `<prefix>.<key>`. */
+/**
+ * Diffs two object literals property by property, keyed `<prefix>.<key>`.
+ * `owner` labels what holds the object, and is empty for a statement's own.
+ */
 function diffObject(
     cObj: SimpleObject,
     lObj: SimpleObject,
     prefix: string,
+    owner: string,
     ctx: DiffContext,
 ): void {
     const cProps = byName(cObj);
@@ -34,10 +40,11 @@ function diffObject(
 
     for (const [name, lProp] of lProps) {
         const cProp = cProps.get(name);
+        const label = nameWithin(owner, name);
         if (cProp) {
-            diffExpr(cProp.value, lProp.value, keyOf(name), name, ctx);
+            diffExpr(cProp.value, lProp.value, keyOf(name), label, ctx);
         } else {
-            reportFacet(ctx, keyOf(name), 'added', name, lProp, null);
+            reportFacet(ctx, keyOf(name), 'added', label, lProp, null);
         }
     }
 
@@ -55,7 +62,7 @@ function diffObject(
             ctx,
             keyOf(name),
             'removed',
-            name,
+            nameWithin(owner, name),
             { end: at, start: at },
             cProp,
             jointOf(
@@ -89,12 +96,12 @@ export function diffExpr(
     const cleanPrefix = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
 
     if (isSimpleObject(cUn) && isSimpleObject(lUn)) {
-        diffObject(cUn, lUn, cleanPrefix, ctx);
+        diffObject(cUn, lUn, cleanPrefix, cleanPrefix && fallbackLabel, ctx);
         return;
     }
 
     if (isSimpleArray(cUn) && isSimpleArray(lUn)) {
-        diffArray(cUn, lUn, cleanPrefix, ctx);
+        diffArray(cUn, lUn, cleanPrefix, cleanPrefix && fallbackLabel, ctx);
         return;
     }
 
@@ -106,8 +113,8 @@ export function diffExpr(
     ) {
         const keyOf = (side: string) =>
             cleanPrefix ? `${cleanPrefix}.${side}` : side;
-        diffExpr(cUn.left, lUn.left, keyOf('lhs'), 'left', ctx);
-        diffExpr(cUn.right, lUn.right, keyOf('rhs'), 'right', ctx);
+        diffExpr(cUn.left, lUn.left, keyOf('lhs'), fallbackLabel, ctx);
+        diffExpr(cUn.right, lUn.right, keyOf('rhs'), fallbackLabel, ctx);
         return;
     }
 
@@ -131,7 +138,9 @@ function reportBody(
     lNode: ShorelineNode,
     label: string,
 ): void {
-    reportFacet(ctx, 'body', 'structural', label, lNode, cNode);
+    const { head } = unwindChain(lNode, ctx.paramsOf);
+    const what = head.kind === 'call' ? head.name : label;
+    reportFacet(ctx, 'body', 'structural', what, lNode, cNode);
 }
 
 /**

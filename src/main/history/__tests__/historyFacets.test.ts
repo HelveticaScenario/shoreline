@@ -36,6 +36,28 @@ describe('summarizeFacets', () => {
         ]);
     });
 
+    it.each([
+        ['$saw(["c2", "e2"])', '$saw(["c2", "g2"])', 'saw.freq item "g2"'],
+        ['$adsr(b, { attack: 1 })', '$adsr(b, { attack: 3 })', 'adsr.attack 3'],
+        ['$slider("Cutoff", 2)', '$slider("Cutoff", 3)', 'Cutoff 3'],
+        ['$lpf(b, 1 / 8)', '$lpf(b, 1 / 16)', 'lpf.cutoff 16'],
+        ['b._lp', 'b._hp', '._hp'],
+    ])('says what changed as the editor does: %s to %s', (was, is, entry) => {
+        expect(summarizeFacets(`a: ${was}`, `a: ${is}`, resolve)).toEqual([
+            `a: ${entry}`,
+        ]);
+    });
+
+    it('names a statement that is no track by what it is', () => {
+        expect(
+            summarizeFacets(
+                '$setTempo(120)\nx = 2\nconsole.log(1)',
+                '$setTempo(130)\nx = 3',
+                resolve,
+            ),
+        ).toEqual(['$setTempo: setTempo.tempo 130', 'x', '−console.log']);
+    });
+
     it('leaves out new text of 16 characters or more', () => {
         expect(
             summarizeFacets(
@@ -73,8 +95,8 @@ describe('summarizeFacets', () => {
     it('tells a repeated statement from the others of its kind', () => {
         const [one, two] = ['console.log(1)', 'console.log(2)'];
         const both = `${one}\n${two}`;
-        expect(summarizeFacets(both, two)).toEqual(['−call:console.log']);
-        expect(summarizeFacets(two, both)).toEqual(['+call:console.log']);
+        expect(summarizeFacets(both, two)).toEqual(['−console.log']);
+        expect(summarizeFacets(two, both)).toEqual(['+console.log']);
     });
 
     it('leaves out type declarations', () => {

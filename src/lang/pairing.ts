@@ -82,6 +82,12 @@ const isSame = (a: Item, b: Item) => a.sourceText === b.sourceText;
 /** What the repeats of a statement share of their slot IDs. */
 export const slotKeyOf = (id: string): string => id.replace(/#\d+$/, '');
 
+/** Names a statement for display by its slot ID: `bass`, `$setTempo`. */
+export function slotLabelOf(id: string): string {
+    const key = slotKeyOf(id);
+    return key === 'stmt:top' ? 'statement' : key.slice(key.indexOf(':') + 1);
+}
+
 /**
  * Each statement of two texts, by the one it is in the other. Both have the
  * same key. The number of a repeat changes when another comes or goes, so
