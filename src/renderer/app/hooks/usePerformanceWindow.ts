@@ -4,7 +4,7 @@ import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import { formatPath } from '../../components/monaco/monacoHelpers';
 import { useCustomMonaco } from '../../hooks/useCustomMonaco';
 import { usePerformanceCode } from '../../performance/usePerformanceCode';
-import { useSettings } from '../../settings/SettingsContext';
+import { useSettings } from '../../settings/useSettings';
 import type { EditorBuffer } from '../../types/editor';
 import { performanceOutput } from '../../video/PerformanceOutput';
 import { getBufferId } from '../buffers';

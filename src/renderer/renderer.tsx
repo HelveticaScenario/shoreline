@@ -28,11 +28,19 @@
 
 import { createRoot } from 'react-dom/client';
 import './index.css';
-import { Component, StrictMode } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import { StrictMode } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { ErrorBoundary, type FallbackProps } from 'react-error-boundary';
 import App from './App';
 import { applyMonacoTheme } from './components/monaco/theme';
 import { tokens } from './design';
+import { queryClient } from './queries/client';
+import { watchConfig } from './queries/config';
+import { startMonaco } from './monacoSetup';
+import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
+
+const asError = (error: unknown) =>
+    error instanceof Error ? error : new Error(String(error));
 
 /** What the renderer shows when it cannot go on: the error and a way out. */
 function CrashReport({
@@ -64,45 +72,15 @@ function CrashReport({
     );
 }
 
-class ErrorBoundary extends Component<
-    { children: ReactNode },
-    { error: Error | null }
-> {
-    state = { error: null as Error | null };
-
-    static getDerivedStateFromError(error: Error) {
-        return { error };
-    }
-
-    componentDidCatch(error: Error, info: ErrorInfo) {
-        console.error(
-            '[ErrorBoundary] Render error:',
-            error,
-            info.componentStack,
-        );
-    }
-
-    render() {
-        const { error } = this.state;
-        if (error) {
-            return (
-                <CrashReport
-                    title="Renderer crashed"
-                    error={error}
-                    retry={{
-                        label: 'Retry',
-                        onClick: () => this.setState({ error: null }),
-                    }}
-                />
-            );
-        }
-        return this.props.children;
-    }
+function RenderCrash({ error, resetErrorBoundary }: FallbackProps) {
+    return (
+        <CrashReport
+            title="Renderer crashed"
+            error={asError(error)}
+            retry={{ label: 'Retry', onClick: resetErrorBoundary }}
+        />
+    );
 }
-import { SettingsProvider } from './settings/SettingsContext';
-
-import { startMonaco } from './monacoSetup';
-import { installHoverDelegateAnchor } from './components/monaco/hoverDelegateAnchor';
 
 // The editor rejects with a harmless "Canceled" during normal operations, such
 // as dismissing Go to Symbol with Escape. These capture-phase listeners swallow
@@ -139,7 +117,7 @@ if (!root) {
 // No editor can exist before the editor's services start, so a failure here
 // leaves the app nothing to show but the error.
 const monaco = await startMonaco().catch((error: unknown) => {
-    const failure = error instanceof Error ? error : new Error(String(error));
+    const failure = asError(error);
     createRoot(root).render(
         <CrashReport
             title="The editor could not start"
@@ -200,12 +178,23 @@ window.electronAPI.onMainLog((entry) => {
     }
 });
 
+watchConfig();
+
 createRoot(root).render(
     <StrictMode>
-        <ErrorBoundary>
-            <SettingsProvider>
+        <ErrorBoundary
+            FallbackComponent={RenderCrash}
+            onError={(error, info) =>
+                console.error(
+                    '[ErrorBoundary] Render error:',
+                    error,
+                    info.componentStack,
+                )
+            }
+        >
+            <QueryClientProvider client={queryClient}>
                 <App />
-            </SettingsProvider>
+            </QueryClientProvider>
         </ErrorBoundary>
     </StrictMode>,
 );

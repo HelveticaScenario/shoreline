@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { codeStyleFromPrettier } from '@shoreline/lang';
-import { useSettings } from '../settings/SettingsContext';
+import { useSettings } from '../settings/useSettings';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
 import { MONACO_THEME_ID } from './monaco/theme';

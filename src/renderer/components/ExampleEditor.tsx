@@ -2,7 +2,7 @@ import React, { useEffect, useRef, type RefObject } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../hooks/useCustomMonaco';
 import { placeContextMenuCaret } from '../keybindings/editorMenuItems';
-import { useSettings } from '../settings/SettingsContext';
+import { useSettings } from '../settings/useSettings';
 import {
     acquireExampleModel,
     releaseExampleModel,
