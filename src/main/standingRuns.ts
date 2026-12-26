@@ -1,53 +1,51 @@
 import type { Synthesizer } from '@modular/core';
 import type { StandingRun, StandingRunsRequest } from '../shared/ipcTypes';
 import type { VuMeterDef } from '../shared/dsl/vuMeterTypes';
-import type { CommittedSlots } from './committedSlots';
 import { executeResultOf } from './executeResult';
 import type { LspSupervisor } from './languageService/supervisor';
+import type { SubmittedRuns } from './submittedRuns';
 
 /**
  * Reads the runs the engine plays and holds for their bar, as a window that
  * did not start them shows them: with every mute and solo click since, and
- * their locations in the text its editor holds.
+ * their locations in the text its editor holds. They stand until a stop clears
+ * them, also while the engine has yet to start the first of them.
  */
 export function createStandingRunsReader({
-    committedSlots,
     lspSupervisor,
+    submittedRuns,
     synth,
 }: {
-    committedSlots: CommittedSlots;
     lspSupervisor: Pick<LspSupervisor, 'updateRunRecords'>;
-    synth: Pick<
-        Synthesizer,
-        'getTransportState' | 'isStopped' | 'mixerFlags' | 'mixerGates'
-    >;
+    submittedRuns: SubmittedRuns;
+    synth: Pick<Synthesizer, 'getTransportState' | 'mixerFlags' | 'mixerGates'>;
 }): (request: StandingRunsRequest) => StandingRun[] {
     return ({ editor }) => {
-        if (synth.isStopped()) {
-            return [];
-        }
         const { lastAppliedUpdateId, lastCancelledUpdateId } =
             synth.getTransportState();
-        const standing = committedSlots.standing(
+        const standing = submittedRuns.standing(
             lastAppliedUpdateId,
             lastCancelledUpdateId,
         );
-        return standing.map(({ run, source, sourceId, updateId, waiting }) => {
-            const { moduleIdRemap, sub } = run;
+        return standing.map(({ held, waiting, ...played }) => {
+            const { run, source, sourceId, updateId } = played;
+            const { executed, moduleIdRemap } = run;
+            const { execution } = executed;
             if (editor && editor.sourceId === sourceId) {
-                sub.remapForEditor(editor.source);
+                executed.remapForEditor(editor.source);
                 lspSupervisor.updateRunRecords({
-                    mono: sub.execution.moduleChannels,
-                    outputs: sub.execution.outputResolutions,
+                    mono: execution.moduleChannels,
+                    outputs: execution.outputResolutions,
                     uri: editor.uri,
                     version: editor.version,
                 });
             }
-            const result = executeResultOf(
-                sub.execution,
-                { errors: [], moduleIdRemap, queued: waiting, updateId },
-                sub,
-            );
+            const result = executeResultOf(execution, {
+                errors: [],
+                moduleIdRemap,
+                queued: held && waiting,
+                updateId,
+            });
             const flags = synth.mixerFlags(updateId) ?? {};
             const meters = (result.appliedPatch?.vuMeters ??
                 []) as VuMeterDef[];

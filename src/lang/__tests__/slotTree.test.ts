@@ -17,68 +17,45 @@ const parsing = (...lines: string[]) =>
     treeOf(...lines).slots.map(({ broken, id }) => [id, broken === null]);
 
 describe('buildPatchDocumentTree', () => {
-    it('classifies slots and links each to the values it reads', () => {
+    it('reads no statement past the end of the text', () => {
+        expect(parsing('kick: $saw(1)', '/')).toEqual([
+            ['track:kick', true],
+            ['broken:0', false],
+        ]);
+    });
+
+    it('classifies slots', () => {
         const tree = treeOf(
             'type Pitch = string',
             '$setTempo(128)',
             'const scale: Pitch = "c3(min)"',
-            'const melody = $`0 4 7`.scale(scale)',
             'verb: $bus((mix) => mix.plate())',
             'drums: $group((mix) => mix.comp({ sidechain: bass }))',
             'kick$drums: $tr909.kick($`0 0 0 0`)',
-            'bass: $saw(melody).track({ sends: [verb, 2] })',
+            'Object.assign(cfg, { cutoff: 1200 })',
         );
-        expect(tree.slots.map((s) => [s.id, s.kind, s.deps.consts])).toEqual([
-            ['type:Pitch', 'type', []],
-            ['setting:$setTempo', 'globalSetting', []],
-            ['const:scale', 'const', []],
-            ['const:melody', 'const', ['const:scale']],
-            ['track:verb', 'bus', []],
-            ['track:drums', 'group', []],
-            ['track:kick', 'track', []],
-            ['track:bass', 'track', ['const:melody']],
+        expect(tree.slots.map(({ id, kind }) => [id, kind])).toEqual([
+            ['type:Pitch', 'type'],
+            ['setting:$setTempo', 'globalSetting'],
+            ['const:scale', 'const'],
+            ['track:verb', 'bus'],
+            ['track:drums', 'group'],
+            ['track:kick', 'track'],
+            ['stmt:cfg', 'statement'],
         ]);
-        expect(tree.transitiveHardDependencies('track:bass')).toEqual([
-            'const:scale',
-            'const:melody',
-        ]);
+        expect(tree.byId.get('track:kick')).toBe(tree.slots[5]);
     });
 
     it('declares the `var`s inside a statement', () => {
         const tree = treeOf(
             'if (true) { var note = "c4"; var lfo = $sine(0.5) }',
-            'lead: $saw(note).lpf(lfo)',
+            'function f() { var inner = 1 }',
         );
+        expect(tree.slots[1].declaredNames).toEqual(['f']);
         expect(tree.byId.get('stmt:lfo,note')?.declaredNames).toEqual([
             'note',
             'lfo',
         ]);
-        expect(tree.byId.get('track:lead')?.deps.consts).toEqual([
-            'stmt:lfo,note',
-        ]);
-    });
-
-    it('reads a value inside a callback, and not what else changes it', () => {
-        const tree = treeOf(
-            'const cfg = { cutoff: 800 }',
-            'Object.assign(cfg, { cutoff: 1200 })',
-            'verb: $bus((mix) => mix.lpf(cfg.cutoff))',
-        );
-        expect(tree.byId.get('stmt:cfg')?.kind).toBe('statement');
-        expect(tree.byId.get('track:verb')?.deps.consts).toEqual(['const:cfg']);
-    });
-
-    it('makes a reader depend on every slot that declares the name', () => {
-        const tree = treeOf(
-            'enum E { A = 1 }',
-            'enum E { B = 2 }',
-            'k: $sine(E.A + E.B)',
-        );
-        expect(tree.byId.get('track:k')?.deps.consts).toEqual([
-            'const:E',
-            'const:E#1',
-        ]);
-        expect(tree.byId.get('const:E')?.deps.consts).toEqual([]);
     });
 
     it('gives the same tree for the same parse', () => {
@@ -122,10 +99,48 @@ describe('slot IDs', () => {
         ]);
     });
 
+    it('keeps the ID of a statement when one with another key is added above it', () => {
+        const lines = ['let n = 1', 'n += 1', 'x: $saw(n)'];
+        const { byId } = treeOf('let m = 2', 'm += 1', ...lines);
+        for (const { id, sourceText } of treeOf(...lines).slots) {
+            expect(byId.get(id)?.sourceText).toBe(sourceText);
+        }
+    });
+
     it('keys a type-only statement without a name by what it is', () => {
         expect(treeOf(';', ';').slots.map((s) => s.id)).toEqual([
             'type:EmptyStatement',
             'type:EmptyStatement#1',
+        ]);
+    });
+
+    it.each([
+        ['let level = 1', 'level = 4', 'stmt:level'],
+        ['let bump = () => {}', 'bump()', 'stmt:bump'],
+        ['const $voice = (n) => $saw(n)', '$voice(1)', 'call:$voice'],
+        ['const list = [1]', 'if (list[0]) {}', 'stmt:list'],
+        ['lead: $saw(1)', 'if (lead) {}', 'stmt:lead'],
+        ['let x = 1', 'if (true) { var x = 2 }', 'stmt:x'],
+    ])('names what uses `%s` alike without it: %s', (declared, text, id) => {
+        expect(treeOf(declared, text).slots[1].id).toBe(id);
+        expect(treeOf(text).slots[0].id).toBe(id);
+    });
+
+    it('leaves names of its own and of the library out of a statement ID', () => {
+        const statement =
+            'for (const a of Array.of(1)) { $saw(Math.max(a, base)) }';
+        expect(treeOf(statement).slots[0].id).toBe('stmt:base');
+    });
+
+    it('numbers repeats of a key past a key that is written so', () => {
+        const lines = ['a', 'a#1', 'a', 'a'].map(
+            (n) => `declare module '${n}'`,
+        );
+        expect(treeOf(...lines).slots.map(({ id }) => id)).toEqual([
+            'type:a',
+            'type:a#1',
+            'type:a#2',
+            'type:a#3',
         ]);
     });
 

@@ -1,5 +1,5 @@
 import type { ModuleSchema, QueuedTrigger } from '@modular/core';
-import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
+import type { SessionNeededEdit } from '../../../shared/sessionTypes';
 import type { HostAssetBarrier } from '../hostAssetBarrier';
 import type { HostAssetStore } from '../hostAssetStore';
 import type { HostControlCommitQueue } from '../hostControlQueue';
@@ -23,16 +23,18 @@ export function createSessionSim(options: {
     schemas?: readonly ModuleSchema[];
     undoCaptureTimeout?: number;
     filePath?: string;
+    /** Other files, by path. */
+    otherFiles?: Readonly<Record<string, string>>;
     /** Called while each run is checked, before it lands. */
-    whileValidating?: () => void;
+    whileValidating?: () => void | Promise<void>;
 }) {
     const filePath = options.filePath ?? 'song.sl';
     const { hostPeerId } = options;
     const bridge = makeBridge({
         getSchemas: () => options.schemas ?? [],
-        validatePlaybackCandidate: () => {
-            options.whileValidating?.();
-            return Promise.resolve({});
+        validatePlaybackCandidate: async () => {
+            await options.whileValidating?.();
+            return {};
         },
     });
     const playback = new HostPlaybackController(bridge, () => {});
@@ -44,21 +46,20 @@ export function createSessionSim(options: {
         hostPeerId,
         initialSource: options.initialSource,
         onTextMutated: (mutation) => {
-            if (playback.isPlayingBuffer(mutation.filePath)) {
-                slotClaims?.handleTextMutation(mutation);
-            }
+            slotClaims?.handleTextMutation(mutation);
         },
-        parsesWhole: (path, text) =>
-            !playback.isPlayingBuffer(path) ||
-            (slotClaims?.parsesWhole(path, text) ?? true),
         undoCaptureTimeout: options.undoCaptureTimeout,
     });
     const { docs } = peerDocs;
+    for (const [path, text] of Object.entries(options.otherFiles ?? {})) {
+        docs.ensureDoc(path, text);
+    }
     slotClaims = new HostSlotClaims({
         broadcastControl: () => {},
         docs,
         emitState: () => {},
         getSchemas: () => options.schemas,
+        hostId: () => hostPeerId,
         isDisposed: () => false,
         playback,
     });
@@ -83,14 +84,21 @@ export function createSessionSim(options: {
     });
     const claims = slotClaims;
 
-    const run = async (
+    /** Asks for an update, whatever comes of it. */
+    const ask = (
         senderId: string,
         trigger: QueuedTrigger = 'Immediate',
-    ) =>
-        (await runner.run(filePath, trigger, senderId)) as Extract<
-            SessionPlaybackCommand,
-            { kind: 'run' }
-        >;
+        accepted: readonly SessionNeededEdit[] = [],
+        path = filePath,
+    ) => runner.run(path, trigger, senderId, accepted);
+
+    const run = async (senderId: string, trigger?: QueuedTrigger) => {
+        const result = await ask(senderId, trigger);
+        if (result.kind !== 'run') {
+            throw new Error(`The run gave ${JSON.stringify(result)}`);
+        }
+        return result;
+    };
 
     /** Claim owners in this buffer, keyed by claim id. */
     const claimOwners = (): Record<string, string> => {
@@ -108,6 +116,7 @@ export function createSessionSim(options: {
     };
 
     return {
+        ask,
         claimOwners,
         committedSource,
         dispose: peerDocs.dispose,

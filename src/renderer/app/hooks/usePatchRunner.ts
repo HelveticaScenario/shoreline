@@ -5,10 +5,14 @@ import type {
     DSLExecuteResult,
     TransportSnapshot,
 } from '../../../shared/ipcTypes';
-import type { PatchUpdateDiff } from '../../../shared/dsl/slotTypes';
-import type { SessionPlaybackCommand } from '../../../shared/sessionTypes';
+import { isSessionUntitledPath } from '../../../shared/sessionPaths';
+import type {
+    SessionNeededEdit,
+    SessionPlaybackCommand,
+} from '../../../shared/sessionTypes';
 import {
     fromSessionBufferPath,
+    getSessionBridgeState,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -39,6 +43,7 @@ import {
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
+import { neededEditsMessage } from '../neededEdits';
 import { runActivity } from '../runActivity';
 import { type RunBuffer, saveRunBuffers } from '../runBuffers';
 import type { PatchErrors } from './usePatchErrors';
@@ -47,14 +52,6 @@ import type { PatchErrors } from './usePatchErrors';
 type RunningBuffer = { [Field in keyof RunBuffer]: RunBuffer[Field] | null };
 
 const NOT_RUNNING: RunningBuffer = { bufferId: null, sourceId: null };
-
-/** What a patch that was already playing changed. */
-const NO_CHANGES: PatchUpdateDiff = {
-    addedSlots: [],
-    removedSlots: [],
-    unchangedSlots: [],
-    updatedSlots: [],
-};
 
 /** The active editor, when it shows buffer `bufferId`. */
 export function editorShowing(
@@ -123,16 +120,19 @@ export function usePatchRunner({
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
     const shownRef = useRef(NO_PATCH_UI);
-    /** The UI and played source of a queued update the audio thread has yet
-     *  to apply, and the running buffer to point back at if it is cancelled. */
+    /** The UI of a queued update the audio thread has yet to apply, and the
+     *  running buffer to point back at if it is cancelled. */
     const pendingRef = useRef<{
         updateId: number;
         ui: PatchUi;
         clickMark: number;
         previousRunning: RunningBuffer;
         slotRun: PendingSlotRun;
-        played: { diff?: PatchUpdateDiff; source: string };
     } | null>(null);
+    const buffersRef = useRef(buffers);
+    useEffect(() => {
+        buffersRef.current = buffers;
+    }, [buffers]);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so a `getModuleParams` reply for an
      *  earlier show is ignored. */
@@ -265,21 +265,24 @@ export function usePatchRunner({
     const present = (
         result: DSLExecuteResult,
         {
-            bufferId,
             clickMark,
-            diff,
             slotRun,
-            source,
-            sourceId,
+            wasPlaying = false,
         }: {
-            bufferId: string;
             clickMark: number;
-            diff: PatchUpdateDiff | undefined;
             slotRun: PendingSlotRun;
-            source: string;
-            sourceId: string | null;
+            /** Whether it played before this window loaded. */
+            wasPlaying?: boolean;
         },
     ) => {
+        // Its buffer may have been saved under another path as it compiled.
+        const buffer = buffersRef.current.find(
+            (b) => b.id === slotRun.sourceId,
+        );
+        if (buffer) {
+            renameSlotRunBuffer(slotRun.bufferId, getBufferId(buffer));
+        }
+        const { bufferId, sourceId } = slotRun;
         settledRef.current = true;
         lastResultRef.current = result;
         // While a queued update waits, the running marker already names its
@@ -288,7 +291,6 @@ export function usePatchRunner({
             pendingRef.current?.previousRunning ?? runningRef.current;
         setIsClockRunning(true);
         setRunning({ bufferId, sourceId });
-        const played = { diff, source };
 
         // Read at call time, so a run started as the editor mounts still
         // decorates it, while never attaching decorations to a different tab.
@@ -310,7 +312,6 @@ export function usePatchRunner({
             // applies, so its view zones keep working meanwhile.
             pendingRef.current = {
                 clickMark,
-                played,
                 previousRunning,
                 slotRun,
                 ui,
@@ -319,7 +320,7 @@ export function usePatchRunner({
         } else {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(slotRun, played);
+            recordSlotRun(slotRun, wasPlaying);
             show(ui, clickMark);
         }
     };
@@ -327,18 +328,23 @@ export function usePatchRunner({
     const executeLocal = async (params: {
         bufferId: string;
         sourceId: string | null;
+        /** The patch file run, absolute; none for an untitled buffer. */
+        filePath?: string;
         code: string;
         editorSource?: string;
         trigger?: QueuedTrigger;
         atBar?: number;
         fromSession?: boolean;
+        senderId?: string;
     }) => {
         const {
             atBar,
             bufferId,
             code,
             editorSource,
+            filePath,
             fromSession,
+            senderId,
             sourceId,
             trigger,
         } = params;
@@ -356,10 +362,12 @@ export function usePatchRunner({
         if (model) {
             reportClosing(model);
         }
-        const slotRun = beginSlotRun(bufferId);
+        const slotRun = beginSlotRun({ bufferId, source: code, sourceId });
         const executed = electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
+            filePath,
+            senderId,
             source: code,
             sourceId: sourceId ?? undefined,
             trigger,
@@ -384,19 +392,10 @@ export function usePatchRunner({
             return;
         }
 
+        slotRun.source = result.source ?? slotRun.source;
         const queued =
             result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
-        present(
-            { ...result, queued },
-            {
-                bufferId,
-                clickMark,
-                diff: result.slotDiff,
-                slotRun,
-                source: code,
-                sourceId,
-            },
-        );
+        present({ ...result, queued }, { clickMark, slotRun });
     };
 
     /**
@@ -431,16 +430,19 @@ export function usePatchRunner({
                 continue;
             }
             present(result, {
-                ...buffer,
                 clickMark,
-                diff: result.queued ? result.slotDiff : NO_CHANGES,
-                slotRun: beginSlotRun(buffer.bufferId),
-                source,
+                slotRun: beginSlotRun({ ...buffer, source }),
+                wasPlaying: !result.queued,
             });
         }
     };
 
-    const run = async (trigger?: QueuedTrigger, targetBufferId?: string) => {
+    /** An update plays the `accepted` edits of others too if it needs them. */
+    const run = async (
+        trigger?: QueuedTrigger,
+        targetBufferId?: string,
+        accepted: readonly SessionNeededEdit[] = [],
+    ) => {
         const effectiveBufferId = targetBufferId ?? activeBufferId;
         if (!effectiveBufferId) {
             return;
@@ -454,22 +456,42 @@ export function usePatchRunner({
                 flushControlEdits();
                 // A superseded run settles as `cancelled`, which is not an
                 // error; the Host's broadcast applies a committed one.
-                await electronAPI.session.playbackRun(
+                const result = await electronAPI.session.playbackRun(
                     relPath,
                     trigger ?? 'Immediate',
+                    accepted,
                 );
+                if (result.kind === 'needs') {
+                    const { edits, isUnfinished } = result;
+                    const { peers } = getSessionBridgeState().snapshot;
+                    errors.fail(
+                        neededEditsMessage(edits, isUnfinished, peers),
+                        isUnfinished
+                            ? undefined
+                            : {
+                                  label: 'Update with those edits',
+                                  run: () =>
+                                      void submit(
+                                          trigger,
+                                          effectiveBufferId,
+                                          edits,
+                                      ),
+                              },
+                    );
+                }
                 return;
             }
         }
         // Before the text is read, so the run compiles what the drags wrote.
         flushControlEdits();
-        const matching =
-            effectiveBufferId === activeBufferId
-                ? null
-                : buffers.find((b) => getBufferId(b) === effectiveBufferId);
+        const target = buffers.find(
+            (b) => getBufferId(b) === effectiveBufferId,
+        );
+        const matching = effectiveBufferId === activeBufferId ? null : target;
         await executeLocal({
             bufferId: effectiveBufferId,
             code: matching ? matching.content : getCode(),
+            filePath: target?.kind === 'file' ? target.filePath : undefined,
             sourceId:
                 effectiveBufferId === activeBufferId
                     ? (activeSourceId ?? null)
@@ -478,9 +500,13 @@ export function usePatchRunner({
         });
     };
 
-    const submit = (trigger?: QueuedTrigger, targetBufferId?: string) => {
+    const submit = (
+        trigger?: QueuedTrigger,
+        targetBufferId?: string,
+        accepted?: readonly SessionNeededEdit[],
+    ) => {
         const token = runActivity.begin();
-        return run(trigger, targetBufferId)
+        return run(trigger, targetBufferId, accepted)
             .catch((err) => {
                 errors.fail(getErrorMessage(err, 'Unknown error'));
             })
@@ -504,11 +530,15 @@ export function usePatchRunner({
             atBar: command.atBar,
             bufferId: absPath,
             code: command.source,
+            filePath: isSessionUntitledPath(command.bufferPath)
+                ? undefined
+                : absPath,
             ...(liveEditorSource !== undefined &&
             liveEditorSource !== command.source
                 ? { editorSource: liveEditorSource }
                 : {}),
             fromSession: true,
+            senderId: command.senderId,
             sourceId,
             trigger: command.trigger,
         })
@@ -528,7 +558,7 @@ export function usePatchRunner({
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
             errors.clear();
-            recordSlotRun(pending.slotRun, pending.played);
+            recordSlotRun(pending.slotRun);
             show(pending.ui, pending.clickMark);
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;

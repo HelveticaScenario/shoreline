@@ -1,11 +1,13 @@
 import type { QueuedTrigger } from '@modular/core';
-import type { FacetParamResolver, PatchDocumentTree } from '@shoreline/lang';
+import {
+    withControlPlaying,
+    type PlayingControlOptions,
+} from '../../shared/playingControls';
 import type {
     SemanticControlIntent,
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
-import { SlotRegistry, type SlotMergePlan } from '../dsl/slotRegistry';
 import {
     barAtHostMs,
     defaultClock,
@@ -13,33 +15,12 @@ import {
     settleClockAtHostMs,
     toLocalClockConfig,
 } from './clockSync';
-import { cachedFacetParamResolver } from './facetParamResolver';
+import { ComingRun } from './comingRun';
 import type { AdoptedRun } from './hostAdoptPlaying';
-import {
-    commitControlToRegistry,
-    patchRunSource,
-    type LiveControlCommitOptions,
-} from './hostCommittedControl';
 import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
 import { buildRunCommand } from './hostRunCommand';
-import {
-    mergedRunSource,
-    prepareScopedRun,
-    type PreparedRun,
-} from './hostRunScope';
-import {
-    deleteMapKeysUnder,
-    matchesOrUnder,
-    remapMapKeys,
-    remapPath,
-} from './sessionPathMaps';
-import type {
-    PlaybackValidationResult,
-    SessionHostBridge,
-} from './sessionTypesInternal';
-
-/** What a patch that sets no tempo or time signature plays at. */
-const DEFAULT_TRANSPORT = { denominator: 4, numerator: 4, tempo: 120 };
+import { matchesOrUnder, remapPath } from './sessionPathMaps';
+import type { SessionHostBridge } from './sessionTypesInternal';
 
 /**
  * Authoritative Host clock timeline and playback sequencer.
@@ -49,36 +30,19 @@ export class HostPlaybackController {
     private playbackSeq = 0;
     private lastPlayback: SessionPlaybackCommand | null = null;
     private activeBufferPath: string | null = null;
-    private readonly committedRegistries = new Map<string, SlotRegistry>();
-    /** What the validation of each prepared run that passed it gave. */
-    private readonly validations = new WeakMap<
-        PreparedRun,
-        PlaybackValidationResult
-    >();
     /**
-     * Control edits committed into the latest prepared run's buffer since it
-     * was prepared, which its commit replays over its own merge so a run that
-     * waited on validation or the prepare barrier never reverts them.
+     * The runs on their way. Every control that moves meanwhile is written in
+     * those of its buffer, so each lands with the controls as they were last
+     * left.
      */
-    private controlsSincePrepare: {
-        prepared: PreparedRun;
-        path: string;
-        edits: Array<{
-            intent: SemanticControlIntent;
-            options: LiveControlCommitOptions;
-        }>;
-    } | null = null;
-
-    private readonly paramResolver: () => FacetParamResolver | undefined;
+    private readonly coming = new Set<ComingRun>();
 
     constructor(
         private readonly bridge: SessionHostBridge,
         private readonly broadcastPlayback: (
             command: SessionPlaybackCommand,
         ) => void,
-    ) {
-        this.paramResolver = cachedFacetParamResolver(bridge.getSchemas);
-    }
+    ) {}
 
     getClock(): SessionClockState {
         return settleClockAtHostMs(this.clock, Date.now());
@@ -163,8 +127,6 @@ export class HostPlaybackController {
     adopt(run: AdoptedRun): void {
         this.clock = run.clock;
         this.activeBufferPath = run.bufferPath;
-        this.committedRegistries.clear();
-        this.committedRegistries.set(run.bufferPath, run.registry);
         this.lastPlayback = { ...run.command, seq: ++this.playbackSeq };
     }
 
@@ -190,7 +152,6 @@ export class HostPlaybackController {
                 ),
             };
         }
-        remapMapKeys(this.committedRegistries, oldNorm, newNorm);
     }
 
     deletePath(normalized: string): void {
@@ -206,172 +167,100 @@ export class HostPlaybackController {
         ) {
             this.lastPlayback = null;
         }
-        deleteMapKeysUnder(this.committedRegistries, normalized);
     }
 
-    getCommittedSlotSources(
-        normalizedPath: string,
-    ): ReadonlyMap<string, string> | null {
-        const reg = this.committedRegistries.get(normalizedPath);
-        if (!reg) {
-            return null;
-        }
-        const out = new Map<string, string>();
-        for (const [id, snap] of reg.snapshots) {
-            out.set(id, snap.sourceText);
-        }
-        return out;
+    /** What plays of `normalizedPath`, or null if another buffer plays. */
+    playingSource(normalizedPath: string): string | null {
+        return this.isPlayingBuffer(normalizedPath) &&
+            this.lastPlayback?.kind === 'run'
+            ? this.lastPlayback.source
+            : null;
     }
 
     /**
-     * Reflect a live-applied UI control edit (mute/solo, slider, toggle, gain,
-     * pan, send, EQ, keyframes) in the playing buffer's committed baseline so
-     * it is never marked dirty/claimed and cannot be reverted by another peer's
-     * scoped patch run.
+     * Writes a control that moved in what plays of `normalizedPath`, and in the
+     * runs of it on their way. Returns whether what plays changed.
      */
-    applyLiveControlToCommitted(
+    applyLiveControl(
         normalizedPath: string,
         intent: SemanticControlIntent,
-        options: LiveControlCommitOptions = {},
+        options: PlayingControlOptions = {},
     ): boolean {
-        if (!this.isPlayingBuffer(normalizedPath)) {
+        this.applyToComing(normalizedPath, intent, options);
+        const playing = this.playingSource(normalizedPath);
+        if (playing === null || this.lastPlayback?.kind !== 'run') {
             return false;
         }
-        const reg = this.committedRegistries.get(normalizedPath);
-        if (!reg) {
+        const source = withControlPlaying(playing, intent, options);
+        if (source === null) {
             return false;
         }
-        const committed = commitControlToRegistry(reg, intent, options);
-        if (!committed) {
-            return false;
-        }
-        if (this.controlsSincePrepare?.path === normalizedPath) {
-            this.controlsSincePrepare.edits.push({ intent, options });
-        }
-        if (
-            this.lastPlayback?.kind === 'run' &&
-            this.lastPlayback.bufferPath === normalizedPath
-        ) {
-            const nextSource = patchRunSource(
-                this.lastPlayback.source,
-                committed,
-                intent,
-                options,
-            );
-            if (nextSource !== null) {
-                this.lastPlayback = {
-                    ...this.lastPlayback,
-                    source: nextSource,
-                };
-            }
-        }
+        this.lastPlayback = { ...this.lastPlayback, source };
         return true;
     }
 
-    /** `sourceTree`, when given, is `source` already parsed. */
-    prepareRun(
-        normalizedPath: string,
-        source: string,
-        editsOfOthers: ReadonlySet<string> = new Set(),
-        sourceTree?: PatchDocumentTree,
-    ): PreparedRun {
-        // A buffer without a baseline gets a detached registry that joins
-        // `committedRegistries` only when `finalizeRun` commits it, so a run
-        // that fails or is superseded leaves every baseline untouched.
-        const registry =
-            this.committedRegistries.get(normalizedPath) ?? new SlotRegistry();
-        const prepared = prepareScopedRun(
-            registry,
-            source,
-            editsOfOthers,
-            this.paramResolver,
-            sourceTree,
+    /** The runs of `normalizedPath` on their way. */
+    private comingOf(normalizedPath: string): ComingRun[] {
+        return [...this.coming].filter(
+            ({ bufferPath }) => bufferPath === normalizedPath,
         );
-        this.controlsSincePrepare = {
-            edits: [],
-            path: normalizedPath,
-            prepared,
-        };
-        return prepared;
     }
 
-    /** Stops recording control edits for a prepared run that will not commit. */
-    forgetPrepared(): void {
-        this.controlsSincePrepare = null;
+    /** Whether a run of `normalizedPath` is on its way. */
+    isComing(normalizedPath: string): boolean {
+        return this.comingOf(normalizedPath).length > 0;
     }
 
-    /**
-     * Resolve the exact merged source that `finalizeRun` will commit, without
-     * mutating the registry. Used to pre-compile and stage the identical patch
-     * on Host and every Guest during the Phase-1 prepare barrier.
-     */
-    resolveMerge(prepared: PreparedRun): {
-        effectiveSource: string;
-        plan: SlotMergePlan;
-    } {
-        const { effectiveTargetSet, registry, tree } = prepared;
-        const plan =
-            this.validations.get(prepared)?.plan ??
-            registry.planMerge(tree, effectiveTargetSet);
-        return { effectiveSource: mergedRunSource(prepared, plan), plan };
+    /** Writes a control that moved in the runs of `normalizedPath` on their way. */
+    applyToComing(
+        normalizedPath: string,
+        intent: SemanticControlIntent,
+        options: PlayingControlOptions = {},
+    ): void {
+        this.comingOf(normalizedPath).forEach((run) =>
+            run.move(intent, options),
+        );
+    }
+
+    /** Follows the controls for a run of `bufferPath` asked for now, until `forgetRun`. */
+    expectRun(bufferPath: string): ComingRun {
+        const run = new ComingRun(bufferPath);
+        this.coming.add(run);
+        return run;
+    }
+
+    forgetRun(run: ComingRun): void {
+        this.coming.delete(run);
     }
 
     finalizeRun(
-        normalizedPath: string,
+        run: ComingRun,
         trigger: QueuedTrigger,
         senderId: string,
-        prepared: PreparedRun,
     ): SessionPlaybackCommand {
-        const merged = this.resolveMerge(prepared);
-        const { plan } = merged;
-        prepared.registry.commit(plan.nextCommitted);
-        let effectiveSource = merged.effectiveSource;
-        const replayed =
-            this.controlsSincePrepare?.prepared === prepared
-                ? this.controlsSincePrepare.edits
-                : [];
-        this.controlsSincePrepare = null;
-        for (const { intent, options } of replayed) {
-            const committed = commitControlToRegistry(
-                prepared.registry,
-                intent,
-                options,
-            );
-            if (committed) {
-                effectiveSource =
-                    patchRunSource(
-                        effectiveSource,
-                        committed,
-                        intent,
-                        options,
-                    ) ?? effectiveSource;
-            }
-        }
-        // Only the playing buffer keeps a committed baseline.
-        this.committedRegistries.clear();
-        this.committedRegistries.set(normalizedPath, prepared.registry);
-
+        const { bufferPath, source, transport } = run;
+        this.forgetRun(run);
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);
         const scheduled = scheduleRunClock(
             settled,
             now,
             trigger,
-            this.validations.get(prepared)?.transport ?? DEFAULT_TRANSPORT,
-            this.isSwitchingTo(settled, normalizedPath),
+            transport,
+            this.isSwitchingTo(settled, bufferPath),
         );
         this.clock = scheduled.clock;
 
         const command = buildRunCommand({
             atBar: scheduled.atBar,
-            bufferPath: normalizedPath,
+            bufferPath,
             clock: this.clock,
             senderId,
             seq: ++this.playbackSeq,
-            source: effectiveSource,
+            source,
             trigger,
         });
-        this.activeBufferPath = normalizedPath;
+        this.activeBufferPath = bufferPath;
         this.lastPlayback = command;
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
         this.broadcastPlayback(command);
@@ -379,29 +268,26 @@ export class HostPlaybackController {
         return command;
     }
 
-    /** Its errors name lines of `editorSource`, the buffer the run came from. */
-    async validatePrepared(
-        normalizedPath: string,
-        prepared: PreparedRun,
+    /**
+     * Checks that `run` plays, and returns the workspace assets it reads. Its
+     * errors name lines of `editorSource`, the buffer the run came from.
+     */
+    async validateRun(
+        run: ComingRun,
         editorSource: string,
-    ): Promise<{ accessedAssets: readonly string[] }> {
-        if (!this.bridge.validatePlaybackCandidate) {
-            return { accessedAssets: [] };
-        }
-        const validation = await this.bridge.validatePlaybackCandidate(
-            normalizedPath,
-            prepared.runSource,
-            prepared.registry,
-            prepared.effectiveTargetSet,
-            editorSource,
-        );
-        this.validations.set(prepared, validation);
-        return { accessedAssets: validation.accessedAssets ?? [] };
+    ): Promise<readonly string[]> {
+        const { accessedAssets = [], transport = run.transport } =
+            (await this.bridge.validatePlaybackCandidate?.(
+                run.bufferPath,
+                run.source,
+                editorSource,
+            )) ?? {};
+        run.transport = transport;
+        return accessedAssets;
     }
 
     stop(senderId: string): SessionPlaybackCommand {
         this.activeBufferPath = null;
-        this.committedRegistries.clear();
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);
         this.clock = {

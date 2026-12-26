@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import { describe, expect, it, vi } from 'vitest';
 import {
     createDocEntry,
+    LOCAL_ORIGIN,
     replaceDocParts,
     type RendererDocEntry,
 } from '../yjsDocEntry';
@@ -30,9 +31,11 @@ describe('applyLocalChangesToEntry', () => {
                 { docEnd: 9, docStart: 8, owners: ['slider:cut'], text: '3' },
             ];
             const typed = `${MODEL.slice(0, at)}X${MODEL.slice(at + length)}`;
-            applyLocalChangesToEntry(entry, [
-                { rangeLength: length, rangeOffset: at, text: 'X' },
-            ]);
+            applyLocalChangesToEntry(
+                entry,
+                [{ rangeLength: length, rangeOffset: at, text: 'X' }],
+                LOCAL_ORIGIN,
+            );
             expect(entry.text.toJSON()).toBe(
                 outside
                     ? `${DOC.slice(0, at)}X${DOC.slice(at + length)}`

@@ -58,8 +58,12 @@ Beside that line:
   `lowerSlotsForRuntime` that every run and the tests share: the errors that
   refuse a patch, and its compiled form.
 - A **slot** (`slotTree.ts`, `slots/`) is one top-level statement, with an ID
-  that survives edits. A session's update takes the sender's slots from the
-  editor and every other as it plays (`src/main/dsl/slotRegistry.ts`).
+  that survives edits. `readPatchTree` gives the slots of any text. Repeats of a
+  statement (`console.log(…)` twice) are numbered in order, so an ID alone does not say
+  which is which in another text. `pairing.ts` does: `pairSlots` tells the
+  editor, a session, history and a run's locations which statement of one text
+  is which of another, and `surePairOf` tells a control which statement or call
+  to write in, or that it cannot be sure.
 - `buildRunTable` (`runTable/`) reads every call's span and literal arguments,
   so the executor and the panels can name the code a module came from.
 - The edit tools (`edits/`, `controls/`, `extract/`, `inline/`, `rename/`) and
@@ -76,7 +80,7 @@ Beside that line:
 | Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`                                                                                                                                                         |
 | Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts`                                                                                                    |
 | Facts for the language server | `runTable/`, `effects/`, `moduleNames.ts`, `takenNames.ts`, `sends.ts`, `wrongSends.ts`, `trackPlays.ts`, `tsDeclaration.ts`                                                                                                                       |
-| Slots                         | `slotTree.ts`, `slots/`, `semanticFacets.ts`, `facets/`                                                                                                                                                                                            |
+| Slots                         | `slotTree.ts`, `slots/`, `pairing.ts`, `semanticFacets.ts`, `facets/`                                                                                                                                                                              |
 | Edits                         | `textEdit.ts`, `edits/`, `controls/`, `extract/`, `inline/`, `rename/`, `cursor.ts`, `slotPath.ts`                                                                                                                                                 |
 | Formatting                    | `prettierPlugin.ts`, `prettierTree.ts`, `prettierShoreline.ts`, `prettierNodes.ts`, `prettierLocations.ts`, `prettierWetChain.ts`, `prettierQuotes.ts`, `requote.ts`, `quoteText.ts`, `statementFormat.ts`, `sameProgram.ts`, `replaceChildren.ts` |
 
@@ -132,10 +136,17 @@ with it.
 When a statement fails:
 
 1. The broken span runs from the failure to the next line that starts in
-   column 0 with a name and from which a statement parses.
+   column 0 with a name and from which a statement parses, or that starts with
+   a declaration or a track label. A comment or template that nothing closes
+   ends with its line, so it hides no line below it.
 2. acorn-loose re-reads the span (`looseRecovery.ts`). Its statements are
    spliced into the program with `loose: true`, at their original offsets.
 3. A span too deep to read is kept as text with `tooDeep: true`.
+
+A statement stays whole when it parses up to the token that cannot be read, or
+up to the last line before the error that may be new code half typed (it starts
+with `/`, `(`, `[`, `+`, `-`, `*` or `in`): the broken span starts there. Each failure tries only these two ends, so
+the work stays in step with the text.
 
 So a patch with one broken line still has a full program: completions, hover
 and the other tracks keep working. Loose statements carry no types and may
@@ -144,7 +155,7 @@ nothing inside them, so broken text shows only its syntax error.
 
 ### The cache
 
-A recovering parse is cached by source text (`PARSE_CACHE_LIMIT` entries),
+A recovering parse is cached by source text (`keepingLast.ts`),
 and scopes and hoist targets are memoised per `Program` (`oncePer.ts`).
 Results are shared: nothing may mutate a parsed program. Code that parses a
 text once, such as a candidate edit or a formatted result, passes

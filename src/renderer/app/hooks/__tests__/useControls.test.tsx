@@ -77,6 +77,7 @@ function panelOn(source: string, patchUi: RunningPatchUi = NO_PATCH_UI) {
         const controls = useControlViews(bufferId, code, patchUi);
         const actions = useControlActions({
             codeStyle: CODE_STYLE,
+            controlAnchors: null,
             editorInstance: {
                 focus: () => void inEditor.push('focus'),
                 getModel: () => model,
@@ -339,6 +340,7 @@ test('reads and writes controls when bufferId is a non-path source id', () => {
         const controls = useControlViews('uuid-source-1', patch, NO_PATCH_UI);
         const actions = useControlActions({
             codeStyle: CODE_STYLE,
+            controlAnchors: null,
             editorInstance: {
                 getModel: () => model,
             } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
@@ -372,6 +374,7 @@ test('toggles and undoes automatic binding cGroup collapse via // @collapsed', (
         const controls = useControlViews('uuid-source-2', code, NO_PATCH_UI);
         const actions = useControlActions({
             codeStyle: CODE_STYLE,
+            controlAnchors: null,
             editorInstance: {
                 getModel: () => model,
             } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
@@ -475,6 +478,7 @@ test('streams throttled live slider moves, acquires/releases lock, and commits o
             const controls = useControlViews('a', src, RUNNING);
             const actions = useControlActions({
                 codeStyle: CODE_STYLE,
+                controlAnchors: null,
                 editorInstance: {
                     getModel: () => model,
                 } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
@@ -537,6 +541,122 @@ test('streams throttled live slider moves, acquires/releases lock, and commits o
             controlId: 'slider:cutoff',
             locked: false,
         });
+    } finally {
+        window.electronAPI = previousApi;
+        setSessionEditorBinding(null);
+        act(() => {
+            setSessionSnapshot({
+                clockOffsetMs: 0,
+                fileTree: [],
+                hostName: null,
+                peers: [],
+                role: null,
+                roomCode: null,
+                selfId: null,
+                selfName: '',
+                status: 'disconnected',
+                workspaceRoot: null,
+            });
+        });
+    }
+});
+
+test('a patch that lands under a slider held still takes its value', () => {
+    const liveEvents: SessionControlApplyEvent[] = [];
+    const lockEvents: Array<{
+        bufferPath: string;
+        controlId: string;
+        locked: boolean;
+    }> = [];
+    const syncedPaths: string[] = [];
+
+    const previousApi = window.electronAPI;
+    window.electronAPI = {
+        ...previousApi,
+        session: {
+            sendLiveControl: async (ev: SessionControlApplyEvent) => {
+                liveEvents.push(ev);
+            },
+            setControlLock: async (
+                bufferPath: string,
+                controlId: string,
+                locked: boolean,
+            ) => {
+                lockEvents.push({ bufferPath, controlId, locked });
+            },
+        },
+    } as unknown as typeof window.electronAPI;
+    setSessionEditorBinding({
+        applyCodePreviewEdits: () => false,
+        encodeRelPos: () => undefined,
+        getModelText: () => null,
+        resolveRelPos: () => null,
+        resyncModel: () => {},
+        syncLocalPreviewToYjs: (bufferId) => {
+            syncedPaths.push(bufferId);
+            return true;
+        },
+    });
+    act(() => {
+        setSessionSnapshot({
+            clockOffsetMs: 0,
+            fileTree: [],
+            hostName: 'Host',
+            peers: [
+                { color: '#5ec2f2', id: 'peer-1', name: 'Host', role: 'host' },
+            ],
+            role: 'host',
+            roomCode: 'LIVE',
+            selfId: 'peer-1',
+            selfName: 'Host',
+            status: 'connected',
+            workspaceRoot: '/workspace',
+        });
+    });
+
+    try {
+        const src = `$slider('cutoff', 0.5, 0, 1)\n`;
+        const { model } = realTextModel(src, 'file:///workspace/song.sl');
+        const shown = {} as ReturnType<typeof useControlViews> &
+            ReturnType<typeof useControlActions>;
+        function SessionPanel({ anchors }: { anchors: object }) {
+            const controls = useControlViews('a', src, RUNNING);
+            const actions = useControlActions({
+                codeStyle: CODE_STYLE,
+                controlAnchors: anchors as never,
+                editorInstance: {
+                    getModel: () => model,
+                } as Partial<editor.IStandaloneCodeEditor> as editor.IStandaloneCodeEditor,
+                onUse: () => {},
+                setButtonValue: () => {},
+                setSliderValue: () => {},
+                views: controls.views,
+            });
+            Object.assign(shown, controls, actions);
+            return null;
+        }
+        const anchors = {};
+        const panel = () => createElement(SessionPanel, { anchors });
+        mount(panel());
+        const cutoff = shown.views.sliders[0];
+        shown.changeSlider(cutoff.callStart, 0.6, 'move');
+        rest(100);
+        setModuleParam.mockClear();
+        mount(panel());
+        expect(setModuleParam).not.toHaveBeenCalled();
+        expect(liveEvents).toHaveLength(1);
+
+        mount(createElement(SessionPanel, { anchors: {} }));
+        rest(100);
+        expect(setModuleParam).toHaveBeenCalledOnce();
+        expect(liveEvents).toHaveLength(2);
+        expect(liveEvents[1]).toMatchObject({ live: true, value: 0.6 });
+
+        shown.changeSlider(cutoff.callStart, 0.6, 'commit');
+        setModuleParam.mockClear();
+        mount(createElement(SessionPanel, { anchors: {} }));
+        rest(100);
+        expect(setModuleParam).not.toHaveBeenCalled();
     } finally {
         window.electronAPI = previousApi;
         setSessionEditorBinding(null);

@@ -26,7 +26,7 @@ import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { type ZoneStyle, removeZone, sizeZones, syncZones } from './zoneHost';
 
 export interface InlinePanelHostDeps {
-    setModuleParam: SetModuleParam;
+    setModuleParam: typeof window.electronAPI.synthesizer.setModuleParam;
     getModuleStates: () => Promise<Record<string, unknown>>;
     /** The params the engine holds for the given modules, with every
      *  single-module edit applied. */
@@ -87,7 +87,10 @@ export abstract class InlinePanelHost<
     get setModuleParam(): SetModuleParam {
         return (...args) => {
             this.editsSent++;
-            return this.hostDeps.setModuleParam(...args);
+            return this.hostDeps.setModuleParam(
+                this.setup?.sourceId ?? null,
+                ...args,
+            );
         };
     }
 
@@ -195,12 +198,14 @@ export abstract class InlinePanelHost<
     stage(
         result: DSLExecuteResult,
         editorInstance: editor.IStandaloneCodeEditor | null,
+        sourceId: string | null,
     ): PanelSetup<P> {
         return createPanelSetup<P>(
             result,
             this.kind.defsOf(result) ?? [],
             editorInstance,
             this.kind.listKey,
+            sourceId,
         );
     }
 

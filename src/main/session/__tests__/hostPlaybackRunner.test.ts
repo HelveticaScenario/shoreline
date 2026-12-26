@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
 import type { AssetManifestEntry } from '../../../shared/sessionTypes';
+import { Moment } from '../changes/moments';
+import { ComingRun } from '../comingRun';
 import type { AssetBarrierResult } from '../hostAssetBarrier';
 import {
     HostPlaybackRunner,
@@ -43,18 +44,20 @@ function makeRunner({
     withGuest?: boolean;
 } = {}) {
     let disposed = false;
+    const discardPrepared = vi.fn();
     const finalizeRun = vi.fn(() => COMMAND);
-    const prepareRun = vi.fn((_path: string, source: string) => ({ source }));
+    const onRunStarting = vi.fn();
     const assetBarrier = {
         cancel: vi.fn(() => true),
-        isActive: () => false,
+        isActive: vi.fn(() => false),
         prepare: vi.fn(barrier),
     };
     const deps = {
         assetBarrier,
         assetStore: { waitReady: () => Promise.resolve(manifest) },
         bridge: {
-            discardPreparedSessionPatch: vi.fn(),
+            discardPreparedSessionPatch: discardPrepared,
+            onRunStarting,
             prepareSessionPatch: hostPrepare,
         },
         controlQueue: { clearBuffer: vi.fn(), drain: () => Promise.resolve() },
@@ -66,33 +69,33 @@ function makeRunner({
         },
         playback: {
             finalizeRun,
-            forgetPrepared: vi.fn(),
+            expectRun: (path: string) => new ComingRun(path),
+            forgetRun: () => {},
             isPlayingBuffer: () => false,
-            prepareRun,
             resetSwitchLandingMs,
-            resolveMerge: ({ source }: { source: string }) => ({
-                effectiveSource: source,
-            }),
-            validatePrepared: async () => {
+            validateRun: async () => {
                 await validate();
-                return { accessedAssets: [] };
+                return [];
             },
         },
         slotClaims: {
+            forgetMoment: () => {},
+            momentOf: (_path: string, playing: string) =>
+                new Moment({ changes: [], playing, taken: [] }, 0),
             settleCommittedRun: vi.fn(),
-            treeOf: (_path: string, text: string) =>
-                buildPatchDocumentTree(parseShoreline(text, { recover: true })),
         },
     } as unknown as HostPlaybackRunnerDeps;
     const runner = new HostPlaybackRunner(deps);
-    const run = () => runner.run('song.sl', 'NextBar', 'host');
+    const run = (senderId = 'host') =>
+        runner.run('song.sl', 'NextBar', senderId);
     return {
         assetBarrier,
+        discardPrepared,
         dispose: () => {
             disposed = true;
         },
         finalizeRun,
-        prepareRun,
+        onRunStarting,
         run,
         runner,
     };
@@ -102,6 +105,20 @@ describe('a session run', () => {
     test('settles to the command it committed', async () => {
         const { run } = makeRunner();
         await expect(run()).resolves.toBe(COMMAND);
+    });
+
+    test('is announced as it starts to be prepared', async () => {
+        const validation = gate<void>();
+        const { finalizeRun, onRunStarting, run } = makeRunner({
+            validate: () => validation.promise,
+        });
+        const pending = run();
+        await vi.waitFor(() => expect(onRunStarting).toHaveBeenCalledOnce());
+        expect(onRunStarting.mock.calls[0][0]).toBe('song.sl');
+        expect(finalizeRun).not.toHaveBeenCalled();
+        validation.release();
+        await expect(onRunStarting.mock.calls[0][1]).resolves.toBe(COMMAND);
+        await pending;
     });
 
     test('superseded by a newer run settles as cancelled, and only the newer one commits', async () => {
@@ -120,6 +137,47 @@ describe('a session run', () => {
         await expect(first).resolves.toEqual(CANCELLED);
         await expect(second).resolves.toBe(COMMAND);
         expect(finalizeRun).toHaveBeenCalledOnce();
+    });
+
+    test('waits for one that another performer asked for first', async () => {
+        const firstValidation = gate<void>();
+        let validations = 0;
+        const { finalizeRun, run } = makeRunner({
+            validate: () =>
+                ++validations === 1
+                    ? firstValidation.promise
+                    : Promise.resolve(),
+        });
+        const first = run('ana');
+        await vi.waitFor(() => expect(validations).toBe(1));
+        const second = run('ben');
+        const third = run('ben');
+        await expect(second).resolves.toEqual(CANCELLED);
+        expect(validations).toBe(1);
+        firstValidation.release();
+        await expect(Promise.all([first, third])).resolves.toEqual([
+            COMMAND,
+            COMMAND,
+        ]);
+        expect(finalizeRun).toHaveBeenCalledTimes(2);
+    });
+
+    test('runs after one that failed', async () => {
+        const failure = gate<void>();
+        let validations = 0;
+        const { run } = makeRunner({
+            validate: () =>
+                ++validations === 1
+                    ? failure.promise.then(() => {
+                          throw new Error('not a patch');
+                      })
+                    : Promise.resolve(),
+        });
+        const first = run('ana');
+        const second = run('ben');
+        failure.release();
+        await expect(first).rejects.toThrow('not a patch');
+        await expect(second).resolves.toBe(COMMAND);
     });
 
     test('stopped while guests prepare settles as cancelled', async () => {
@@ -187,14 +245,34 @@ describe('a session run', () => {
         await expect(second).resolves.toBe(COMMAND);
     });
 
-    test('whose buffer is renamed or deleted while guests prepare settles as cancelled', async () => {
+    test('that fails lets go of what guests prepare for one it superseded', async () => {
+        let validations = 0;
+        const { assetBarrier, discardPrepared, run } = makeRunner({
+            barrier: () => new Promise(() => {}),
+            validate: () =>
+                ++validations === 1
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('It does not run')),
+            withGuest: true,
+        });
+        void run();
+        await vi.waitFor(() =>
+            expect(assetBarrier.prepare).toHaveBeenCalledOnce(),
+        );
+        assetBarrier.isActive.mockReturnValue(true);
+        await expect(run()).rejects.toThrow('It does not run');
+        expect(assetBarrier.cancel).toHaveBeenCalledOnce();
+        expect(discardPrepared).toHaveBeenCalledOnce();
+    });
+
+    test('whose buffer is renamed or deleted while guests prepare tells its performer', async () => {
         const barrier = gate<AssetBarrierResult>();
         const held = vi.fn(() => barrier.promise);
         const { assetBarrier, finalizeRun, run, runner } = makeRunner({
             barrier: held,
             withGuest: true,
         });
-        assetBarrier.isActive = () => true;
+        assetBarrier.isActive.mockReturnValue(true);
         assetBarrier.cancel.mockImplementation(() => {
             barrier.release({ ready: false });
             return true;
@@ -206,7 +284,7 @@ describe('a session run', () => {
         expect(assetBarrier.cancel).not.toHaveBeenCalled();
 
         runner.cancelRunOn('song.sl');
-        await expect(pending).resolves.toEqual(CANCELLED);
+        await expect(pending).rejects.toThrow('moved, renamed or deleted');
         expect(finalizeRun).not.toHaveBeenCalled();
     });
 
@@ -215,7 +293,7 @@ describe('a session run', () => {
         let text = pressed;
         const barrier = gate<AssetBarrierResult>();
         const validate = vi.fn(() => Promise.resolve());
-        const { assetBarrier, finalizeRun, prepareRun, run } = makeRunner({
+        const { assetBarrier, finalizeRun, run } = makeRunner({
             barrier: () => barrier.promise,
             getContent: () => text,
             manifest: [
@@ -237,10 +315,11 @@ describe('a session run', () => {
         await expect(pending).resolves.toBe(COMMAND);
         expect(assetBarrier.prepare).toHaveBeenCalledOnce();
         expect(validate).toHaveBeenCalledOnce();
-        expect(prepareRun).toHaveBeenCalledOnce();
-        expect(finalizeRun).toHaveBeenCalledWith('song.sl', 'NextBar', 'host', {
-            source: pressed,
-        });
+        expect(finalizeRun).toHaveBeenCalledWith(
+            expect.objectContaining({ source: pressed }),
+            'NextBar',
+            'host',
+        );
     });
 
     test('that cannot land with a pending reset switch commits once the switch lands', async () => {

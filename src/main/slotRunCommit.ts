@@ -1,13 +1,7 @@
 import type { ApplyPatchError } from '@modular/core';
-import { validatePatchGraph } from '@modular/core';
-import schemas from '@modular/core/schemas.json';
 import type { DslExecuteRequest, DSLExecuteResult } from '../shared/ipcTypes';
 import { isBufferSwitch } from './bufferSwitch';
-import {
-    executeSlotSubprograms,
-    type SlotSubprogramResult,
-} from './dsl/slotExecutor';
-import type { SlotRegistry } from './dsl/slotRegistry';
+import type { ExecutedPatch, PatchExecution } from './dsl/patchExecution';
 import {
     enginePlacer,
     isSameSource,
@@ -18,49 +12,54 @@ import { executeResultOf } from './executeResult';
 import type { PatchSubmission } from './patchSubmission';
 import { reportRunActivity } from './runActivity';
 import { stampToSend, waitsForBar } from './patchUpdateRetry';
-import { slotsRunError, type SlotRunExecution } from './slotRunExecution';
+import { runError, type SlotRunExecution } from './slotRunExecution';
 import type { SlotRunHost } from './slotRunHost';
+import type { StartedRun } from './submittedRuns';
 
 interface OffThreadPreparedPatch {
     errors: ApplyPatchError[];
+    executed: ExecutedPatch;
     place: EnginePlacer;
     placement: EnginePlacement;
-    sub: Extract<SlotSubprogramResult, { status: 'ok' }>;
     updateId: number;
 }
 
 type PreparedSlotRun =
     | { kind: 'prepared'; data: OffThreadPreparedPatch }
     | {
-          kind: 'non-ok';
-          sub: Exclude<SlotSubprogramResult, { status: 'ok' }>;
+          kind: 'failed';
+          failed: Exclude<PatchExecution, { status: 'ok' }>;
       };
 
-/** Runs an editor's patch slot by slot and commits it to the engine. */
+/** Runs an editor's patch and commits it to the engine. */
 export function createSlotRunCommit(
     host: SlotRunHost,
-    {
-        executeSlotsWithAssetPreload,
-        executionOptions,
-        lspSubprogramTranspiler,
-    }: SlotRunExecution,
-    { noteRun, submitExecution }: PatchSubmission,
+    { execute }: SlotRunExecution,
+    { noteRun, recordRun, submitExecution }: PatchSubmission,
 ) {
-    const { appliedPatch, committedSlots, maxBaselineRetries, synth } = host;
+    const { appliedPatch, maxBaselineRetries, submittedRuns, synth } = host;
 
     /**
-     * Place `sub`'s patch and prepare all Rust modules and `prepare_resources`
+     * Starts the run of `request`, whose text was just read. The engine makes
+     * every control edit from here on over the compiled patch, so a control
+     * moved while the patch compiles keeps its new value.
+     */
+    const startSlotRun = (request: DslExecuteRequest): StartedRun =>
+        submittedRuns.start(request, synth.beginPatchUpdate());
+
+    /**
+     * Place `executed`'s patch and prepare all Rust modules and `prepare_resources`
      * (FFT mipmaps, convolution spectra, resampled buffers) off the Electron
      * main thread via `synth.preparePatchAsync`, so scope polling and network
      * keepalives never freeze while queuing a patch update.
      */
     async function preparePatchOffThread(
-        sub: Extract<SlotSubprogramResult, { status: 'ok' }>,
+        executed: ExecutedPatch,
         sourceId: string | undefined,
         stamp: number,
         signal: AbortSignal,
     ): Promise<OffThreadPreparedPatch> {
-        const { patch, video } = sub.execution;
+        const { patch, video } = executed.execution;
         const place = enginePlacer(host, patch, video, isSameSource(sourceId));
         reportRunActivity({ kind: 'preparing' });
         for (let attempt = 0; ; attempt++) {
@@ -91,52 +90,38 @@ export function createSlotRunCommit(
                 synth.discardPreparedPatch(updateId);
                 continue;
             }
-            return { errors, place, placement, sub, updateId };
+            return { errors, executed, place, placement, updateId };
         }
     }
 
-    /** Executes `request`'s slots and prepares the merged patch in the engine. */
+    /** Executes the patch of a started run and prepares it in the engine. */
     async function prepareSlotRun(
-        request: DslExecuteRequest,
-        registry: SlotRegistry,
-        stamp: number,
+        { request, stamp }: StartedRun,
         signal: AbortSignal,
     ): Promise<PreparedSlotRun> {
         const { editorSource, source, sourceId, uri } = request;
-        const sub = await executeSlotsWithAssetPreload(
-            source,
-            uri,
-            signal,
-            () =>
-                executeSlotSubprograms(
-                    source,
-                    schemas,
-                    registry,
-                    lspSubprogramTranspiler(uri, signal),
-                    {
-                        ...executionOptions(),
-                        autoCommit: false,
-                        editorSource,
-                        validatePatch: validatePatchGraph,
-                    },
-                ),
-        );
-        if (sub.status !== 'ok') {
-            return { kind: 'non-ok' as const, sub };
+        const result = await execute({ editorSource, signal, source, uri });
+        if (result.status !== 'ok') {
+            return { failed: result, kind: 'failed' as const };
         }
-        const data = await preparePatchOffThread(sub, sourceId, stamp, signal);
+        const data = await preparePatchOffThread(
+            result,
+            sourceId,
+            stamp,
+            signal,
+        );
         return { data, kind: 'prepared' as const };
     }
 
-    function commitPreparedSlotSubprogram(
-        request: DslExecuteRequest,
-        stamp: number,
+    function commitPreparedRun(
+        started: StartedRun,
         prepared: PreparedSlotRun,
     ): DSLExecuteResult {
-        if (prepared.kind === 'non-ok') {
-            const { sub } = prepared;
+        const { request } = started;
+        if (prepared.kind === 'failed') {
+            const { failed } = prepared;
             const rejected =
-                sub.status === 'refused' ? sub.rejected : undefined;
+                failed.status === 'refused' ? failed.rejected : undefined;
             if (rejected) {
                 return executeResultOf(rejected.execution, {
                     errors: [
@@ -149,17 +134,18 @@ export function createSlotRunCommit(
                     queued: false,
                 });
             }
-            throw slotsRunError(request.source, sub);
+            throw runError(request.source, failed);
         }
-        const { errors, place, placement, sub, updateId } = prepared.data;
-        const { execution } = sub;
+        const { errors, executed, place, placement, updateId } = prepared.data;
+        const { execution } = executed;
         const { moduleIdRemap } = placement;
         if (errors.length > 0) {
-            return executeResultOf(
-                execution,
-                { errors, moduleIdRemap, queued: false, updateId },
-                sub,
-            );
+            return executeResultOf(execution, {
+                errors,
+                moduleIdRemap,
+                queued: false,
+                updateId,
+            });
         }
         const resetClock = isBufferSwitch(
             placement.playingSourceId,
@@ -174,7 +160,7 @@ export function createSlotRunCommit(
         if (!committed) {
             // The engine stages one prepared patch, and another prepare took
             // its place: submit on the main thread instead.
-            return submitExecution(request, stamp, sub, place);
+            return submitExecution(started, executed, place);
         }
         appliedPatch.record(
             execution.patch,
@@ -182,22 +168,24 @@ export function createSlotRunCommit(
             updateId,
         );
         noteRun(request, execution, updateId, placement.placedVideo);
-        committedSlots.record(
-            request.sourceId,
-            request.source,
-            { moduleIdRemap, sub },
+        recordRun(
+            request,
+            started,
+            { executed, moduleIdRemap },
             updateId,
+            resetClock,
         );
         const queued = waitsForBar(
             request.trigger,
             resetClock,
             synth.getTransportState().linkEnabled,
         );
-        return executeResultOf(
-            execution,
-            { errors: [], moduleIdRemap, queued, updateId },
-            sub,
-        );
+        return executeResultOf(execution, {
+            errors: [],
+            moduleIdRemap,
+            queued,
+            updateId,
+        });
     }
 
     /** `result` with the engine's gates for its update's mixer tracks. */
@@ -209,5 +197,5 @@ export function createSlotRunCommit(
         return gates ? { ...result, mixerGates: gates } : result;
     }
 
-    return { commitPreparedSlotSubprogram, prepareSlotRun, withMixerGates };
+    return { commitPreparedRun, prepareSlotRun, startSlotRun, withMixerGates };
 }

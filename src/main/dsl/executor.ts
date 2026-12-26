@@ -208,6 +208,8 @@ export interface DSLExecutionOptions {
     loadSyx?: (path: string) => SyxVoice[];
     /** The longest the patch script may run, 5000 ms unless given. */
     executionTimeoutMs?: number;
+    /** The line errors name for a line of the patch, or null for none. */
+    namedLine?: (line: number) => number | null;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -1089,7 +1091,8 @@ ${jsCode}
 })();`;
     const wrapperLines = 1;
 
-    setRunningPatch({ positions, wrapperLines });
+    const { namedLine = (line: number) => line } = options;
+    setRunningPatch({ namedLine, positions, wrapperLines });
     setActiveCycleFactory($cycle, builder);
 
     // Cap on synchronous script execution. A non-terminating patch script

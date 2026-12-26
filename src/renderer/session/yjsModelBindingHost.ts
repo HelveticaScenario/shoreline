@@ -1,3 +1,4 @@
+import type { EditKind } from '../../shared/sessionTypes';
 import type { BindableTextModel } from './yjsModelOps';
 
 export interface YjsModelBindingHost {
@@ -13,7 +14,8 @@ export interface YjsModelBindingHost {
         relPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     closeFile: (relPath: string) => void;
-    sendUpdate: (relPath: string, update: Uint8Array) => void;
+    /** Sends an edit, made the `kind` way, to the session. */
+    sendUpdate: (relPath: string, update: Uint8Array, kind: EditKind) => void;
     /** Called when something other than typing in the editor sets the model's text. */
     onRemoteContent: (relPath: string, content: string) => void;
     onModelSynced: (content: string) => void;

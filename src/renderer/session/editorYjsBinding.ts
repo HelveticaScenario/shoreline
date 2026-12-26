@@ -64,11 +64,11 @@ export function createEditorYjsBinding(
             }
             return electronAPI.session.openFile(rel);
         },
-        sendUpdate: (bufferId, update) => {
+        sendUpdate: (bufferId, update, kind) => {
             const rel = toSessionBufferPath(bufferId);
             if (rel && isInMultiplayerSession()) {
                 void electronAPI.session
-                    .applyYjsUpdate(rel, update)
+                    .applyYjsUpdate(rel, update, kind)
                     .catch(() => {});
             }
         },

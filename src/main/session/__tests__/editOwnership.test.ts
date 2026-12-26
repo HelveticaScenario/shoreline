@@ -41,7 +41,7 @@ function backspace(peer: string, text: string): void {
     }
 }
 
-/** The statements a run plays, without the separators between them. */
+/** The statements a run plays. */
 async function plays(peer: string): Promise<string[]> {
     const { source } = await sim.run(peer);
     return source.split('\n').filter((line) => /^\w/.test(line));
@@ -112,6 +112,116 @@ describe('who owns an edit', () => {
         expect(sim.docText()).toContain("'g4'");
         expect(await plays('host')).toEqual([BASS, LEAD]);
         expect(await plays('g1')).toEqual([BASS, "lead: $sine('g4')"]);
+    });
+
+    it('gives a track that never played back when its deletion is undone', async () => {
+        await start(BASS, LEAD);
+        edit('g1', LEAD, `${LEAD}\n${PAD}`);
+        backspace('host', `\n${PAD}`);
+        expect(sim.claimOwners()).toEqual({});
+        for (let i = 0; i <= PAD.length; i++) {
+            sim.peer('host').undo.undo();
+        }
+        expect(sim.claimOwners()).toEqual({ 'track:pad': 'g1' });
+        expect(await plays('host')).toEqual([BASS, LEAD]);
+        expect(await plays('g1')).toEqual([BASS, LEAD, PAD]);
+    });
+
+    it.each([
+        ['before', 'amp(1).reverb(1)'],
+        ['after', 'reverb(1).amp(1)'],
+    ])(
+        'gives a new module back when code beside it, %s it, has played since',
+        async (_, modules) => {
+            await start("a: $saw('c2').lpf(800)");
+            for (const each of modules.split('.').toReversed()) {
+                edit('host', "'c2')", `'c2').${each}`);
+            }
+            edit('g1', 'reverb(1)', 'reverb(2)');
+            await sim.run('host');
+            expect(sim.claimOwners()).toEqual({ 'track:a::reverb': 'g1' });
+            sim.peer('g1').undo.undo();
+            expect(sim.claimOwners()).toEqual({ 'track:a::reverb': 'host' });
+        },
+    );
+
+    it("gives another performer's value back when typing over it is undone", async () => {
+        await start(BASS, LEAD);
+        edit('g1', "'e4'", "'g4'");
+        edit('g2', "'g4'", "'a4'");
+        const holder = (peer: string) => ({ 'track:lead::sine.freq': peer });
+        expect(sim.claimOwners()).toEqual(holder('g2'));
+        // An update of someone else's in between changes nothing.
+        edit('host', "'c2'", "'d2'");
+        await plays('host');
+        sim.peer('g2').undo.undo();
+        expect(sim.claimOwners()).toEqual(holder('g1'));
+        sim.peer('g2').undo.redo();
+        expect(sim.claimOwners()).toEqual(holder('g2'));
+    });
+
+    it('leaves a value with whoever deleted it and typed it again', async () => {
+        await start(BASS, LEAD);
+        edit('g1', "'e4'", "'g4'");
+        edit('g2', "'g4'", '');
+        edit('g2', '$sine()', "$sine('g4')");
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
+        edit('g2', "'g4'", "'a4'");
+        sim.peer('g2').undo.undo();
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
+    });
+
+    it('gives a new module back to whoever wrote it once what was typed in it is deleted', async () => {
+        await start(LEAD);
+        edit('g1', LEAD, `${LEAD}.hpf(200)`);
+        edit('g2', '200', '200 +');
+        expect(sim.claimOwners()).toEqual({
+            'track:lead': 'g2',
+            'track:lead::hpf': 'g2',
+        });
+        backspace('host', ' +');
+        expect(sim.claimOwners()).toEqual({ 'track:lead::hpf': 'g1' });
+    });
+
+    it('leaves a new module with whoever deletes what finished it', async () => {
+        await start(BASS, LEAD);
+        edit('g1', LEAD, `${LEAD}.hpf(`);
+        edit('g2', '.hpf(', '.hpf(200)');
+        backspace('host', '200)');
+        await expect(sim.run('host')).rejects.toThrow(/not finished/);
+        edit('g1', "'c2'", "'d2'");
+        expect(await plays('g1')).toEqual(["bass: $saw('d2')", LEAD]);
+    });
+
+    it('leaves what a performer deletes and puts back with them, whoever typed the like elsewhere', async () => {
+        await start("a: $saw('c2')", "b: $saw('c2')");
+        edit('g1', "a: $saw('c2')", "a: $saw('d2')");
+        edit('host', "b: $saw('c2')", "b: $saw('d2')");
+        edit('g1', "b: $saw('d2')", "b: $saw('c2')");
+        edit('g1', "a: $saw('d2')", '');
+        sim.peer('g1').undo.undo();
+        expect(sim.claimOwners()).toEqual({ 'track:a::saw.freq': 'g1' });
+    });
+
+    it('gives a new track back once its deletion is undone, also after an update', async () => {
+        await start(BASS);
+        edit('host', BASS, `${BASS}\n${LEAD}`);
+        edit('g1', "'e4'", "'g4'");
+        edit('host', LEAD.replace("'e4'", "'g4'"), '');
+        await sim.run('host');
+        sim.peer('host').undo.undo();
+        expect(sim.claimOwners()).toEqual({ 'track:lead': 'g1' });
+    });
+
+    it('puts back what one performer deleted beside what another did', async () => {
+        await start(BASS, LEAD, PAD);
+        edit('g1', `\n${PAD}`, '');
+        edit('g2', `\n${LEAD}`, '');
+        sim.peer('g1').undo.undo();
+        expect(sim.docText()).toBe(`${BASS}\n${PAD}`);
+        expect(sim.claimOwners()).toEqual({ 'track:lead::delete': 'g2' });
+        expect(await plays('g1')).toEqual([BASS, LEAD, PAD]);
+        expect(await plays('g2')).toEqual([BASS, PAD]);
     });
 
     it("plays the sender's edits in a track another performer left broken", async () => {

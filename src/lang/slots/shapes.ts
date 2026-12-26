@@ -2,7 +2,6 @@ import type { SourceSpan, Statement } from '../ast';
 import { oncePer } from '../oncePer';
 import type { BrokenStatement, ParseResult } from '../parser';
 import { buildScopes } from '../scope';
-import { readSlots, type SlotNames } from './deps';
 import { recoverBrokenIdentity, SlotIds, slotIdentity } from './identity';
 import type { PatchSlotNode } from './types';
 
@@ -39,28 +38,13 @@ export const slotPieces = oncePer(
         ].sort((a, b) => a.start - b.start),
 );
 
-/** The slots that declare each value name, in source order. */
-function declarersByName(
-    slots: readonly Omit<PatchSlotNode, 'deps'>[],
-): SlotNames {
-    const declarers = new Map<string, string[]>();
-    for (const { declaredNames, id } of slots) {
-        for (const name of declaredNames) {
-            const ids = declarers.get(name) ?? [];
-            ids.push(id);
-            declarers.set(name, ids);
-        }
-    }
-    return declarers;
-}
-
-/** The slots of `parsed`, in source order, and the names each one reads. */
+/** The slots of `parsed`, in source order. */
 export const patchSlots = oncePer(
     (parsed: ParseResult): readonly PatchSlotNode[] => {
         const { program, source } = parsed;
         const scopes = buildScopes(program);
         const ids = new SlotIds();
-        const slots = slotPieces(parsed).map(({ broken, end, node, start }) => {
+        return slotPieces(parsed).map(({ broken, end, node, start }) => {
             const sourceText = source.slice(start, end);
             const found = node
                 ? slotIdentity(node, scopes)
@@ -74,7 +58,6 @@ export const patchSlots = oncePer(
             return {
                 broken,
                 declaredNames: found?.declaredNames ?? [],
-                hoisted: node !== null && found !== null && found.hoisted,
                 id: found ? ids.take(found.key) : ids.takeBroken(),
                 kind: found?.kind ?? ('broken' as const),
                 name: found?.name ?? null,
@@ -83,14 +66,5 @@ export const patchSlots = oncePer(
                 span: { end, start },
             };
         });
-        const names = declarersByName(slots);
-        return slots.map((slot) => ({
-            ...slot,
-            deps: {
-                consts: slot.node
-                    ? readSlots(slot.id, slot.node, scopes, names)
-                    : [],
-            },
-        }));
     },
 );

@@ -1,0 +1,121 @@
+import { diffEdit, type FacetParamResolver } from '@shoreline/lang';
+import type { EditKind } from '../../shared/sessionTypes';
+import type { TextEdit } from './changes/changes';
+import { textOf } from './changes/changes';
+import { type Moment, Timeline } from './changes/moments';
+import { type HeldPart, heldParts, movedParts } from './changes/owners';
+import type { SlotOwners } from './hostClaims';
+import { matchesOrUnder, remapPath } from './sessionPathMaps';
+
+/**
+ * A buffer that plays or that an update waits for: whose each edit in it is,
+ * and what each update plays.
+ */
+export class SharedBuffer {
+    private readonly timeline: Timeline;
+    /** Every performer who edited it, the latest last. */
+    private lately: readonly string[] = [];
+    /** Who held what when `owners` was last read, where it is since. */
+    private held: readonly HeldPart[] = [];
+
+    constructor(
+        public path: string,
+        playing: string,
+        private readonly paramResolver: () => FacetParamResolver | undefined,
+    ) {
+        this.timeline = new Timeline(
+            { changes: [], playing, taken: [] },
+            paramResolver,
+        );
+    }
+
+    get text(): string {
+        return textOf(this.timeline.state);
+    }
+
+    /**
+     * Makes `edits`, each to the text that those before it left. Those that a
+     * control wrote take no one's code.
+     */
+    edit(
+        edits: readonly TextEdit[],
+        author: string,
+        kind: EditKind = 'typing',
+    ): void {
+        const others = this.lately.filter((each) => each !== author);
+        if (kind !== 'control') {
+            this.lately = [...others, author];
+        } else if (others.length === this.lately.length) {
+            this.lately = [author, ...others];
+        }
+        for (const each of edits) {
+            this.timeline.write({ ...each, author, kind });
+            this.held = movedParts(this.held, each);
+        }
+    }
+
+    /** Takes `text` as what `author` made of it. */
+    become(text: string, author: string): void {
+        const made = diffEdit(this.text, text);
+        if (made) {
+            this.edit([made], author);
+        }
+    }
+
+    /** Takes `playing` as what plays, or null if none of the buffer does. */
+    playingIs(playing: string | null): void {
+        if (playing === null) {
+            this.timeline.stop();
+        } else {
+            this.timeline.playingIs(playing);
+        }
+    }
+
+    /** Whether an update of it waits. */
+    get isAwaited(): boolean {
+        return this.timeline.hasOpen;
+    }
+
+    /** Remembers the buffer as it is for an update, until `forget`. */
+    mark(): Moment {
+        return this.timeline.mark();
+    }
+
+    forget(moment: Moment): void {
+        this.timeline.close(moment);
+    }
+
+    /** The update that `author` asked for at `moment` plays as `playing`. */
+    commit(
+        author: string,
+        withNeeds: boolean,
+        moment: Moment,
+        playing: string,
+    ): void {
+        this.timeline.land(moment, author, withNeeds);
+        this.playingIs(playing);
+    }
+
+    /** Who holds each slot and facet that differs from what plays. */
+    get owners(): SlotOwners {
+        this.held = heldParts(
+            this.timeline.state,
+            this.lately,
+            this.paramResolver(),
+            this.held,
+        );
+        return new Map(
+            this.held.flatMap(({ ids, owner }) =>
+                ids.map((id) => [id, owner] as const),
+            ),
+        );
+    }
+
+    isUnder(path: string): boolean {
+        return matchesOrUnder(this.path, path);
+    }
+
+    remap(oldPath: string, newPath: string): void {
+        this.path = remapPath(this.path, oldPath, newPath);
+    }
+}

@@ -42,6 +42,8 @@ async function waitFor(predicate: () => boolean, what: string): Promise<void> {
 interface Member {
     manager: SessionManager;
     applies: SessionControlApplyEvent[];
+    /** The peer who made each edit in `applies`, as a host hears it. */
+    senders: (string | undefined)[];
     playbacks: SessionPlaybackCommand[];
 }
 
@@ -57,6 +59,7 @@ afterEach(async () => {
 
 function member(name: string, workspace: string | null): Member {
     const applies: SessionControlApplyEvent[] = [];
+    const senders: (string | undefined)[] = [];
     const playbacks: SessionPlaybackCommand[] = [];
     const manager = new SessionManager({
         ...makeBridge(),
@@ -65,13 +68,16 @@ function member(name: string, workspace: string | null): Member {
         getHostWorkspaceRoot: () => workspace,
         listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
         onClockConfig: () => {},
-        onControlApply: (e) => applies.push(e),
+        onControlApply: (e, senderId) => {
+            applies.push(e);
+            senders.push(senderId);
+        },
         onFileSaved: () => {},
         onPlaybackCommand: (cmd) => playbacks.push(cmd),
         onStateChange: () => {},
         onYjsUpdate: () => {},
     });
-    const m = { applies, manager, playbacks };
+    const m = { applies, manager, playbacks, senders };
     members.push(m);
     return m;
 }
@@ -150,6 +156,9 @@ describe('controls relay to every peer live', () => {
             'the mute and solo on the host and guest B',
         );
         expect(a.applies.some(stateEvent('mute', true))).toBe(false);
+        expect(new Set(host.senders)).toEqual(
+            new Set([a.manager.getSnapshot().selfId]),
+        );
 
         const late = await admit(host, 'C');
         await waitFor(

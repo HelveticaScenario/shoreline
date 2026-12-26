@@ -6,7 +6,7 @@ import {
     type TSImportEqualsDeclaration,
 } from '../ast';
 import type { ScopeIndex } from '../scope';
-import { patternNames } from '../scopeNames';
+import { MISSING_NAME, patternNames } from '../scopeNames';
 import {
     topLevelConstBinding,
     topLevelGlobalCall,
@@ -14,10 +14,10 @@ import {
 import { parseTrackLabel } from '../trackLabels';
 import { trackMixerOf } from '../trackTypes';
 import { declaresTypesOnly } from '../validator';
+import { walkAst } from '../walk';
 import { statementEffects } from './effects';
 import { GLOBAL_SETTING_CALLEES, type PatchSlotKind } from './types';
 
-const MISSING_NAME = '✖';
 const BROKEN_DECL_RE =
     /^(?:(?:async\s+)?function\s*\*?|(?:abstract\s+)?class|const|let|var|enum|namespace)\s+([A-Za-z_$][\w$]*)\b/;
 const BROKEN_LABEL_RE = /^([A-Za-z_$][\w$]*)\s*:(?!=)/;
@@ -31,7 +31,6 @@ export interface SlotIdentity {
     readonly key: string;
     readonly name: string | null;
     readonly declaredNames: readonly string[];
-    readonly hoisted: boolean;
 }
 
 /**
@@ -101,18 +100,16 @@ function topLevelDeclaredNames(stmt: Statement): string[] {
 
 /** Root `var` bindings declared inside `node` (`if (x) { var y = 1 }`). */
 function nestedRootVarsIn(node: ShorelineNode, scopes: ScopeIndex): string[] {
-    const out: string[] = [];
-    for (const [name, binding] of scopes.root.bindings) {
-        if (
-            binding.kind === 'var' &&
-            scopes
-                .declarationsOf(binding)
-                .some((d) => d.start >= node.start && d.end <= node.end)
-        ) {
-            out.push(name);
+    const names = new Set<string>();
+    walkAst(node, (inner) => {
+        if (inner.type === 'VariableDeclaration' && inner.kind === 'var') {
+            inner.declarations
+                .flatMap(({ id }) => patternNames(id))
+                .filter((id) => scopes.resolve(id)?.scope === scopes.root)
+                .forEach(({ name }) => names.add(name));
         }
-    }
-    return out;
+    });
+    return [...names];
 }
 
 /** The name in a type-only statement's key: its own name, or what it is. */
@@ -136,8 +133,8 @@ function typeKeyName(stmt: Statement): string {
 }
 
 /**
- * The key of a statement slot: the root `var`s it declares, else the root
- * bindings it writes, else those it calls, else the first it reads.
+ * The key of a statement slot: the root `var`s it declares, else the top-level
+ * names it writes, else those it calls, else the first it reads.
  */
 function statementKey(
     nestedVars: readonly string[],
@@ -161,7 +158,6 @@ function identity(
 ): SlotIdentity {
     return {
         declaredNames: [],
-        hoisted: false,
         name: null,
         ...fields,
     };
@@ -205,13 +201,12 @@ export function slotIdentity(
     if (declaredNames.length > 0) {
         return identity({
             declaredNames,
-            hoisted: stmt.type === 'FunctionDeclaration',
             key: `const:${declaredNames.join(',')}`,
             kind: 'const',
             name: declaredNames[0],
         });
     }
-    const globalCall = topLevelGlobalCall(stmt, scopes);
+    const globalCall = topLevelGlobalCall(stmt);
     if (globalCall) {
         return callIdentity(globalCall.calleeName);
     }
@@ -283,14 +278,19 @@ export function recoverBrokenIdentity(
 /** Makes slot IDs unique, numbering repeats of a key in source order. */
 export class SlotIds {
     private readonly used = new Set<string>();
+    /** The number to try next for each key that is taken. */
+    private readonly numbers = new Map<string, number>();
     private broken = 0;
 
     take(key: string): string {
-        let id = key;
-        for (let n = 1; this.used.has(id); n++) {
-            id = `${key}#${n}`;
-        }
+        let id: string;
+        let n = this.numbers.get(key) ?? 0;
+        do {
+            id = n === 0 ? key : `${key}#${n}`;
+            n += 1;
+        } while (this.used.has(id));
         this.used.add(id);
+        this.numbers.set(key, n);
         return id;
     }
 

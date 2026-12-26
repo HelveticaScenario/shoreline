@@ -202,6 +202,13 @@ export function handleGuestHostMessage(
                 // Ignore invalid path from peer.
             }
             break;
+        case 'historyChanged':
+            try {
+                ctx.bridge.onHistoryChanged?.(normalizeRelativePath(msg.path));
+            } catch {
+                // Ignore invalid path from peer.
+            }
+            break;
         case 'pathRenamed':
             try {
                 const oldNorm = normalizeRelativePath(msg.oldPath);

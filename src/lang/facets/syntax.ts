@@ -1,6 +1,5 @@
 import {
     isIdentifier,
-    outerRange,
     type Expression,
     type ObjectExpression,
     type Property,
@@ -103,26 +102,6 @@ export function skipTrivia(
         break;
     }
     return i;
-}
-
-/**
- * Locates the opening `(` of a `CallExpression`'s argument list, skipping any
- * generic `typeArguments`, optional-call `?.`, whitespace, and comments.
- */
-export function callArgsOpenParen(
-    source: string,
-    call: ShorelineNode & {
-        type: 'CallExpression';
-        callee: ShorelineNode;
-        typeArguments?: ShorelineNode | null;
-    },
-): number {
-    const afterHead = call.typeArguments?.end ?? outerRange(call.callee).end;
-    let i = skipTrivia(source, afterHead, call.end);
-    if (source[i] === '?' && source[i + 1] === '.') {
-        i = skipTrivia(source, i + 2, call.end);
-    }
-    return i < call.end && source[i] === '(' ? i : -1;
 }
 
 export function isSimpleObject(

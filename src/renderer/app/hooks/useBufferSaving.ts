@@ -3,9 +3,11 @@ import { PATCH_EXTENSION } from '../../../shared/patchFiles';
 import { isSessionUntitledPath } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
+    isGuestSession,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
+import { starPatch } from '../../history/starPatch';
 import type { EditorBuffer, FileBuffer } from '../../types/editor';
 import { fsError } from '../../utils/errorUtils';
 import { findBuffer } from '../bufferList';
@@ -29,7 +31,7 @@ interface UseBufferSavingParams {
     viewStates: EditorViewStates;
 }
 
-/** Writing buffers to disk, and the conflict a refused write leaves open. */
+/** Writing buffers to disk, which stars what they play, and the conflict a refused write leaves open. */
 export function useBufferSaving({
     buffers,
     activeBufferId,
@@ -47,11 +49,13 @@ export function useBufferSaving({
 
     const saveUntitled = async (buffer: EditorBuffer) => {
         const savedContent = buffer.content;
+        const asGuest = isGuestSession();
         const input = await electronAPI.filesystem.showSaveDialog(
             `untitled${PATCH_EXTENSION}`,
         );
         const normalized = input ? normalizeFileName(input) : '';
-        if (!normalized) {
+        // Joining or leaving a session gives the id to another buffer.
+        if (!normalized || isGuestSession() !== asGuest) {
             return undefined;
         }
 
@@ -72,6 +76,8 @@ export function useBufferSaving({
             const result = await electronAPI.filesystem.writeFile(
                 filePath,
                 savedContent,
+                undefined,
+                buffer.id,
             );
             if (!result.success) {
                 throw fsError(result, SAVE_FAILED);
@@ -85,6 +91,7 @@ export function useBufferSaving({
             type: 'saveUntitledAs',
             untitledId: buffer.id,
         });
+        void starPatch(filePath, savedContent, true);
         await refreshFileTree();
         onFileSaved?.(filePath);
         return filePath;
@@ -112,6 +119,7 @@ export function useBufferSaving({
             if (!inSessionFile) {
                 dispatch({ filePath, savedContent, type: 'fileSaved' });
             }
+            void starPatch(filePath, savedContent, true);
             onFileSaved?.(filePath);
             return filePath;
         }

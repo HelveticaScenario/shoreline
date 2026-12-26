@@ -1,6 +1,7 @@
 import type { ModuleSchema } from '@modular/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import schemasJson from '../../../../crates/modular/schemas.json';
+import { computeLiveBufferVisuals } from '../../../renderer/components/monaco/liveSlotStatus';
 import { createSessionSim, type SessionSim } from './sessionSim';
 
 const schemas = schemasJson as unknown as ModuleSchema[];
@@ -98,14 +99,14 @@ describe('facet attribution across peers', () => {
         });
     });
 
-    it('keeps a facet whose edit was undone while the track was broken with the peer who owned it', async () => {
+    it('gives a value to whoever typed it last, though someone else had typed the same', async () => {
         const s = await start(["lead: $sine('e4').hpf(300)"]);
         edit('g1', "'e4'", "'g4'");
         edit('host', '(300)', '(300 +)');
         edit('host', "'g4'", "'c5'");
         edit('host', "'c5'", "'g4'");
         edit('host', '(300 +)', '(300)');
-        expect(s.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g1' });
+        expect(s.claimOwners()).toEqual({ 'track:lead::sine.freq': 'host' });
     });
 
     it('keeps an edit a peer made to a broken track before disconnecting theirs', async () => {
@@ -184,4 +185,133 @@ describe('facet attribution across peers', () => {
             );
         },
     );
+});
+
+describe('an edit beside others', () => {
+    it.each([
+        ['[1, 2]', '[8, 9, 1, 2]', '2]', '7]', '])', ']).'],
+        ['.lpf(800)', '.lpf(300).lpf(800)', '800', '900', 'gain(2)', 'gain(2'],
+    ])(
+        'stays with whoever made it while the track does not parse (%s)',
+        async (list, longer, value, other, whole, broken) => {
+            const s = await start(['a: $saw([1, 2]).lpf(800).gain(2)']);
+            edit('g1', list, longer);
+            edit('g2', value, other);
+            const held = s.claimOwners();
+            for (const breaker of ['host', 'g2']) {
+                edit(breaker, whole, broken);
+                expect(s.claimOwners()).toMatchObject(held);
+                edit(breaker, broken, whole);
+                expect(s.claimOwners()).toEqual(held);
+            }
+        },
+    );
+
+    it('is nobody’s once it plays, though the track does not parse', async () => {
+        const s = await start(['a: $saw([1, 2]).gain(3)']);
+        edit('g1', '1', '8');
+        edit('g2', 'gain(3)', 'gain(4');
+        expect(s.claimOwners()).toMatchObject({ 'track:a::saw.freq.0': 'g1' });
+        await s.run('g1');
+        expect(Object.values(s.claimOwners())).not.toContain('g1');
+    });
+
+    it('that comments code out or in is held by whoever made it', async () => {
+        const s = await start([
+            'kick: $saw(1)',
+            '// hat: $saw(2)',
+            'bass: $saw(3)',
+            '    .lpf(4)',
+            'lead: $saw(5)',
+            '    // .hpf(6)',
+        ]);
+        const at = (code: string) => s.docText().indexOf(code);
+        s.editAt('g1', at('kick'), 0, '// ');
+        s.editAt('g2', at('// hat'), 3, '');
+        s.editAt('host', at('.lpf'), 0, '// ');
+        s.editAt('g1', at('// .hpf'), 3, '');
+        s.editAt('g2', at('// kick'), 0, 'snare: $saw(7)\n');
+        expect(s.claimOwners()).toEqual({
+            'track:bass::lpf': 'host',
+            'track:hat': 'g2',
+            'track:kick::delete': 'g1',
+            'track:lead::hpf': 'g1',
+            'track:snare': 'g2',
+        });
+    });
+});
+
+describe('statements of the same kind', () => {
+    const [ONE, TWO, THREE, FOUR] = [1, 2, 3, 4].map(
+        (n) => `$out($sine(${n}))`,
+    );
+    const BASS = "bass: $saw('c2')";
+
+    /** Each outline in the text, with who holds it. */
+    const outlines = (s: SessionSim) => {
+        const claims = Object.fromEntries(
+            Object.entries(s.claimOwners()).map(([slotId, peerId]) => [
+                slotId,
+                { peerId, slotId },
+            ]),
+        );
+        return computeLiveBufferVisuals(s.docText(), {
+            claims,
+            playing: s.committedSource()!,
+            schemas,
+        }).map(({ facetId, ownerPeerId }) => [facetId, ownerPeerId]);
+    };
+
+    it('are held by whoever deleted, added or edited them', async () => {
+        const s = await start(['type N = number', ONE, TWO, BASS, THREE]);
+        edit('g1', `${ONE}\n`, '');
+        expect(outlines(s)).toEqual([['call:$out::delete', 'g1']]);
+        edit('g2', BASS, `${FOUR}\n${BASS}`);
+        edit('host', '$sine(3)', '$sine(5)');
+        expect(outlines(s)).toEqual([
+            ['call:$out#1', 'g2'],
+            ['call:$out#2::out.0/sine.freq', 'host'],
+            ['call:$out::delete', 'g1'],
+        ]);
+    });
+
+    it('are held by whoever edited them while others do not parse', async () => {
+        const s = await start([ONE, TWO]);
+        edit('g1', ONE, `${THREE}\n${ONE}`);
+        edit('g2', '$sine(2)', '$sine(5)');
+        edit('g2', '$sine(5))', '$sine(5)');
+        expect(s.claimOwners()).toMatchObject({
+            'call:$out': 'g1',
+            'call:$out#2': 'g2',
+        });
+    });
+
+    it('play with the update of whoever added them, and no other', async () => {
+        const s = await start([ONE, TWO, BASS, THREE]);
+        const five = '$out($sine(5))';
+        edit('g2', BASS, `${FOUR}\n${BASS}`);
+        edit('g1', BASS, `${five}\n${BASS}`);
+        expect((await s.run('g1')).source).toBe(
+            [ONE, TWO, five, BASS, THREE].join('\n'),
+        );
+        expect((await s.run('g2')).source).toBe(s.docText());
+    });
+
+    it('play with the update of whoever edits them before they play', async () => {
+        const s = await start([ONE, TWO]);
+        edit('g1', ONE, `${FOUR}\n${ONE}`);
+        edit('g2', '4', '6');
+        expect(s.claimOwners()).toEqual({ 'call:$out': 'g2' });
+        expect((await s.run('g1')).source).toBe([ONE, TWO].join('\n'));
+        expect((await s.run('g2')).source).toBe(s.docText());
+    });
+
+    it('keep what a control writes in them before they play', async () => {
+        const s = await start([ONE, '', TWO]);
+        const at = ONE.length + 1;
+        s.editAt('g1', at, 0, FOUR);
+        s.hostControlEdit('g2', at + FOUR.length, at + FOUR.length, '.amp(2)');
+        expect((await s.run('g2')).source).toBe([ONE, '', TWO].join('\n'));
+        expect((await s.run('g1')).source).toBe(s.docText());
+    });
 });

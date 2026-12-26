@@ -6,7 +6,7 @@ everyone shares; the rest are **guests**. Every computer compiles the patch and
 makes the sound itself. Text, control moves and samples cross the network,
 never audio.
 
-**Covers:** `src/main/session/`, `src/renderer/session/`, `src/shared/sessionTypes.ts`, `src/shared/sessionClaimTypes.ts`, `src/shared/sessionAssetSyncTypes.ts`, `src/shared/sessionEditingIpc.ts`, `src/shared/sessionPaths.ts`, `src/shared/controlCommit.ts`, `src/shared/liveControlSlotSync.ts`
+**Covers:** `src/main/session/`, `src/renderer/session/`, `src/shared/sessionTypes.ts`, `src/shared/sessionClaimTypes.ts`, `src/shared/sessionAssetSyncTypes.ts`, `src/shared/sessionEditingIpc.ts`, `src/shared/sessionPaths.ts`, `src/shared/controlCommit.ts`, `src/shared/playingControls.ts`
 
 The code is split by role, and the file names say which: `host*.ts` runs on the
 host, `guest*.ts` on a guest, and the rest on both. `sessionManager.ts` is the
@@ -37,12 +37,12 @@ color and its pending edits back, and no host can recognise it in another room.
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                            |
-| --------- | ---------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings          |
-| `yjs`     | Edits to the shared text                                                           |
-| `assets`  | Samples, images and video, in pieces                                               |
-| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update |
+| Channel   | Carries                                                                                                    |
+| --------- | ---------------------------------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                  |
+| `yjs`     | Edits to the shared text                                                                                   |
+| `assets`  | Samples, images and video, in pieces                                                                       |
+| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update, read or star a history |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).
@@ -59,6 +59,12 @@ editor → renderer's document → main → host → every other guest with the 
 `workspaceDoc.ts` keeps main's copies on both sides. The host's copy is the one
 that counts, and only the host writes files to disk (`hostFileStore.ts`). A file
 that changes on the host's disk during a session counts as the host's edit.
+A document holds text and nothing else: Yjs lets a guest put other things in it,
+which would throw off every edit made by offset, so a message with any of them
+in it is dropped whole (`textUpdate.ts`).
+
+What you type before a file's shared text has arrived is carried over to it
+(`src/renderer/session/yjsRebase.ts`).
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.
@@ -66,28 +72,42 @@ alone and together: it takes back only your own edits.
 ## Whose edit is whose
 
 An update plays only its sender's edits, so the host has to know who made each
-one. It keeps track in the buffer that is playing; elsewhere, and before anyone
-else joins, edits belong to no one.
+one. It keeps track in the buffer that is playing, and in any other that an
+update waits to play; elsewhere, and before anyone else joins, edits belong to
+no one.
 
+- `sharedBuffers.ts` holds each of those as what plays and a list of changes to
+  it, each held by one performer, and is handed every edit with its author.
+  [Whose edit is whose](changes/ARCHITECTURE.md) says how the changes are kept
+  apart, and what is proved about them. A track or module that has never played
+  is one claim, and so is each value in code that plays.
 - A **slot** is one top-level statement of a patch, usually a track. A **facet**
   is a part of one that can change by itself: a parameter, a pattern, a module.
-- `hostEditLog.ts` remembers who last typed or deleted each character.
-- `hostFacetTracker.ts` compares the text with what is playing, and gives every
-  slot and facet that differs to its last editor.
-- `hostClaims.ts` holds the result, which every peer gets so that its editor can
-  outline the edits (`src/renderer/components/monaco/liveSlotStatus.ts`).
+  The editor outlines edits by these, so the buffer looks up who holds each one.
+- `hostClaims.ts` holds the result, which every peer gets
+  (`src/renderer/components/monaco/liveSlotStatus.ts`).
 
 An edit stops having an owner when it plays, is put back to what is playing, or
 is changed by someone else. Leaving the session does not end it.
+
+## Text that does not parse
+
+Someone is always halfway through a line, so shared text rarely parses as a
+whole. It stays as it was typed, and stops only the updates of whoever wrote it:
+an update is what plays with its sender's own changes made, so what anyone else
+has typed since is not in it, even in the same line.
 
 ## An update
 
 Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
 
-1. **Compose.** Take the text as it is now. Where a slot does not parse, go back
-   to the text without what others typed there (`ownBuffer.ts`). Then take the
-   sender's edits from it and everything else from what is playing
-   (`hostRunScope.ts`).
+1. **Compose.** Take the text as it was at the press, and from it all of the
+   sender's claims and nothing of anyone else's (`hostUpdate.ts`). The update is
+   refused if the sender's own edits are unfinished. If they need code someone
+   else has not played, such as a new `const`, the sender is asked first. If
+   they agree, that code plays as it was at the press, and its owner keeps
+   whatever they have changed in it since. They are asked again if the update
+   needs anything they were not shown.
 2. **Check.** Run the result without playing it. Any error refuses the update,
    and only the sender sees it.
 3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
@@ -100,7 +120,8 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    everyone the text and that position. Each engine already holds the finished
    patch and swaps it in when the position comes.
 
-A newer update or a stop takes the place of one still being prepared.
+Updates from different people land one after another. A newer update by the same
+person, or a stop, takes the place of theirs.
 
 ## One clock
 
@@ -132,8 +153,20 @@ code.
   (`hostControlLocks.ts`). A lock runs out by itself if its holder goes quiet.
 - **On release**, the change is written into the shared text once. The host
   writes the changes that need its copy of the text one at a time
-  (`hostControlQueue.ts`), and adds each one to what it counts as playing
-  (`hostCommittedControl.ts`), so it is not mistaken for a pending edit.
+  (`hostControlQueue.ts`), and writes each one in what it counts as playing too
+  (`src/shared/playingControls.ts`), so it is not mistaken for a pending edit.
+- **While an update is on its way**, from when it is asked for until it lands,
+  every control that moves is written in it too (`comingRun.ts`), whether or not
+  the file plays yet, so it lands with each control as it was last left. A slider
+  or toggle that does not play yet changes only the text, so the host reads that
+  move from there (`hostLiveControl.ts`).
+- **Whoever holds the code still does.** Each edit is sent with what made it
+  (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, or undoing
+  what was typed. `src/renderer/session/yjsDocEntry.ts` tells them apart, and
+  undoing what a control wrote is a control's too. The host takes a guest's word
+  for it, as anyone in a session can run any code in it. Text that peers merge, as
+  when one rejoins, counts as typed. See
+  [whose edit is whose](changes/ARCHITECTURE.md).
 - **A held `$btn`** is let go for everyone if its holder leaves
   (`hostHeldGates.ts`).
 

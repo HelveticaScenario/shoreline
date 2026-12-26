@@ -1,14 +1,17 @@
 import {
     facetCovers,
-    type DirtyFacetKind,
+    type DirtySlotFacet,
     type LineIndex,
+    type SourceSpan,
 } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
     SessionPeer,
     SlotClaimRecord,
 } from '../../../shared/sessionTypes';
+import type { PlacedStatement } from './keptMarks';
 import type { LiveDirtyFacetVisual } from './liveSlotStatus';
+import { toMonacoRange } from './positions';
 
 function findOwnerClaim(
     claims: BufferSlotClaims | undefined,
@@ -33,59 +36,47 @@ function findOwnerClaim(
     return best;
 }
 
-export interface DirtyFacetContext {
-    source: string;
-    lines: LineIndex;
-    claims: BufferSlotClaims | undefined;
-    peerById: ReadonlyMap<string, SessionPeer>;
-    selfId: string | null | undefined;
+/** Where a facet is, beside its own span. */
+interface FacetPlace {
+    /** Its statement, or null for a statement that is not in the text. */
+    statement: PlacedStatement | null;
+    afterLine?: number | null;
 }
 
 /**
- * Returns a function that appends the visual for one dirty code span to
- * `dirtyFacets`, with the peer that claimed it and its hover message.
+ * Returns a function that gives the visual of a dirty facet, with the peer
+ * that claimed it and its hover message.
  */
-export function createDirtyFacetPusher(
-    dirtyFacets: LiveDirtyFacetVisual[],
-    { claims, lines, peerById, selfId, source }: DirtyFacetContext,
-): (
-    slotId: string,
-    facetId: string,
-    kind: DirtyFacetKind,
-    label: string,
-    startOffset: number,
-    endOffset: number,
-    isNewSlot?: boolean,
-) => void {
+export function dirtyFacetVisuals({
+    claims,
+    lines,
+    peers,
+    selfId,
+}: {
+    lines: LineIndex;
+    claims: BufferSlotClaims | undefined;
+    peers: readonly SessionPeer[];
+    selfId: string | null | undefined;
+}): (
+    facet: Omit<DirtySlotFacet, 'facetKey'>,
+    place: FacetPlace,
+) => LiveDirtyFacetVisual {
+    const peerById = new Map(peers.map((p) => [p.id, p]));
+    const rangeOf = ({ end, start }: SourceSpan) =>
+        toMonacoRange({
+            end: lines.positionAt(end),
+            start: lines.positionAt(start),
+        });
     return (
-        slotId: string,
-        facetId: string,
-        kind: DirtyFacetKind,
-        label: string,
-        startOffset: number,
-        endOffset: number,
-        isNewSlot = false,
+        { committedText, facetId, joint, kind, label, slotId, span },
+        { afterLine = null, statement },
     ) => {
-        const clampedStart = Math.max(0, Math.min(startOffset, source.length));
-        const clampedEnd =
-            kind === 'removed' && startOffset === endOffset
-                ? clampedStart
-                : Math.max(
-                      clampedStart,
-                      Math.min(
-                          endOffset > clampedStart
-                              ? endOffset
-                              : clampedStart + 1,
-                          source.length,
-                      ),
-                  );
-        const startPos = lines.positionAt(clampedStart);
-        const endPos = lines.positionAt(clampedEnd);
         const claim = findOwnerClaim(claims, facetId);
         const peer = claim ? peerById.get(claim.peerId) : undefined;
         const isSelf = Boolean(claim && selfId && claim.peerId === selfId);
         const isOrphaned = Boolean(claim && !isSelf && !peer);
         const ownerName = isSelf ? 'you' : (peer?.name ?? null);
+        const isNewSlot = kind === 'added' && facetId === slotId;
         const what = isNewSlot
             ? 'New slot'
             : kind === 'removed'
@@ -98,20 +89,24 @@ export function createDirtyFacetPusher(
               : isNewSlot
                 ? `${what} (unapplied)`
                 : what;
-        dirtyFacets.push({
-            endColumn: endPos.character + 1,
-            endLine: endPos.line + 1,
+        return {
+            ...(afterLine !== null && { afterLine }),
             facetId,
             isOrphaned,
             isSelf,
+            ...(joint && { joint }),
             kind,
             label,
             message,
             ownerName,
             ownerPeerId: claim?.peerId ?? null,
+            playing: committedText,
+            range: rangeOf(span),
             slotId,
-            startColumn: startPos.character + 1,
-            startLine: startPos.line + 1,
-        });
+            statement: statement && {
+                code: statement.code,
+                range: rangeOf(statement.span),
+            },
+        };
     };
 }

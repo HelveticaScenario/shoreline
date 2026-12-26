@@ -25,7 +25,11 @@ import { attachKitLanes, kitSymbols } from './miniNotation/kit';
 import { isSignalGroupLike } from './signalGroups';
 import { signalParamsOf } from './signalParams';
 import { isDx7VoiceRef } from '../../shared/dx7Voice';
-import { captureSourceLocation, runningCallAt } from './captureSourceLocation';
+import {
+    atLine,
+    captureSourceLocation,
+    runningCallAt,
+} from './captureSourceLocation';
 
 /**
  * Key used for internal metadata field storing argument source spans.
@@ -130,11 +134,8 @@ function assertFiniteNumericParams(
     const walk = (value: unknown, path: string): void => {
         if (typeof value === 'number') {
             if (!Number.isFinite(value)) {
-                const loc = sourceLocation
-                    ? ` at line ${sourceLocation.line}`
-                    : '';
                 throw new Error(
-                    `${moduleName}${loc}: parameter \`${path}\` must be a finite number, got ${value}`,
+                    `${moduleName}${atLine(sourceLocation)}: parameter \`${path}\` must be a finite number, got ${value}`,
                 );
             }
             return;
@@ -171,8 +172,7 @@ export function deriveLaneCountChecked(
         const messages = deriveResult.errors
             .map((e: { message: string }) => e.message)
             .join('; ');
-        const loc = sourceLocation ? ` at line ${sourceLocation.line}` : '';
-        throw new Error(`${moduleName}${loc}: ${messages}`);
+        throw new Error(`${moduleName}${atLine(sourceLocation)}: ${messages}`);
     }
     return deriveResult.laneCount;
 }

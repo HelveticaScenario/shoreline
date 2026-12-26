@@ -9,6 +9,7 @@ import {
     globalShortcut,
     ipcMain,
     screen,
+    session,
     shell,
 } from 'electron';
 import type { AudioConfigOptions, CurrentAudioState } from '@modular/core';
@@ -49,6 +50,7 @@ import { readInstallIdentity } from './session/installIdentity';
 import { SessionManager } from './session/sessionManager';
 import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
+    fromSessionRelativePath,
     isSessionUntitledPath,
     normalizeSessionRelPath,
     toSessionRelativePath,
@@ -116,9 +118,10 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
-import { CommittedSlots } from './committedSlots';
+import { PlayedRuns } from './playedRuns';
 import { createSlotRuns } from './slotRuns';
 import { createStandingRunsReader } from './standingRuns';
+import { SubmittedRuns } from './submittedRuns';
 import { PatchRuns } from './dsl/patchRuns';
 import { isQueued } from './patchUpdateRetry';
 import { editedValue, setValue } from '../shared/paramOps';
@@ -132,6 +135,7 @@ import * as path from 'path';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
+import { createHistoryWiring } from './history/historyWiring';
 import { z } from 'zod';
 
 // Enable Node's source-map support so production stack traces (panics, errors)
@@ -724,12 +728,9 @@ function sendDeviceNotice(notice: AudioDeviceNotice, disconnected = false) {
 // The saved config is left alone: it holds the settings asked for, which the
 // next launch opens and a move falls back to where its device allows them.
 setInterval(() => {
-    const polled = pollAudioDevices(synth, appliedPatch, patchRuns);
+    const polled = pollAudioDevices(synth, forgetPlaying, patchRuns);
     if (!polled) {
         return;
-    }
-    if (polled.engineReset) {
-        cvSent.values.clear();
     }
     const notice = audioDeviceNotice(polled.report, polled.stoppedPlayback);
     console.log('Audio devices:', notice.message);
@@ -762,6 +763,39 @@ function startConfigWatcher() {
 
 // Patch reconciliation state (reset when a different file/buffer is evaluated)
 const appliedPatch = new AppliedPatchState();
+
+/** Each patch update submitted to the engine, and what it plays. */
+const submittedRuns = new SubmittedRuns();
+const playedRuns = new PlayedRuns(submittedRuns, synth);
+
+/** Forgets what was sent to the engine, which holds none of it any more. */
+function forgetPlaying(): void {
+    playedRuns.clear(() => {
+        appliedPatch.clear();
+        submittedRuns.clear();
+    });
+    cvSent.values.clear();
+}
+
+/** Each patch's history of what it played. */
+const histories = createHistoryWiring({
+    flushWindowStorage: () => session.defaultSession.flushStorageData(),
+    notifyWindow: (filePath) =>
+        sendToMainWindow(IPC_CHANNELS.HISTORY_ON_CHANGE, filePath),
+    playedRuns,
+    schemas: () => schemas,
+    session: () => sessionManager,
+    sessionFilePath: (relPath) =>
+        fromSessionRelativePath(activeWorkspaceRoot(), relPath),
+    sessionRelPath: (filePath) => sessionRelPath(filePath),
+    transport: () => synth.getTransportState(),
+    untitledDir: path.join(app.getPath('userData'), 'untitled'),
+});
+
+function setWorkspaceRoot(root: string | null): void {
+    currentWorkspaceRoot = root;
+    histories.setWorkspaceRoot(root);
+}
 
 const DEBUG_LOG =
     process.env.MODULAR_DEBUG_LOG === '1' ||
@@ -970,6 +1004,8 @@ registerIPCHandler('GET_SCHEMAS', () => schemas);
 registerIPCHandler('SYPHON_TOGGLE', () => toggleSyphonPublish());
 registerIPCHandler('SYPHON_IS_SUPPORTED', () => SyphonBridge.supported);
 
+histories.registerIpc(registerIPCHandler);
+
 function sendLanguageStatus(status: LanguageStatus) {
     if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC_CHANNELS.LANGUAGE_STATUS, status);
@@ -988,9 +1024,9 @@ const lspSupervisor = new LspSupervisor({
 });
 lspSupervisor.updateSettings(configStore.load().prettier ?? {});
 registerIPCHandler('LANGUAGE_RETRY', () => lspSupervisor.retry());
-registerIPCHandler('LANGUAGE_PATCH_CLOSED', (uri) =>
-    lspSupervisor.forgetRunRecords(uri),
-);
+registerIPCHandler('LANGUAGE_PATCH_CLOSED', (uri) => {
+    lspSupervisor.forgetRunRecords(uri);
+});
 
 // Renderer connects directly to `shoreline-lsp` via a transferred MessagePort.
 ipcMain.on(LANGUAGE_SERVER_CONNECT_CHANNEL, (event, id: string) => {
@@ -1014,9 +1050,6 @@ const MAX_BASELINE_RETRIES = 2;
 
 /** Keeps each signal read into video on one tap slot across patch updates. */
 const videoTapSlots = new VideoTapSlots();
-
-/** The slot snapshots of each patch update submitted to the engine. */
-const committedSlots = new CommittedSlots();
 
 function activeWorkspaceRoot(): string | null {
     if (sessionManager.isConnected()) {
@@ -1116,10 +1149,11 @@ function buildExecutionOptions() {
 }
 
 const {
-    commitPreparedSlotSubprogram,
+    commitPreparedRun,
     discardPreparedSessionPatch,
     prepareSessionPatch,
     prepareSlotRun,
+    startSlotRun,
     tryCommitStagedSessionPatch,
     validatePlaybackCandidate,
     withMixerGates,
@@ -1127,14 +1161,16 @@ const {
     activeWorkspaceRoot,
     appliedPatch,
     buildExecutionOptions,
-    committedSlots,
+    history: histories,
     lspSupervisor,
     maxBaselineRetries: MAX_BASELINE_RETRIES,
+    playedRuns,
     remapOptions: {
         ambiguityMargin: PATCH_REMAP_MARGIN,
         debugLog: DEBUG_LOG ? (message) => console.log(message) : undefined,
         matchThreshold: PATCH_REMAP_THRESHOLD,
     },
+    submittedRuns,
     synth,
     videoTapSlots,
 });
@@ -1149,12 +1185,9 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
         patchRuns.cancel();
         return withMixerGates(stagedCommit);
     }
-    // Taken before compiling: the engine applies every control edit made after
-    // this point over the compiled patch, so a control moved while the patch
-    // compiles keeps its new value.
-    const stamp = synth.beginPatchUpdate();
+    const started = startSlotRun(request);
     try {
-        const result = await patchRuns.run(
+        const run = patchRuns.run(
             isQueued(trigger),
             async (signal) => {
                 if (
@@ -1166,19 +1199,15 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
                         throw new Error('Cancelled');
                     }
                 }
-                return prepareSlotRun(
-                    request,
-                    committedSlots.registryFor(
-                        sourceId,
-                        synth.getTransportState().lastCancelledUpdateId,
-                    ),
-                    stamp,
-                    signal,
-                );
+                return prepareSlotRun(started, signal);
             },
-            (prepared) =>
-                commitPreparedSlotSubprogram(request, stamp, prepared),
+            (prepared) => commitPreparedRun(started, prepared),
         );
+        const patch = request.filePath ?? sourceId;
+        if (patch !== undefined) {
+            histories.recorder.noteStarting(patch, run, sourceId);
+        }
+        const result = await run;
         return result
             ? withMixerGates(result)
             : { cancelled: true, success: false };
@@ -1193,7 +1222,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
 
 registerIPCHandler(
     'DSL_STANDING_RUNS',
-    createStandingRunsReader({ committedSlots, lspSupervisor, synth }),
+    createStandingRunsReader({ lspSupervisor, submittedRuns, synth }),
 );
 
 registerIPCHandler('VIDEO_GET_SHADER', () => getVideoShader());
@@ -1322,9 +1351,9 @@ registerIPCHandler('SYNTH_SET_MODULE_PROFILING_SAMPLE_RATE', (rate: number) => {
 registerIPCHandler('SYNTH_STOP', () => {
     patchRuns.cancel();
     discardPreparedSessionPatch();
+    playedRuns.check();
     synth.stop();
-    appliedPatch.clear();
-    committedSlots.clear();
+    forgetPlaying();
 });
 
 registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
@@ -1334,36 +1363,53 @@ registerIPCHandler('SYNTH_CANCEL_QUEUED_UPDATE', () => {
 
 registerIPCHandler('SYNTH_IS_STOPPED', () => synth.isStopped());
 
-registerIPCHandler('SYNTH_SET_MODULE_PARAM', (moduleId, moduleType, ops) => {
-    // The engine applies this edit again over a patch that is still
-    // compiling. Only the video shader, which is built from that patch's
-    // source, needs the value set again once that patch starts playing.
-    synth.setModuleParam(moduleId, moduleType, ops);
-    const value = editedValue(ops);
-    if (value !== undefined) {
-        patchRuns.change(() => setVideoControl(moduleId, value));
-    }
-});
+registerIPCHandler(
+    'SYNTH_SET_MODULE_PARAM',
+    (sourceId, moduleId, moduleType, ops) => {
+        // A window hears that another buffer's patch took over a moment after
+        // it did, and the two can share module ids.
+        if (!playedRuns.takesEdits(sourceId)) {
+            return;
+        }
+        // The engine applies this edit again over a patch that is still
+        // compiling. Only the video shader, which is built from that patch's
+        // source, needs the value set again once that patch starts playing.
+        synth.setModuleParam(moduleId, moduleType, ops);
+        const value = editedValue(ops);
+        if (value !== undefined) {
+            patchRuns.change(() => setVideoControl(moduleId, value));
+        }
+    },
+);
 
 registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
     synth.setMixerMuteSolo(key, mute, solo),
 );
 
-registerIPCHandler('SYNTH_COMMIT_LIVE_CONTROL', (intent, liveAnchor) => {
-    const { lastAppliedUpdateId, lastCancelledUpdateId } =
-        synth.getTransportState();
-    committedSlots.applyLiveControl(
-        intent,
-        {
-            liveAnchor,
-            style: codeStyleFromPrettier(
-                resolvePrettierOptions(configStore.load().prettier),
-            ),
-        },
-        lastAppliedUpdateId,
-        lastCancelledUpdateId,
-    );
-});
+registerIPCHandler(
+    'SYNTH_COMMIT_LIVE_CONTROL',
+    (sourceId, intent, madeAt, liveAnchor) => {
+        histories.commitLiveControl(intent, () =>
+            playedRuns.revise(() => {
+                const { lastAppliedUpdateId, lastCancelledUpdateId } =
+                    synth.getTransportState();
+                submittedRuns.applyLiveControl(
+                    sourceId,
+                    intent,
+                    {
+                        liveAnchor,
+                        style: codeStyleFromPrettier(
+                            resolvePrettierOptions(configStore.load().prettier),
+                        ),
+                    },
+                    lastAppliedUpdateId,
+                    lastCancelledUpdateId,
+                    madeAt,
+                );
+            }),
+        );
+    },
+);
 
 registerIPCHandler('SYNTH_GET_TRANSPORT_STATE', () =>
     synth.getTransportState(),
@@ -1382,7 +1428,7 @@ registerIPCHandler('SYNTH_IS_AUDIO_THREAD_PANICKED', () =>
 
 registerIPCHandler('SYNTH_RESTART_AUDIO', () => {
     synth.restartAudio();
-    cvSent.values.clear();
+    forgetPlaying();
 });
 
 registerIPCHandler('SYNTH_PANIC_LOG_DIR', () => synth.panicLogDir());
@@ -1430,9 +1476,7 @@ registerIPCHandler(
         // A new sample rate or buffer size starts an empty engine; otherwise
         // the patch plays on with everything already sent to it.
         if (change.engineReset) {
-            appliedPatch.clear();
-            committedSlots.clear();
-            cvSent.values.clear();
+            forgetPlaying();
         }
         const state = synth.getCurrentAudioState();
         const notice = appliedSettingsNotice(
@@ -1639,7 +1683,7 @@ registerIPCHandler('FS_SELECT_WORKSPACE', async () => {
     }
 
     const workspaceRoot = result.filePaths[0];
-    currentWorkspaceRoot = workspaceRoot;
+    setWorkspaceRoot(workspaceRoot);
     console.log('Workspace selected:', workspaceRoot);
     watchWorkspace(workspaceRoot);
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1813,7 +1857,7 @@ registerIPCHandler('FS_READ_FILE', async (relativePath) => {
 registerIPCHandler(
     'FS_WRITE_FILE',
     // @ts-expect-error - async when writing via an active multiplayer session
-    async (relativePath, content, expectedDiskContent) => {
+    async (relativePath, content, expectedDiskContent, untitledId) => {
         const sessionResult = await runInSessionFs(
             [relativePath],
             `Failed to save file: ${relativePath}`,
@@ -1875,14 +1919,25 @@ registerIPCHandler(
                 fs.mkdirSync(dir, { recursive: true });
             }
 
-            // Record the app version that last wrote this patch as an invisible
-            // block at the top of the file (stripped again on read).
+            // Record the app version that last wrote this patch, and the id of
+            // its history, as an invisible block at the top of the file
+            // (stripped again on read).
             const toWrite = isPatchPath(absolutePath)
-                ? stampPatchVersionSource(content, app.getVersion())
+                ? stampPatchVersionSource(
+                      content,
+                      app.getVersion(),
+                      histories.headerId(
+                          absolutePath,
+                          untitledId !== undefined,
+                      ),
+                  )
                 : content;
 
             fs.writeFileSync(absolutePath, toWrite, 'utf-8');
             lastWrittenContent.set(absolutePath, content);
+            if (untitledId !== undefined) {
+                histories.recorder.noteUntitledSaved(untitledId, absolutePath);
+            }
             return { success: true };
         } catch (error) {
             console.error('Error writing file:', error);
@@ -1946,6 +2001,7 @@ registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
         }
 
         moveEntry(oldAbsolutePath, newAbsolutePath);
+        histories.recorder.notePathMoved(oldAbsolutePath, newAbsolutePath);
         return { success: true };
     } catch (error) {
         console.error('Error renaming file:', error);
@@ -2016,6 +2072,7 @@ registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
         }
 
         moveEntry(sourceAbsolutePath, destAbsolutePath);
+        histories.recorder.notePathMoved(sourceAbsolutePath, destAbsolutePath);
         return { success: true };
     } catch (error) {
         console.error('Error moving file:', error);
@@ -2370,7 +2427,7 @@ ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, () => {
     if (!supportsAutoUpdater) {
         return;
     }
-    autoUpdater.quitAndInstall();
+    void flushBeforeQuit().then(() => autoUpdater.quitAndInstall());
 });
 
 /**
@@ -2926,7 +2983,7 @@ const sessionManager = new SessionManager({
             resolvePrettierOptions(configStore.load().prettier),
         ),
     getHostWorkspaceRoot: () => currentWorkspaceRoot,
-    getPlayingPatch: createPlayingPatchReader(synth, committedSlots),
+    getPlayingPatch: createPlayingPatchReader(synth, submittedRuns),
     getSchemas: () => schemas,
     listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
     onClockConfig: (config) => {
@@ -2939,12 +2996,16 @@ const sessionManager = new SessionManager({
             console.warn('Failed to update session clock:', err);
         }
     },
-    onControlApply: (event) => {
+    onControlApply: (event, senderId) => {
+        histories.bridge.onControlApply(event, senderId);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CONTROL_APPLY, event);
     },
     onCursor: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_CURSOR, event);
     },
+    history: histories.bridge.history,
+    onRunStarting: histories.bridge.onRunStarting,
+    onHistoryChanged: histories.bridge.onHistoryChanged,
     onFileSaved: (filePath, content) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_FILE_SAVED, {
             content,
@@ -2955,12 +3016,14 @@ const sessionManager = new SessionManager({
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_DELETED, event);
     },
     onPathRenamed: (event) => {
+        histories.bridge.onPathRenamed(event);
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_RENAMED, event);
     },
     onPlaybackCommand: (command) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PLAYBACK, command);
     },
     onStateChange: (snapshot) => {
+        histories.sessionChanged(snapshot);
         if (snapshot.status === 'connecting') {
             try {
                 synth.enableLink(false);
@@ -2982,9 +3045,13 @@ const sessionManager = new SessionManager({
         await shell.trashItem(absPath);
     },
     validatePlaybackCandidate,
-    writeFileFromEditor: async (absPath, content) => {
+    writeFileFromEditor: async (absPath, content, fresh) => {
         const toWrite = isPatchPath(absPath)
-            ? stampPatchVersionSource(content, app.getVersion())
+            ? stampPatchVersionSource(
+                  content,
+                  app.getVersion(),
+                  histories.headerId(absPath, fresh),
+              )
             : content;
         // Record before writing (under both raw and realpath spellings) so the
         // file watcher firing synchronously on write recognises our own save.
@@ -3024,10 +3091,11 @@ registerIPCHandler('SESSION_CLOSE_FILE', (relativePath) => {
 registerIPCHandler('SESSION_GET_DOC_STATE', (relativePath) =>
     sessionManager.getDocState(relativePath),
 );
-registerIPCHandler('SESSION_APPLY_YJS_UPDATE', (relativePath, update) => {
+registerIPCHandler('SESSION_APPLY_YJS_UPDATE', (relativePath, update, kind) => {
     sessionManager.applyLocalYjsUpdate(
         relativePath,
         update instanceof Uint8Array ? update : new Uint8Array(update),
+        kind,
     );
 });
 registerIPCHandler('SESSION_UPDATE_CURSOR', (cursor) => {
@@ -3042,8 +3110,8 @@ registerIPCHandler('SESSION_COMMIT_CONTROL', (intent) =>
 registerIPCHandler('SESSION_SEND_LIVE_CONTROL', (event) => {
     sessionManager.sendLiveControl(event);
 });
-registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger) =>
-    sessionManager.requestPlaybackRun(bufferPath, trigger),
+registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, accepted) =>
+    sessionManager.requestPlaybackRun(bufferPath, trigger, accepted),
 );
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),
@@ -3065,13 +3133,13 @@ app.on('ready', () => {
 
     // In E2E test mode, use the workspace provided via env var
     if (process.env.E2E_WORKSPACE && fs.existsSync(process.env.E2E_WORKSPACE)) {
-        currentWorkspaceRoot = process.env.E2E_WORKSPACE;
+        setWorkspaceRoot(process.env.E2E_WORKSPACE);
         console.log('E2E workspace:', currentWorkspaceRoot);
     } else {
         // Load last opened folder
         const config = configStore.load();
         if (config.lastOpenedFolder && fs.existsSync(config.lastOpenedFolder)) {
-            currentWorkspaceRoot = config.lastOpenedFolder;
+            setWorkspaceRoot(config.lastOpenedFolder);
             console.log('Restored last opened folder:', currentWorkspaceRoot);
         }
     }
@@ -3114,17 +3182,41 @@ app.on('ready', () => {
     }
 });
 
-let sessionQuitFlushed = false;
+/** Settles once `work` does, or once `ms` pass. */
+const atMost = (work: Promise<unknown>, ms: number): Promise<void> =>
+    Promise.race([
+        work.then(
+            () => {},
+            (error: unknown) => console.warn('Quitting:', error),
+        ),
+        new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    ]);
+
+let quitFlush: Promise<void> | null = null;
+let quitFlushed = false;
+
+/** Leaves the session and writes the histories, once, before the app quits. */
+function flushBeforeQuit(): Promise<void> {
+    quitFlush ??= Promise.all([
+        sessionManager.isActive()
+            ? atMost(sessionManager.leaveSession(), 150)
+            : null,
+        atMost(histories.flush(), 1000),
+    ]).then(() => {
+        quitFlushed = true;
+    });
+    return quitFlush;
+}
+
+// Closing the window asks to quit more than once, so every request made
+// during the flush waits for it.
 app.on('before-quit', (event) => {
-    if (!sessionQuitFlushed && sessionManager.isActive()) {
-        sessionQuitFlushed = true;
-        event.preventDefault();
-        void Promise.race([
-            sessionManager.leaveSession(),
-            new Promise<void>((resolve) => setTimeout(resolve, 150)),
-        ]).finally(() => {
-            app.quit();
-        });
+    if (quitFlushed) {
+        return;
+    }
+    event.preventDefault();
+    if (quitFlush === null) {
+        void flushBeforeQuit().then(() => app.quit());
     }
 });
 

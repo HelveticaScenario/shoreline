@@ -6,6 +6,7 @@ import { buildRunTable, type RunTable } from './runTable';
 import { buildPatchDocumentTree, type PatchDocumentTree } from './slotTree';
 import { loweredSpanToPatch } from './sourceMap';
 import { unrunnableForms } from './unrunnableForms';
+import { validateShorelineAst } from './validator';
 
 /** A patch read to run, with every error that refuses it. */
 export interface PatchAnalysis {
@@ -23,7 +24,7 @@ export function analysePatch(
     const tree = buildPatchDocumentTree(parsed);
     return {
         diagnostics: [
-            ...tree.validation.diagnostics,
+            ...validateShorelineAst(parsed).diagnostics,
             ...runTable.controlErrors,
             ...unrunnableForms(parsed),
         ],

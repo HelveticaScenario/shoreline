@@ -7,7 +7,7 @@
  *  3. Guest slider drag released outside the input still commits to Host.
  *  4. Each edit belongs to its last editor, whose update applies and clears it.
  *  5. Collaborative Undo/Redo (Cmd+Z / Cmd+Shift+Z) across interleaved peer edits.
- *  6. A syntax error refuses only the update of the peer who made it.
+ *  6. Unfinished code refuses only the update of the peer who wrote it.
  *  7. A guest who leaves orphans its edits, and gets them back on rejoining.
  */
 
@@ -168,19 +168,44 @@ async function connect(host: Instance, guest: Instance): Promise<string> {
     return roomCode;
 }
 
-/** Clicks the Monaco view-line containing `lineText`, moves to line end, and types `insertion`. */
+/**
+ * Puts the caret at the end of the first line of code containing `lineText`.
+ * It looks in the code, as a line on screen also shows what still plays.
+ */
+async function caretAtEndOfLine(window: Page, lineText: string): Promise<void> {
+    await expect
+        .poll(
+            () =>
+                window.evaluate((text) => {
+                    const editor = window
+                        .monaco!.editor.getEditors()
+                        .find((each) => each.getDomNode()?.closest('main'));
+                    const model = editor?.getModel();
+                    const at = model
+                        ?.getLinesContent()
+                        .findIndex((line) => line.includes(text));
+                    if (!editor || !model || at === undefined || at < 0) {
+                        return false;
+                    }
+                    const lineNumber = at + 1;
+                    const column = model.getLineMaxColumn(lineNumber);
+                    editor.setPosition({ column, lineNumber });
+                    editor.revealLineInCenterIfOutsideViewport(lineNumber);
+                    editor.focus();
+                    return true;
+                }, lineText),
+            { message: `a line with ${lineText}`, timeout: 5_000 },
+        )
+        .toBe(true);
+}
+
+/** Types `insertion` at the end of the line of code containing `lineText`. */
 async function typeAtEndOfLine(
     window: Page,
     lineText: string,
     insertion: string,
 ): Promise<void> {
-    const line = window
-        .locator('.monaco-editor .view-line')
-        .filter({ hasText: lineText })
-        .first();
-    await expect(line).toBeVisible({ timeout: 5_000 });
-    await line.click();
-    await window.keyboard.press('End');
+    await caretAtEndOfLine(window, lineText);
     await window.keyboard.type(insertion, { delay: 10 });
 }
 
@@ -338,13 +363,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
 
                 // ── 4. Granular semantic claims, in-code dirty/owner outlines, revert auto-unclaim, last-editor-wins, & selective apply ──
                 // Host edits `lead`'s gain (`3.5` -> `4.2`) -> auto-claims `track:lead::track.gain` & shows in-code outline
-                const leadGainLineHost = host.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '.track({ gain: 3.5 })' })
-                    .first();
-                await expect(leadGainLineHost).toBeVisible({ timeout: 5_000 });
-                await leadGainLineHost.click();
-                await host.window.keyboard.press('End');
+                await caretAtEndOfLine(host.window, '.track({ gain: 3.5 })');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.press('ArrowLeft');
@@ -355,34 +374,35 @@ base.describe('Multiplayer 2-instance E2E', () => {
 
                 // Host sees self dirty outline on `4.2`; Guest sees other-peer dirty outline!
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--self').first(),
+                    host.window
+                        .locator('.cdr.shoreline-dirty-span--self')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
                     guest.window
-                        .locator('.shoreline-dirty-span--other')
+                        .locator('.cdr.shoreline-dirty-span--other')
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
                 // Guest edits the same value -> it becomes Guest's on both peers.
-                await guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '.track({ gain: 4.2 })' })
-                    .first()
-                    .click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, '.track({ gain: 4.2 })');
                 for (let i = 0; i < 3; i++) {
                     await guest.window.keyboard.press('ArrowLeft');
                 }
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('3', { delay: 10 });
                 await expect(
-                    guest.window.locator('.shoreline-dirty-span--self').first(),
+                    guest.window
+                        .locator('.cdr.shoreline-dirty-span--self')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--other').first(),
+                    host.window
+                        .locator('.cdr.shoreline-dirty-span--other')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--self'),
+                    host.window.locator('.cdr.shoreline-dirty-span--self'),
                 ).toHaveCount(0);
 
                 // Guest's update applies it and clears its outline on both.
@@ -391,18 +411,13 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 );
                 for (const peer of [host, guest]) {
                     await expect(
-                        peer.window.locator('.shoreline-dirty-span'),
+                        peer.window.locator('.cdr.shoreline-dirty-span'),
                     ).toHaveCount(0, { timeout: 10_000 });
                 }
 
                 // ── 5. Granular multi-peer edits on the SAME track (`kick:`), revert auto-unclaim, last-editor-wins, & selective apply ──
                 // Host edits `kick`'s inline pattern (`x ~ x ~` -> `x ~ x x`)
-                const kickPatLineHost = host.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'kick: $sampler(kickWav,' })
-                    .first();
-                await kickPatLineHost.click();
-                await host.window.keyboard.press('End');
+                await caretAtEndOfLine(host.window, 'kick: $sampler(kickWav,');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.press('Backspace');
@@ -416,41 +431,31 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .toContain('$`x ~ x x`');
 
                 // Guest edits TWO DIFFERENT facets on the SAME `kick` track: mute (`_kick:`) AND `gain: 4` -> `gain: 2.5`!
-                const kickGainLineGuest = guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '.track({ gain: 4 })' })
-                    .first();
-                await kickGainLineGuest.click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, '.track({ gain: 4 })');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('2.5', { delay: 10 });
 
-                const kickLineGuest = guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'kick: $sampler(kickWav,' })
-                    .first();
-                await kickLineGuest.click();
+                await caretAtEndOfLine(guest.window, 'kick: $sampler(kickWav,');
                 await guest.window.keyboard.press('Home');
                 await guest.window.keyboard.type('_', { delay: 10 });
 
                 // Both peers see BOTH self-owned AND other-owned dirty outlines inside `kick:` simultaneously!
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--self').first(),
+                    host.window
+                        .locator('.cdr.shoreline-dirty-span--self')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--other').first(),
+                    host.window
+                        .locator('.cdr.shoreline-dirty-span--other')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
                 // Guest reverts `gain: 2.5` BACK to `4` -> Guest's `gain` facet auto-releases!
-                const kickGainRevertGuest = guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '.track({ gain: 2.5 })' })
-                    .first();
-                await kickGainRevertGuest.click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, '.track({ gain: 2.5 })');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('ArrowLeft');
@@ -460,26 +465,21 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await guest.window.keyboard.type('4', { delay: 10 });
                 // Only the mute is left of Guest's edits.
                 await expect(
-                    guest.window.locator('.shoreline-dirty-span--self'),
+                    guest.window.locator('.cdr.shoreline-dirty-span--self'),
                 ).toHaveCount(1, { timeout: 10_000 });
 
                 // Guest re-edits `gain: 4` -> `gain: 2.5`, then Host edits `_kick:` -> `S_kick:` (last editor wins on `state`!)
-                await kickGainLineGuest.click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, '.track({ gain: 4 })');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('2.5', { delay: 10 });
                 await expect(
-                    guest.window.locator('.shoreline-dirty-span--self'),
+                    guest.window.locator('.cdr.shoreline-dirty-span--self'),
                 ).toHaveCount(2, { timeout: 10_000 });
 
-                const mutedKickHost = host.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '_kick: $sampler(kickWav,' })
-                    .first();
-                await mutedKickHost.click();
+                await caretAtEndOfLine(host.window, '_kick: $sampler(kickWav,');
                 await host.window.keyboard.press('Home');
                 await host.window.keyboard.type('S', { delay: 10 });
                 await expect
@@ -499,17 +499,21 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--self')
+                                .locator('.cdr.shoreline-dirty-span--self')
                                 .count(),
                         { timeout: 10_000 },
                     )
                     .toBe(0);
                 // Guest's `gain: 2.5` MUST still show as dirty & owned by Guest!
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--other').first(),
+                    host.window
+                        .locator('.cdr.shoreline-dirty-span--other')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
-                    guest.window.locator('.shoreline-dirty-span--self').first(),
+                    guest.window
+                        .locator('.cdr.shoreline-dirty-span--self')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
                 // Guest presses Cmd+Enter -> Guest's `gain: 2.5` applies cleanly & all dirty highlights clear!
@@ -520,23 +524,18 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span')
+                                .locator('.cdr.shoreline-dirty-span')
                                 .count(),
                         { timeout: 10_000 },
                     )
                     .toBe(0);
 
                 // ── 5b. Concurrent edits on `keys: $enosc(..., { crossFm:2, fold:8 }).reverb(2)` ──
-                // Includes interleaved mid-syntax-error edit (`crossFm:,` broken by Host while Guest edits `.reverb(2)` -> `.reverb(4)`).
-                const crossFmLineHost = host.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'crossFm:2,' })
-                    .first();
-                await crossFmLineHost.click();
-                await host.window.keyboard.press('End');
+                // Guest edits `.reverb(2)` -> `.reverb(4)` while Host has yet to finish `crossFm`.
+                await caretAtEndOfLine(host.window, 'crossFm:2,');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.press('Backspace');
-                // Wait for broken `crossFm:,` to reach Guest so Guest genuinely edits mid-syntax-error!
+                // Guest edits while the text of `keys:` does not parse.
                 await expect
                     .poll(() =>
                         guest.window.evaluate(() =>
@@ -545,14 +544,8 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toContain('crossFm:,');
 
-                // While `keys:` is syntax-broken, Guest changes `.reverb(2)` -> Backspace -> `4`!
-                const reverbLineGuest = guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '.reverb(2)' })
-                    .first();
-                await expect(reverbLineGuest).toBeVisible({ timeout: 5_000 });
-                await reverbLineGuest.click();
-                await guest.window.keyboard.press('End');
+                // While `keys:` is unfinished, Guest changes `.reverb(2)` -> Backspace -> `4`!
+                await caretAtEndOfLine(guest.window, '.reverb(2)');
                 await guest.window.keyboard.press('ArrowLeft');
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('4', { delay: 10 });
@@ -564,13 +557,8 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toContain('}).reverb(4)');
 
-                // Host now finishes typing `3` in `crossFm:3,` (syntax restored!)
-                const brokenCrossFmHost = host.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'crossFm:,' })
-                    .first();
-                await brokenCrossFmHost.click();
-                await host.window.keyboard.press('End');
+                // Host now finishes typing `3` in `crossFm:3,`
+                await caretAtEndOfLine(host.window, 'crossFm:,');
                 await host.window.keyboard.press('ArrowLeft');
                 await host.window.keyboard.type('3', { delay: 10 });
                 await expect
@@ -586,7 +574,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--self')
+                                .locator('.cdr.shoreline-dirty-span--self')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -595,7 +583,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--other')
+                                .locator('.cdr.shoreline-dirty-span--other')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -604,7 +592,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             guest.window
-                                .locator('.shoreline-dirty-span--self')
+                                .locator('.cdr.shoreline-dirty-span--self')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -613,7 +601,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             guest.window
-                                .locator('.shoreline-dirty-span--other')
+                                .locator('.cdr.shoreline-dirty-span--other')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -627,7 +615,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--self')
+                                .locator('.cdr.shoreline-dirty-span--self')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -636,7 +624,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--other')
+                                .locator('.cdr.shoreline-dirty-span--other')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -645,7 +633,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             guest.window
-                                .locator('.shoreline-dirty-span--self')
+                                .locator('.cdr.shoreline-dirty-span--self')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -659,7 +647,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span')
+                                .locator('.cdr.shoreline-dirty-span')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -667,21 +655,11 @@ base.describe('Multiplayer 2-instance E2E', () => {
 
                 // ── 5c. Structural module add/remove on `keys:` alongside concurrent param edit ──
                 // Host changes `fold:8` -> `fold:5` while Guest appends `.lpf(800)` to `.reverb(4)`!
-                const foldLineHost = host.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'fold:8' })
-                    .first();
-                await foldLineHost.click();
-                await host.window.keyboard.press('End');
+                await caretAtEndOfLine(host.window, 'fold:8');
                 await host.window.keyboard.press('Backspace');
                 await host.window.keyboard.type('5', { delay: 10 });
 
-                const reverb4Guest = guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '.reverb(4)' })
-                    .first();
-                await reverb4Guest.click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, '.reverb(4)');
                 await guest.window.keyboard.type('.lpf(800)', { delay: 10 });
                 await expect
                     .poll(() =>
@@ -696,7 +674,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--self')
+                                .locator('.cdr.shoreline-dirty-span--self')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -705,7 +683,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--other')
+                                .locator('.cdr.shoreline-dirty-span--other')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -719,7 +697,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--self')
+                                .locator('.cdr.shoreline-dirty-span--self')
                                 .count(),
                         { timeout: 10_000 },
                     )
@@ -728,13 +706,13 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span--other')
+                                .locator('.cdr.shoreline-dirty-span--other')
                                 .count(),
                         { timeout: 10_000 },
                     )
                     .toBe(1);
 
-                // Guest applies `.lpf(800)`, then deletes `.lpf(800)` -> removal chip `−lpf` appears!
+                // Guest applies `.lpf(800)`, then deletes `.lpf(800)` -> it shows as a ghost, as it still plays
                 await guest.window.evaluate(() =>
                     window.__TEST_API__!.executePatch(),
                 );
@@ -742,29 +720,24 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-span')
+                                .locator('.cdr.shoreline-dirty-span')
                                 .count(),
                         { timeout: 10_000 },
                     )
                     .toBe(0);
 
-                const lpfLineGuest = guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: '.reverb(4).lpf(800)' })
-                    .first();
-                await lpfLineGuest.click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, '.reverb(4).lpf(800)');
                 for (let i = 0; i < '.lpf(800)'.length; i++) {
                     await guest.window.keyboard.press('Backspace');
                 }
                 await expect(
                     host.window
-                        .locator('.shoreline-dirty-removed--other')
+                        .locator('.shoreline-playing-ghost--other')
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
                     guest.window
-                        .locator('.shoreline-dirty-removed--self')
+                        .locator('.shoreline-playing-ghost--self')
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
 
@@ -776,11 +749,75 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .poll(
                         () =>
                             host.window
-                                .locator('.shoreline-dirty-removed')
+                                .locator('.shoreline-playing-ghost')
                                 .count(),
                         { timeout: 10_000 },
                     )
                     .toBe(0);
+
+                // ── 5d. An edit that a peer edits and undoes is its performer's again ──
+                const dirty = ({ window }: Instance, whose: string) =>
+                    window.locator(`.cdr.shoreline-dirty-span--${whose}`);
+                const sees = async (
+                    instance: Instance,
+                    self: number,
+                    other: number,
+                ) => {
+                    await expect(dirty(instance, 'self')).toHaveCount(self, {
+                        timeout: 10_000,
+                    });
+                    await expect(dirty(instance, 'other')).toHaveCount(other, {
+                        timeout: 10_000,
+                    });
+                };
+                const SCALE = 'const scale = "c3(min)"';
+                await typeAtEndOfLine(
+                    host.window,
+                    SCALE,
+                    '\ndust: $noise().amp(1)',
+                );
+                await sees(host, 1, 0);
+                await sees(guest, 0, 1);
+
+                // Guest comments Host's track out, and Host plays another below it.
+                await caretAtEndOfLine(guest.window, 'dust: $noise().amp(1)');
+                await guest.window.keyboard.press('Home');
+                await guest.window.keyboard.type('// ', { delay: 10 });
+                await sees(host, 0, 0);
+                await typeAtEndOfLine(
+                    host.window,
+                    '// dust: $noise().amp(1)',
+                    '\nmist: $noise().amp(1)',
+                );
+                await sees(host, 1, 0);
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await sees(host, 0, 0);
+
+                // Guest presses Cmd+Z -> the track is Host's, and Host's update plays it.
+                await guest.window.keyboard.press(`${mod}+z`);
+                await sees(host, 1, 0);
+                await sees(guest, 0, 1);
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await sees(host, 0, 0);
+                await sees(guest, 0, 0);
+
+                // Host takes both out again.
+                await caretAtEndOfLine(host.window, 'mist: $noise().amp(1)');
+                for (const line of ['mist', 'dust']) {
+                    for (const _ of `\n${line}: $noise().amp(1)`) {
+                        await host.window.keyboard.press('Backspace');
+                    }
+                }
+                await host.window.evaluate(() =>
+                    window.__TEST_API__!.executePatch(),
+                );
+                await expect(
+                    host.window.locator('.shoreline-playing-ghost'),
+                ).toHaveCount(0, { timeout: 10_000 });
 
                 // ── 6. Collaborative Undo / Redo across interleaved peer edits ──
                 // Scroll both editors back to top before testing lines near the top of `song.sl`.
@@ -789,7 +826,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 // Host types a unique marker at end of `lead:` header line
                 await typeAtEndOfLine(
                     host.window,
-                    'lead: $saw(melody._cv)',
+                    'lead: $saw(melody)',
                     ' /*H*/',
                 );
                 await expect
@@ -815,11 +852,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .toContain('/*G*/');
 
                 // Host presses Cmd+Z -> MUST undo ONLY `/*H*/` and keep `/*G*/` intact!
-                await host.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'lead: $saw(melody._cv)' })
-                    .first()
-                    .click();
+                await caretAtEndOfLine(host.window, 'lead: $saw(melody)');
                 await host.window.keyboard.press(`${mod}+z`);
                 await expect
                     .poll(() =>
@@ -847,7 +880,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 );
                 expect(afterRedo).toContain('/*G*/');
 
-                // ── 7. A syntax error refuses only its author's update ──────
+                // ── 7. Unfinished code refuses only its author's update ─────
                 await typeAtEndOfLine(
                     host.window,
                     'const scale = "c3(min)"',
@@ -868,12 +901,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 );
 
                 // Guest's own edit still lands, and Guest sees no error.
-                const foldLineGuest = guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'fold:5' })
-                    .first();
-                await foldLineGuest.click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, 'fold:5');
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('6', { delay: 10 });
                 await guest.window.evaluate(() =>
@@ -900,16 +928,13 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 ).toBe(true);
 
                 // ── 8. Leaving orphans pending edits; rejoining returns them ──
-                await guest.window
-                    .locator('.monaco-editor .view-line')
-                    .filter({ hasText: 'fold:6' })
-                    .first()
-                    .click();
-                await guest.window.keyboard.press('End');
+                await caretAtEndOfLine(guest.window, 'fold:6');
                 await guest.window.keyboard.press('Backspace');
                 await guest.window.keyboard.type('7', { delay: 10 });
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--other').first(),
+                    host.window
+                        .locator('.cdr.shoreline-dirty-span--other')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await guest.window
                     .getByRole('button', { name: /^Session/ })
@@ -919,11 +944,11 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     .click();
                 await expect(
                     host.window
-                        .locator('.shoreline-dirty-span--orphaned')
+                        .locator('.cdr.shoreline-dirty-span--orphaned')
                         .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--other'),
+                    host.window.locator('.cdr.shoreline-dirty-span--other'),
                 ).toHaveCount(0);
 
                 await joinSession(guest.window, roomCode);
@@ -933,13 +958,17 @@ base.describe('Multiplayer 2-instance E2E', () => {
                 await expect(admitBtn).toBeVisible({ timeout: 25_000 });
                 await admitBtn.click();
                 await expect(
-                    guest.window.locator('.shoreline-dirty-span--self').first(),
+                    guest.window
+                        .locator('.cdr.shoreline-dirty-span--self')
+                        .first(),
                 ).toBeVisible({ timeout: 25_000 });
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--other').first(),
+                    host.window
+                        .locator('.cdr.shoreline-dirty-span--other')
+                        .first(),
                 ).toBeVisible({ timeout: 10_000 });
                 await expect(
-                    host.window.locator('.shoreline-dirty-span--orphaned'),
+                    host.window.locator('.cdr.shoreline-dirty-span--orphaned'),
                 ).toHaveCount(0);
 
                 // ── 9. Shared untitled buffers & synchronized open/close editors ──
@@ -1012,6 +1041,138 @@ base.describe('Multiplayer 2-instance E2E', () => {
     );
 
     base(
+        "a guest reads and stars in the host's history, and restoring into the shared buffer asks first",
+        async () => {
+            const workspaces = ['host', 'guest'].map((tag) =>
+                fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+            );
+            fs.writeFileSync(
+                path.join(workspaces[0], 'song.sl'),
+                "bass: $saw('c2')\n",
+                'utf8',
+            );
+            const [host, guest] = await Promise.all([
+                launchInstance('host', workspaces[0]),
+                launchInstance('guest', workspaces[1]),
+            ]);
+            const play = async ({ window }: Instance, code: string) => {
+                await window.evaluate(async (text) => {
+                    window.__TEST_API__!.setEditorValue(text);
+                    await window.__TEST_API__!.executePatch();
+                }, code);
+            };
+            try {
+                // The guest's own jam, set aside while in the session.
+                await guest.window.evaluate(() =>
+                    window.__TEST_API__!.newUntitledFile(),
+                );
+                await expect(
+                    guest.window.locator('.monaco-editor').first(),
+                ).toBeVisible();
+                await play(guest, "jam: $saw('a2')\n");
+                const updatesOf = ({ window }: Instance, patch: string) =>
+                    window.evaluate(
+                        async (at) =>
+                            (await window.electronAPI.history.get(at))?.rows
+                                .length,
+                        patch,
+                    );
+                const jam = () => updatesOf(guest, 'untitled-1');
+                await expect.poll(jam).toBe(1);
+
+                await connect(host, guest);
+                await play(host, "bass: $saw('c2')\n");
+                // The history has only what was heard, which an update that
+                // the next one replaces as the audio starts never is.
+                const song = path.join(workspaces[0], 'song.sl');
+                await expect
+                    .poll(() => updatesOf(host, song), { timeout: 20_000 })
+                    .toBe(1);
+                await play(host, "bass: $saw('c3')\n");
+                for (const { window } of [host, guest]) {
+                    await window
+                        .getByRole('button', { name: 'History' })
+                        .click();
+                    await expect(window.locator('.history-row')).toHaveCount(
+                        2,
+                        { timeout: 20_000 },
+                    );
+                }
+                await play(guest, "bass: $saw('c3')\nlead: $sine('c5')\n");
+
+                for (const { window } of [host, guest]) {
+                    const rows = window.locator('.history-row');
+                    await expect(rows).toHaveCount(3, { timeout: 20_000 });
+                    await expect(rows.nth(0)).toContainText('+lead');
+                    const names = await rows
+                        .locator('.history-row-by')
+                        .allTextContents();
+                    expect(new Set(names).size).toBe(2);
+                    expect(names[1]).toBe(names[2]);
+                }
+
+                // The guest saves, which stars what plays for everyone.
+                await guest.window.locator('.monaco-editor').first().click();
+                await guest.window.keyboard.press('ControlOrMeta+s');
+                for (const { window } of [host, guest]) {
+                    await expect(
+                        window.locator('.history-row').first(),
+                    ).toHaveAttribute('data-starred', 'true');
+                }
+
+                await guest.window.locator('.history-row').nth(1).click();
+                const preview = guest.window.getByLabel('History preview');
+                await expect(preview).toContainText("bass: $saw('c3')");
+                await expect(
+                    preview.getByRole('button', { name: 'Restore' }),
+                ).toHaveCount(0);
+
+                // The guest's sketch hasn't played; the host may keep it.
+                const sketch =
+                    "bass: $saw('c3')\nlead: $sine('c5')\npad: $sine('e4')\n";
+                const text = ({ window }: Instance) =>
+                    window.evaluate(() =>
+                        window.__TEST_API__!.getEditorValue(),
+                    );
+                await guest.window.keyboard.press('Escape');
+                await expect(preview).toHaveCount(0);
+                await guest.window.evaluate(
+                    (code) => window.__TEST_API__!.setEditorValue(code),
+                    sketch,
+                );
+                await expect.poll(() => text(host)).toBe(sketch);
+                await host.window.locator('.history-row').nth(2).click();
+                const restore = host.window
+                    .getByLabel('History preview')
+                    .getByRole('button', { name: 'Restore' });
+                host.window.once('dialog', (dialog) => dialog.dismiss());
+                await restore.click();
+                expect(await text(host)).toBe(sketch);
+                host.window.once('dialog', (dialog) => dialog.accept());
+                await restore.click();
+                await expect.poll(() => text(guest)).toBe("bass: $saw('c2')\n");
+                expect(
+                    fs.existsSync(path.join(workspaces[1], '.shoreline')),
+                ).toBe(false);
+
+                await guest.window
+                    .getByRole('button', { name: /^Session/ })
+                    .click();
+                await guest.window
+                    .getByRole('button', { name: 'Leave Session' })
+                    .click();
+                await expect.poll(() => text(guest)).toBe("jam: $saw('a2')\n");
+                await expect.poll(jam).toBe(1);
+            } finally {
+                await Promise.all([host.close(), guest.close()]);
+                for (const ws of workspaces) {
+                    fs.rmSync(ws, { force: true, recursive: true });
+                }
+            }
+        },
+    );
+
+    base(
         'a window that reloads while playing keeps its mixer and hears its peers',
         async () => {
             const workspaces = ['host', 'guest'].map((tag) =>
@@ -1043,12 +1204,15 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     (track) => window.__TEST_API__!.toggleVuSolo(track),
                     key,
                 );
-            const barReached = ({ window }: Instance) =>
+            /** How far `peer`'s engine has played, and the last update it applied. */
+            const reached = ({ window }: Instance) =>
                 window.evaluate(async () => {
-                    const { bar, barPhase } =
+                    const { bar, barPhase, lastAppliedUpdateId } =
                         await window.electronAPI.synthesizer.getTransportState();
-                    return bar + barPhase;
+                    return { bar: bar + barPhase, update: lastAppliedUpdateId };
                 });
+            const barReached = async (peer: Instance) =>
+                (await reached(peer)).bar;
             try {
                 await connect(host, guest);
                 await host.window.evaluate(() =>
@@ -1067,7 +1231,9 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     await toggleSolo(other, 'lead');
                     await expect.poll(() => soloed(reloaded)).toEqual(['lead']);
 
-                    const barBefore = await barReached(reloaded);
+                    await expect
+                        .poll(() => barReached(reloaded), { timeout: 30_000 })
+                        .toBeGreaterThan(0);
                     await reloaded.window.reload();
                     await waitForAppReady(reloaded.window);
                     await expect
@@ -1082,13 +1248,114 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     await expect.poll(() => soloed(other)).toEqual([]);
 
                     // The next run goes on from the bar the patch reached.
+                    const before = await reached(reloaded);
                     await reloaded.window.evaluate(() =>
                         window.__TEST_API__!.executePatch(),
                     );
-                    expect(await barReached(reloaded)).toBeGreaterThan(
-                        barBefore,
+                    await expect
+                        .poll(async () => (await reached(reloaded)).update, {
+                            timeout: 30_000,
+                        })
+                        .toBeGreaterThan(before.update);
+                    expect(await barReached(reloaded)).toBeGreaterThanOrEqual(
+                        before.bar,
                     );
                 }
+            } finally {
+                await Promise.all([host.close(), guest.close()]);
+                for (const ws of workspaces) {
+                    fs.rmSync(ws, { force: true, recursive: true });
+                }
+            }
+        },
+    );
+
+    base(
+        'an update offers the edits it needs, and waits for no broken code',
+        async () => {
+            const workspaces = ['host', 'guest'].map((tag) =>
+                fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+            );
+            fs.writeFileSync(
+                path.join(workspaces[0], 'song.sl'),
+                [
+                    'const level = 3',
+                    "bass: $saw('c2').track({ gain: level })",
+                    "lead: $saw('c3').track({ gain: 1 + 2 })",
+                    '',
+                ].join('\n'),
+                'utf8',
+            );
+            const [host, guest] = await Promise.all([
+                launchInstance('host', workspaces[0]),
+                launchInstance('guest', workspaces[1]),
+            ]);
+            const textOf = ({ window }: Instance) =>
+                window.evaluate(() => window.__TEST_API__!.getEditorValue());
+            const update = ({ window }: Instance) =>
+                window.evaluate(() => window.__TEST_API__!.executePatch());
+            const played = ({ window }: Instance) =>
+                window.evaluate(() =>
+                    JSON.stringify(window.__TEST_API__!.getLastPatchResult()),
+                );
+            const press = async (
+                peer: Instance,
+                key: string,
+                times: number,
+            ) => {
+                for (let i = 0; i < times; i += 1) {
+                    await peer.window.keyboard.press(key);
+                }
+            };
+            try {
+                await connect(host, guest);
+                await update(host);
+
+                // Guest adds a const, and Host uses it.
+                await typeAtEndOfLine(
+                    guest.window,
+                    'const level = 3',
+                    '\nconst cutoff = 400',
+                );
+                await expect
+                    .poll(() => textOf(host))
+                    .toContain('const cutoff = 400');
+                await caretAtEndOfLine(host.window, "bass: $saw('c2')");
+                await press(
+                    host,
+                    'ArrowLeft',
+                    '.track({ gain: level })'.length,
+                );
+                await host.window.keyboard.type('.lpf(cutoff)', { delay: 10 });
+                await expect
+                    .poll(() => textOf(guest))
+                    .toContain("$saw('c2').lpf(cutoff).track");
+
+                // Guest leaves code elsewhere that cannot be read.
+                await caretAtEndOfLine(guest.window, 'gain: 1 + 2');
+                await press(guest, 'ArrowLeft', ' 2 })'.length);
+                await guest.window.keyboard.press('Backspace');
+                await expect.poll(() => textOf(host)).toContain('gain: 1  2 }');
+
+                // Host's update needs only the const, so it is offered.
+                await update(host);
+                const error = host.window.locator('.error-display');
+                await expect(error).toContainText('cutoff');
+                await host.window
+                    .getByRole('button', { name: 'Update with those edits' })
+                    .click();
+                await expect(error).toHaveCount(0);
+                await expect.poll(() => played(host)).toContain('$lpf');
+                await expect(
+                    host.window.locator('.cdr.shoreline-dirty-span--self'),
+                ).toHaveCount(0);
+
+                // What Guest typed is still there, and is theirs once it reads.
+                expect(await textOf(host)).toContain('gain: 1  2 }');
+                await guest.window.keyboard.type('*');
+                await expect(
+                    host.window.locator('.cdr.shoreline-dirty-span--other'),
+                ).toHaveCount(1);
             } finally {
                 await Promise.all([host.close(), guest.close()]);
                 for (const ws of workspaces) {

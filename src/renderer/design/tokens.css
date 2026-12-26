@@ -16,6 +16,8 @@
     --text-base: 14px;
     --text-lg: 16px;
     --text-xl: 20px;
+    /* A note within code, whose size the user sets. */
+    --text-inline: 0.85em;
     --leading-none: 1;
     --leading-tight: 1.25;
     --leading-normal: 1.5;
@@ -88,6 +90,11 @@
     --session-accent: #6cb6ff;
     --session-warning: #f0a45d;
     --session-orphaned: #b48ead;
+    /* The code that plays until an edit does */
+    --session-ghost-self: #5792cc;
+    --session-ghost-other: #bd824b;
+    --session-ghost-orphaned: #a3819d;
+    --session-ghost-unclaimed: #8a8a8a;
 
     /* Semantic tints (OKLCH perceptual mixes for soft surfaces & borders) */
     --tint-accent-bg: color-mix(
@@ -260,6 +267,7 @@
     --shadow-glow-accent: 0 0 4px var(--accent-primary);
 
     /* Z-index layers */
+    --z-editor-cover: 10;
     --z-sash: 20;
     --z-popover: 1000;
     --z-toast: 1500;

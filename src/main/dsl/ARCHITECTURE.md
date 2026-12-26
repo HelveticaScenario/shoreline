@@ -5,7 +5,7 @@ text compiled, runs the result as JavaScript, and collects a **patch graph**:
 plain data listing modules, their parameters and the cables between them. It then
 matches that graph to the one playing and hands it to the engine.
 
-**Covers:** `src/main/dsl/`, `src/main/appliedPatchState.ts`, `src/main/bufferSwitch.ts`, `src/main/committedSlots.ts`, `src/main/enginePlacement.ts`, `src/main/executeResult.ts`, `src/main/patchSimilarityRemap.ts`, `src/main/patchSubmission.ts`, `src/main/patchUpdateRetry.ts`, `src/main/playbackCandidateValidation.ts`, `src/main/playingPatch.ts`, `src/main/runActivity.ts`, `src/main/sessionPatchStaging.ts`, `src/main/slotRunCommit.ts`, `src/main/slotRunExecution.ts`, `src/main/slotRunHost.ts`, `src/main/slotRuns.ts`, `src/main/standingRuns.ts`
+**Covers:** `src/main/dsl/`, `src/main/appliedPatchState.ts`, `src/main/bufferSwitch.ts`, `src/main/enginePlacement.ts`, `src/main/executeResult.ts`, `src/main/patchSimilarityRemap.ts`, `src/main/patchSubmission.ts`, `src/main/patchUpdateRetry.ts`, `src/main/playbackCandidateValidation.ts`, `src/main/playingPatch.ts`, `src/main/runActivity.ts`, `src/main/sessionPatchStaging.ts`, `src/main/slotRunCommit.ts`, `src/main/slotRunExecution.ts`, `src/main/slotRunHost.ts`, `src/main/slotRuns.ts`, `src/main/standingRuns.ts`, `src/main/submittedRuns.ts`
 
 Four neighbours have their own page: [the language](../../lang/ARCHITECTURE.md)
 (parsing, lowering, slots), [patterns](../../../crates/modular_pattern/ARCHITECTURE.md)
@@ -21,7 +21,7 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
    applied over the new patch, so it must come before the compile.
 2. **Decode.** Samples, drawings and video sound the text names load on worker
    threads (`src/main/slotRunExecution.ts`).
-3. **Check and compile.** `slotExecutor.ts` has `@shoreline/lang` check and lower
+3. **Check and compile.** `patchExecution.ts` has `@shoreline/lang` check and lower
    the patch. The language server strips the types
    (`src/main/languageService/compileRequests.ts`).
 4. **Run.** `executor.ts` runs the JavaScript and builds the graph.
@@ -36,6 +36,9 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
 
 `patchRuns.ts` lets one run wait at a time. A newer run, a stop or a change of
 workspace ends the waiting one.
+
+An error or a refusal in any of these leaves what plays as it is: a patch is updated
+as a whole or not at all.
 
 In a session, the host first checks a run without playing it
 (`src/main/playbackCandidateValidation.ts`). Every computer then does steps 1 to 7,
@@ -93,8 +96,10 @@ and panels beside their code. It also finds the call's literals in the run table
 Their spans travel in the module's parameters, so that notes can light up as they
 play.
 
-A session run plays merged text that may differ from the text in the editor, so
-`slots/locationRemap.ts` moves every location onto what the editor holds.
+A session run plays merged text that may differ from the text in the editor.
+`slots/locationRemap.ts` keeps every location as it ran and moves it onto the text
+the editor holds, each time that is asked for. An error names the editor's line
+from the start (`slots/errorPlaces.ts`), so nothing rewrites a finished message.
 
 ## Tracks, buses and groups
 
@@ -119,7 +124,9 @@ output channels → $setEndOfChainCb → main gain → ROOT_OUTPUT
 `$slider`, `$btn` and `$toggleBtn` (`controls.ts`) each make a module whose ID comes
 from the control's label and group. A move reaches a patch in two ways:
 
-- The engine rebuilds that one module, with no run.
+- The engine rebuilds that one module, with no run. The move names the buffer whose
+  control it is, and main drops it once another buffer's patch plays, as that patch
+  can have a control of the same name.
 - The renderer rewrites a slider's or toggle's literal in the text, so the next run
   starts from the new value.
 
@@ -128,15 +135,21 @@ whose group the text does not show.
 
 ## What is remembered about the playing patch
 
-Main keeps the last few updates it sent. Some may be waiting or cancelled, so the
-IDs the engine reports decide which is playing.
+Main keeps the update that plays and those it sent since. Some may be waiting or
+cancelled, so the IDs the engine reports decide which is playing.
 
-| Record                          | Holds                                                 | Used for                                                                                                                                              |
-| ------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main/appliedPatchState.ts` | The graph and its buffer                              | Matching modules; noticing a change of buffer                                                                                                         |
-| `src/main/committedSlots.ts`    | The run's result, and its text statement by statement | Telling which statements a run changed; hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
+| Record                          | Holds                          | Used for                                                                                                      |
+| ------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `src/main/appliedPatchState.ts` | The graph and its buffer       | Matching modules; noticing a change of buffer                                                                 |
+| `src/main/submittedRuns.ts`     | The run's result, and its text | Hosting what plays (`src/main/playingPatch.ts`); showing it in a reloaded window (`src/main/standingRuns.ts`) |
 
-Control moves are written into the committed text too, so it says what is heard.
+Control moves are written into that text too (`src/shared/playingControls.ts`), so it
+says what is heard. So are those made while a run compiles, or while a session's
+patch waits for its run, which the engine applies over the patch, unless the run
+switches buffers. The renderer cannot know which moves a session's patch took, so the
+result of its run says what it plays. Whoever records a run, writes a move into one
+or clears them does it through `src/main/playedRuns.ts`, which tells
+[history](../history/ARCHITECTURE.md) when what plays changes.
 
 ## The editor's type library
 
@@ -156,7 +169,8 @@ buses are written by hand in `libGen/`, so a new method on a class in
   another realm, so the test fails. Use `Array.isArray`, or `isPlainObject` from
   `plainObject.ts`.
 - **Give every new record with a location to `slots/locationRemap.ts`.** Otherwise it
-  points at the wrong code in a session.
+  points at the wrong code in a session. An error message gets its line from
+  `lineSuffix` or `atLine` (`captureSourceLocation.ts`) for the same reason.
 - **Add modules through `buildModule`.** It removes the module if the call throws,
   since a patch may catch the error and play on.
 - **A module's name and a collection's method cannot clash.** List a new method in

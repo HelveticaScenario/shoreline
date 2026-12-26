@@ -1,0 +1,111 @@
+/* The flash's color animates on the editor root, not on the decoration:
+   Monaco rebuilds decoration elements whenever it redraws a line, which would
+   restart an animation placed on them. */
+@property --shoreline-slot-flash {
+    syntax: '<color>';
+    inherits: true;
+    initial-value: transparent;
+}
+
+.shoreline-slot-flash {
+    animation: shoreline-slot-flash var(--shoreline-slot-flash-duration) linear
+        forwards;
+}
+
+@keyframes shoreline-slot-flash {
+    0%,
+    30% {
+        --shoreline-slot-flash: var(--tint-slot-flash);
+        animation-timing-function: ease-in-out;
+    }
+    100% {
+        --shoreline-slot-flash: transparent;
+    }
+}
+
+.shoreline-slot-diff-updated {
+    background-color: var(--shoreline-slot-flash);
+}
+
+.shoreline-dirty-span {
+    box-sizing: border-box;
+    border: 1px solid var(--dirty-line);
+    background-color: var(--dirty-fill);
+    border-radius: var(--radius-md);
+}
+
+/* The outline of an edit is open at its end, where that of its ghost goes on. */
+.shoreline-dirty-span--joined {
+    border-right: none;
+    border-bottom-right-radius: 0;
+    border-top-right-radius: 0;
+}
+
+.shoreline-dirty-span--self,
+.shoreline-playing-ghost--self {
+    --dirty-fill: var(--tint-dirty-self-bg);
+    --dirty-line: var(--tint-dirty-self-border);
+    --dirty-ghost: var(--session-ghost-self);
+}
+
+.shoreline-dirty-span--other,
+.shoreline-playing-ghost--other {
+    --dirty-fill: var(--tint-dirty-other-bg);
+    --dirty-line: var(--tint-dirty-other-border);
+    --dirty-ghost: var(--session-ghost-other);
+}
+
+.shoreline-dirty-span--orphaned,
+.shoreline-playing-ghost--orphaned {
+    --dirty-fill: var(--tint-dirty-orphaned-bg);
+    --dirty-line: var(--tint-dirty-orphaned-border);
+    --dirty-ghost: var(--session-ghost-orphaned);
+}
+
+.shoreline-dirty-span--unclaimed,
+.shoreline-playing-ghost--unclaimed {
+    --dirty-fill: var(--tint-dirty-unclaimed-bg);
+    --dirty-line: var(--tint-dirty-unclaimed-border);
+    --dirty-ghost: var(--session-ghost-unclaimed);
+}
+
+/* The editor's own token color is as specific as one class. */
+.monaco-editor .shoreline-playing-ghost {
+    color: var(--dirty-ghost);
+    font-size: var(--text-inline);
+    font-style: italic;
+}
+
+/* As tall as its line, as the outline of the edit before it is. */
+.monaco-editor .shoreline-playing-ghost--replaced {
+    display: inline-block;
+    /* Its borders take up the other 2px. */
+    line-height: calc(1lh - 2px);
+    padding-right: var(--space-1);
+    vertical-align: top;
+}
+
+/* Laps over the outline by a pixel, since the editor rounds where that ends.
+   The solid ground keeps the two from adding up there. */
+.monaco-editor .shoreline-playing-ghost--joined {
+    margin-left: -1px;
+    padding-left: 1px;
+    border-left: none;
+    background-color: var(--bg-primary);
+    background-image: linear-gradient(var(--dirty-fill), var(--dirty-fill));
+    background-origin: border-box;
+    border-bottom-left-radius: 0;
+    border-top-left-radius: 0;
+}
+
+/* Struck through only where nothing replaces it, and flush, to read as part of
+   the line it was in. */
+.monaco-editor .shoreline-playing-ghost--removed {
+    text-decoration: line-through;
+}
+
+/* Over the text, so that its title shows. */
+.monaco-editor .shoreline-removed-line {
+    white-space: pre;
+    z-index: 1;
+}

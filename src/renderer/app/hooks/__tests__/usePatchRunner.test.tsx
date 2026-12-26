@@ -35,6 +35,7 @@ import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
 import type { EqPanelController } from '../../../eq/eqPanelController';
 import type { KeyframesPanelController } from '../../../keyframes/keyframesPanelController';
 import { MixerController } from '../../../mixer/MixerController';
+import type { EditorBuffer } from '../../../types/editor';
 import {
     clearSlotRunState,
     getSlotRunState,
@@ -60,6 +61,7 @@ const PLAYED = {
 const QUEUED = 7;
 
 const errors = {
+    action: null,
     clear: vi.fn(),
     error: null,
     fail: vi.fn(),
@@ -77,20 +79,42 @@ const panel = {
 /** The mixer of the runner `mountRunner` last mounted. */
 let mixer: MixerController;
 
-/** A mounted runner, whose fields follow each render. */
-function mountRunner(getCode = () => 'kick: $saw(1)') {
-    const runner = {} as ReturnType<typeof usePatchRunner>;
+/** The buffer `song`, saved at `filePath`. */
+const savedAt = (filePath: string): EditorBuffer => ({
+    content: 'kick: $saw(1)',
+    dirty: false,
+    filePath,
+    id: 'song',
+    kind: 'file',
+    savedContent: 'kick: $saw(1)',
+});
+
+/**
+ * A mounted runner over `buffers`, whose fields follow each render.
+ * `setBuffers` renders it over others.
+ */
+function mountRunner(
+    getCode = () => 'kick: $saw(1)',
+    buffers: EditorBuffer[] = [],
+) {
+    const runner = {
+        setBuffers: (next: EditorBuffer[]) => {
+            mount(createElement(Runner, { open: next }));
+        },
+    } as ReturnType<typeof usePatchRunner> & {
+        setBuffers: (next: EditorBuffer[]) => void;
+    };
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
         setModuleParam: () => Promise.resolve(),
     });
-    function Runner() {
+    function Runner({ open }: { open: EditorBuffer[] }) {
         Object.assign(
             runner,
             usePatchRunner({
                 activeBufferId: 'song.sl',
                 activeSourceId: 'song',
-                buffers: [],
+                buffers: open,
                 eqController: panel as unknown as EqPanelController,
                 errors,
                 getCode,
@@ -101,7 +125,7 @@ function mountRunner(getCode = () => 'kick: $saw(1)') {
         );
         return null;
     }
-    mount(createElement(Runner));
+    runner.setBuffers(buffers);
     return runner;
 }
 
@@ -157,6 +181,47 @@ describe('a run', () => {
             expect.objectContaining({ source: 'kick: $saw(2)' }),
         );
     });
+
+    test('names the patch file it runs, for its history', async () => {
+        const song = realTextModel('kick: $saw(1)', PATCH);
+        editorNow.current = { getModel: () => song.model };
+        const runner = mountRunner(undefined, [savedAt('song.sl')]);
+        electronAPI.executeDSL.mockResolvedValue({
+            cancelled: true,
+            success: false,
+        });
+        await act(() => runner.submit());
+        expect(electronAPI.executeDSL).toHaveBeenCalledWith(
+            expect.objectContaining({ filePath: 'song.sl', sourceId: 'song' }),
+        );
+    });
+
+    test.each(['Immediate', 'NextBar'] as const)(
+        'plays from the path its buffer was saved to while it compiled (%s)',
+        async (trigger) => {
+            clearSlotRunState();
+            let played!: (result: DSLExecuteResult) => void;
+            electronAPI.executeDSL.mockReturnValue(
+                new Promise((resolve) => {
+                    played = resolve;
+                }),
+            );
+            const runner = mountRunner(undefined, [savedAt('song.sl')]);
+            let submitted!: Promise<void>;
+            act(() => {
+                submitted = runner.submit(trigger);
+            });
+            runner.setBuffers([savedAt('album/song.sl')]);
+            await act(async () => {
+                played(PLAYED);
+                await submitted;
+            });
+            await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+            expect(getSlotRunState().bufferId).toBe('album/song.sl');
+            expect(runner.runningBufferId).toBe('album/song.sl');
+            expect(runner.shownBufferId).toBe('album/song.sl');
+        },
+    );
 
     test('tells Main once when its model closes, however often it ran', async () => {
         const { runner, song } = opened();
@@ -225,6 +290,7 @@ describe('a run in a session', () => {
         expect(electronAPI.session.playbackRun).toHaveBeenCalledWith(
             'song.sl',
             'NextBar',
+            [],
         );
         expect(electronAPI.executeDSL).not.toHaveBeenCalled();
     });
@@ -248,6 +314,43 @@ describe('a run in a session', () => {
         await act(() => runner.submit());
         expect(errors.fail).toHaveBeenCalledWith(
             'Asset sync failed for Guest: disk full',
+        );
+    });
+});
+
+describe("a run that needs others' edits", () => {
+    const edits = [{ peerId: 'gone', statement: 'cutoff' }];
+    const needs = (isUnfinished: boolean) => ({
+        edits,
+        isUnfinished,
+        kind: 'needs',
+    });
+
+    test('says so and offers to bring them in', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        const { playbackRun } = electronAPI.session;
+        playbackRun.mockResolvedValue(needs(false));
+        await act(() => runner.submit('NextBar'));
+        const [message, action] = errors.fail.mock.calls[0];
+        expect(message).toContain('`cutoff`');
+        playbackRun.mockResolvedValue({ kind: 'run' });
+        await act(async () => action.run());
+        expect(playbackRun).toHaveBeenLastCalledWith(
+            'song.sl',
+            'NextBar',
+            edits,
+        );
+    });
+
+    test('offers nothing while those are unfinished', async () => {
+        inSession.current = true;
+        const runner = mountRunner();
+        electronAPI.session.playbackRun.mockResolvedValue(needs(true));
+        await act(() => runner.submit());
+        expect(errors.fail).toHaveBeenCalledWith(
+            expect.stringContaining('not finished'),
+            undefined,
         );
     });
 });
@@ -290,15 +393,7 @@ describe('a run queued for the next bar', () => {
         const level = (value: number) =>
             `kick: $saw(1).gain($slider('level', ${value}, 0, 5))`;
         const runner = mountRunner(() => level(1));
-        electronAPI.executeDSL.mockResolvedValue({
-            ...PLAYED,
-            slotDiff: {
-                addedSlots: ['track:kick'],
-                removedSlots: [],
-                unchangedSlots: [],
-                updatedSlots: [],
-            },
-        });
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
         await act(() => runner.submit());
         await act(() => runner.submit('NextBar'));
         syncCommittedControlIntent('song.sl', {
@@ -309,9 +404,15 @@ describe('a run queued for the next bar', () => {
             value: 3,
         });
         await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
-        expect(getSlotRunState().committedSources.get('track:kick')).toBe(
-            level(3),
-        );
+        expect(getSlotRunState().source).toBe(level(3));
+    });
+
+    test('plays the controls that Main says moved before it was sent', async () => {
+        const runner = mountRunner();
+        const source = 'kick: $saw(2)';
+        electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, source });
+        await act(() => runner.submit());
+        expect(getSlotRunState().source).toBe(source);
     });
 
     test("keeps the mixer's edits on the playing patch's buffer until it applies", async () => {
@@ -477,7 +578,6 @@ describe('a patch playing before the window loaded', () => {
             standing({
                 ...MIXED,
                 appliedPatch: { vuMeters: [solo] },
-                slotDiff: { addedSlots: ['kick'], updatedSlots: [] },
             } as unknown as DSLExecuteResult),
         ]);
         await act(() => runner.pickUp([SONG]));

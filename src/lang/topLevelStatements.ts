@@ -2,13 +2,11 @@ import {
     isIdentifier,
     type CallExpression,
     type Expression,
-    type ExpressionStatement,
     type Identifier,
     type ShorelineNode,
     type VariableDeclaration,
 } from './ast';
 import { unwrapAssertions } from './nodeQueries';
-import type { ScopeIndex } from './scope';
 
 /** A valid top-level `const name = expr` binding. */
 export interface TopLevelConstBinding {
@@ -45,23 +43,21 @@ export function topLevelConstBinding(
     };
 }
 
-/** A top-level call to a global function or global method. */
+/** A top-level call of a `$` function, or of a method of one or of `console`. */
 export interface TopLevelGlobalCall {
-    statement: ExpressionStatement;
     call: CallExpression;
     calleeName: string;
 }
 
 /**
- * Matches a top-level call to a global function or global object method
- * (e.g. `$setTempo(120)`, `$setMainGain(5)`, `console.log(...)`). A chain
- * on a call's result (`$saw('c').scope()`) is a general statement.
- * Runtime lowering wraps it in `__sl_in(calleeName, ...)` so any nested modules
- * created inside the call receive deterministic binding-scoped IDs.
+ * Matches a top-level call by the name it is written with (`$setTempo(120)`,
+ * `console.log(...)`), whoever declares it. A chain on a call's result
+ * (`$saw('c').scope()`) is a general statement. Runtime lowering wraps the call
+ * in `__sl_in(calleeName, ...)` so any nested modules created inside it receive
+ * deterministic binding-scoped IDs.
  */
 export function topLevelGlobalCall(
     node: ShorelineNode,
-    scopes: ScopeIndex,
 ): TopLevelGlobalCall | null {
     if (
         node.type !== 'ExpressionStatement' ||
@@ -82,15 +78,10 @@ export function topLevelGlobalCall(
     }
     if (
         !isIdentifier(cur) ||
-        scopes.resolve(cur) !== null ||
         (!cur.name.startsWith('$') && cur.name !== 'console')
     ) {
         return null;
     }
     parts.unshift(cur.name);
-    return {
-        call,
-        calleeName: parts.join('.'),
-        statement: node,
-    };
+    return { call, calleeName: parts.join('.') };
 }

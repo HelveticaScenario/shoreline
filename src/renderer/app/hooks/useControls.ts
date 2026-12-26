@@ -10,7 +10,6 @@ import {
 } from '@shoreline/lang';
 import { sliderControlLockId } from '../../../shared/controlLockIds';
 import { setValue } from '../../../shared/paramOps';
-import electronAPI from '../../electronAPI';
 import type { ChangePhase } from '../../inlinePanel/gestures';
 import { applyButtonChange, applyGroupCollapse } from '../buttonChange';
 import { bindControls } from '../controlBinding';
@@ -18,6 +17,7 @@ import { EditGesture, gestureOn } from '../editGesture';
 import { followControls } from '../followControls';
 import { applySliderChange } from '../sliderChange';
 import type { RunningPatchUi } from '../patchUi';
+import { setPlayingModuleParam } from '../playingModuleParam';
 import { syncCommittedControlIntent } from '../slotRunState';
 import {
     commitSessionControl,
@@ -148,6 +148,7 @@ export function useControlViews(
  */
 export function useControlActions({
     views,
+    controlAnchors,
     editorInstance,
     codeStyle,
     onUse,
@@ -155,6 +156,8 @@ export function useControlActions({
     setButtonValue,
 }: {
     views: ReturnType<typeof useControlViews>['views'];
+    /** The running patch's anchors, which each patch shown brings its own of. */
+    controlAnchors: RunningPatchUi['controlAnchors'];
     editorInstance: editor.IStandaloneCodeEditor | null;
     /** How generated code is laid out. */
     codeStyle: CodeStyle;
@@ -179,11 +182,7 @@ export function useControlActions({
             return;
         }
         sessionGateHold.current = null;
-        void electronAPI.synthesizer.setModuleParam(
-            held.moduleId,
-            '$signal',
-            setValue(0),
-        );
+        void setPlayingModuleParam(held.moduleId, '$signal', setValue(0));
         setButtonValue(held.moduleId, false);
         if (held.bufferPath) {
             sendSessionLiveControl({
@@ -340,7 +339,7 @@ export function useControlActions({
                       newValue,
                       slider.moduleId,
                       dragOf(slider),
-                      electronAPI.synthesizer.setModuleParam,
+                      setPlayingModuleParam,
                   );
             const isLive = slider.moduleId !== null;
             if (slider.moduleId !== null) {
@@ -376,6 +375,19 @@ export function useControlActions({
         }
     };
 
+    /** Gives a patch that lands under a slider held still the slider's value. */
+    const onPatchShown = useEffectEvent(() => {
+        const held = drags.held;
+        const slider = views.sliders.find(
+            ({ group, label }) =>
+                sliderControlLockId(group, label) === held?.controlId,
+        );
+        if (held && slider && slider.moduleId !== null) {
+            changeSlider(slider.callStart, held.value, 'move');
+        }
+    });
+    useEffect(() => onPatchShown(), [controlAnchors]);
+
     const changeButton = (callStart: number, pressed: boolean) => {
         const button = views.buttons.find((b) => b.callStart === callStart);
         if (!button) {
@@ -395,7 +407,7 @@ export function useControlActions({
             pressed,
             button.moduleId,
             edit,
-            electronAPI.synthesizer.setModuleParam,
+            setPlayingModuleParam,
         );
         edit?.end();
         const isLive = button.moduleId !== null;
@@ -426,6 +438,7 @@ export function useControlActions({
             if (button.mode === 'toggle') {
                 void commitSessionControl({
                     bufferPath,
+                    codeOnly: !isLive || undefined,
                     group: button.group,
                     kind: 'button',
                     label: button.label,

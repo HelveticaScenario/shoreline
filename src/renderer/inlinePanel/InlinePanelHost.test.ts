@@ -16,12 +16,13 @@ class TestHost extends InlinePanelHost<Panel> {
 
     constructor(
         getModuleParams: (ids: string[]) => Promise<Record<string, object>>,
+        setModuleParam = (_sourceId: string | null) => Promise.resolve(),
     ) {
         super(
             {
                 getModuleParams,
                 getModuleStates: () => Promise.resolve({}),
-                setModuleParam: () => Promise.resolve(),
+                setModuleParam,
             },
             {
                 defsOf: () => [],
@@ -77,10 +78,11 @@ class TestHost extends InlinePanelHost<Panel> {
 }
 
 /** The setup of a run with one panel, on module `moduleId`, whose ids
- *  `moduleIdRemap` renames from the run before. */
+ *  `moduleIdRemap` renames from the run before, in buffer `sourceId`. */
 function setupOf(
     moduleId = 'm',
     moduleIdRemap: Record<string, string> = {},
+    sourceId: string | null = null,
 ): PanelSetup<Panel> {
     return {
         decorations: {
@@ -90,6 +92,7 @@ function setupOf(
         model: null,
         moduleIdRemap,
         params: new Map([[moduleId, { value: 0 }]]),
+        sourceId,
     };
 }
 
@@ -120,6 +123,23 @@ describe('InlinePanelHost commit', () => {
         answers[2]({ m: { value: 6 } });
         await committed;
         expect(host.panelValue()).toBe(6);
+    });
+
+    it("sends an edit left pending to the buffer its own patch was run from, not the next one's", async () => {
+        const { answers, read } = reads();
+        const setModuleParam = vi.fn(() => Promise.resolve());
+        const host = new TestHost(read, setModuleParam);
+        const first = host.commit(setupOf('m', {}, 'a'));
+        answers[0]({ m: { value: 0 } });
+        await first;
+        host.edit(6);
+        void host.commit(setupOf('m', {}, 'b'));
+        expect(setModuleParam).toHaveBeenCalledExactlyOnceWith(
+            'a',
+            'm',
+            '$signal',
+            [],
+        );
     });
 
     it('drops the anchors of a commit a newer one supersedes', async () => {

@@ -50,6 +50,14 @@ export interface RemoteCursorState {
     selectionEndRelPos?: number[];
 }
 
+/**
+ * What made an edit: typing, a control that wrote its value in the text, or
+ * undoing or redoing what was typed.
+ */
+export const EDIT_KINDS = ['typing', 'control', 'undo'] as const;
+
+export type EditKind = (typeof EDIT_KINDS)[number];
+
 export interface SessionPeer {
     id: string;
     name: string;
@@ -117,10 +125,24 @@ export type SessionPlaybackCommand =
 /**
  * What a run request settles to: the command every peer applies, or
  * `cancelled` when a newer run, a stop or a cancelled asset sync superseded
- * it. A cancelled run is not a failure; a failure rejects.
+ * it. A cancelled run is not a failure; a failure rejects. `needs` is an update
+ * that makes no sense without edits others have not played.
  */
 export type SessionPlaybackRunResult =
-    SessionPlaybackCommand | { kind: 'cancelled' };
+    | SessionPlaybackCommand
+    | { kind: 'cancelled' }
+    | {
+          kind: 'needs';
+          edits: SessionNeededEdit[];
+          /** Whether the code to bring in is still being written. */
+          isUnfinished: boolean;
+      };
+
+/** Someone else's edit, by the statement it is in. */
+export interface SessionNeededEdit {
+    peerId: string;
+    statement: string;
+}
 
 export type MixerControlAction =
     | { type: 'state'; prop: 'mute' | 'solo'; value: boolean }
@@ -182,6 +204,8 @@ export type SemanticControlIntent =
           group: string[];
           label: string;
           pressed: boolean;
+          /** True for code-only edits that do not change live audio. */
+          codeOnly?: boolean;
       }
     | {
           kind: 'groupCollapse';

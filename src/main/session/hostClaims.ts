@@ -1,4 +1,3 @@
-import { parseFacetId } from '@shoreline/lang';
 import type {
     BufferSlotClaims,
     SessionSlotClaims,
@@ -6,7 +5,7 @@ import type {
 } from '../../shared/sessionTypes';
 import { deleteMapKeysUnder, remapMapKeys } from './sessionPathMaps';
 
-/** The owner of each pending edit of one slot, by slot or facet id. */
+/** The owner of each pending edit of a buffer, by slot or facet id. */
 export type SlotOwners = ReadonlyMap<string, string>;
 
 /**
@@ -17,39 +16,29 @@ export type SlotOwners = ReadonlyMap<string, string>;
 export class HostClaimStore {
     private readonly claims = new Map<string, Map<string, SlotClaimRecord>>();
 
-    /** Replaces every claim on `slotId`. Returns whether any changed. */
-    setSlot(path: string, slotId: string, owners: SlotOwners): boolean {
+    /** Replaces every claim on `path`. Returns whether any changed. */
+    set(path: string, owners: SlotOwners): boolean {
         const claims = this.claims.get(path) ?? new Map();
-        let changed = false;
-        for (const id of [...claims.keys()]) {
-            if (parseFacetId(id).slotId === slotId && !owners.has(id)) {
-                claims.delete(id);
-                changed = true;
-            }
+        const isSame =
+            claims.size === owners.size &&
+            [...owners].every(([id, peer]) => claims.get(id)?.peerId === peer);
+        if (isSame) {
+            return false;
         }
-        for (const [id, peerId] of owners) {
-            if (claims.get(id)?.peerId !== peerId) {
-                claims.set(id, { peerId, slotId: id });
-                changed = true;
-            }
-        }
-        if (claims.size > 0) {
-            this.claims.set(path, claims);
+        if (owners.size > 0) {
+            this.claims.set(
+                path,
+                new Map(
+                    [...owners].map(([slotId, peerId]) => [
+                        slotId,
+                        { peerId, slotId },
+                    ]),
+                ),
+            );
         } else {
             this.claims.delete(path);
         }
-        return changed;
-    }
-
-    /** The claims of every other peer, whether present or gone. */
-    slotsClaimedByOthers(path: string, peerId: string): Set<string> {
-        const out = new Set<string>();
-        for (const [slotId, rec] of this.claims.get(path) ?? []) {
-            if (rec.peerId !== peerId) {
-                out.add(slotId);
-            }
-        }
-        return out;
+        return true;
     }
 
     /** Clears every claim outside `keepPath`, or all of them for `null`. */

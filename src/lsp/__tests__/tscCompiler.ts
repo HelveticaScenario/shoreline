@@ -9,7 +9,7 @@ import {
 } from '@shoreline/lang';
 import { API, type TranspileOutput } from 'typescript-7/sync';
 import { afterAll } from 'vitest';
-import type { SlotSubprogramTranspiler } from '../../main/dsl/slotExecutor';
+import type { PatchTranspiler } from '../../main/dsl/patchExecution';
 import { transpiledCode } from '../runtimeCompiler';
 import { TRANSPILE_OPTIONS } from '../transpileOptions';
 
@@ -27,7 +27,7 @@ export function transpile(code: string): TranspileOutput {
 }
 
 /** Compiles the program of a slot run as the language server does. */
-export const slotTranspiler: SlotSubprogramTranspiler = {
+export const patchTranspiler: PatchTranspiler = {
     transpile: async (code) => transpiledCode(transpile(code)),
 };
 

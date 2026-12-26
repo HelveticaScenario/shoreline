@@ -2,16 +2,7 @@ import { outerRange, type ShorelineNode } from '../ast';
 import { lcsPairs } from '../lcs';
 import { unwrapAssertions } from '../nodeQueries';
 import { unwindChain } from './chain';
-import {
-    committedText,
-    committedWith,
-    liveText,
-    reportFacet,
-    isSelected,
-    takeFacet,
-    type DiffContext,
-    type TextReplace,
-} from './context';
+import { jointOf, reportFacet, type DiffContext } from './context';
 import { formatFacetLabel } from './ids';
 import {
     canonicalEqual,
@@ -53,20 +44,14 @@ function arrayElementSignature(node: ShorelineNode): string | null {
     if (isBinaryExpression(un)) {
         return `bin:${un.operator}`;
     }
-    const steps = unwindChain(un);
-    if (steps.length > 0) {
-        const head = steps[0];
-        if (head.kind === 'call') {
-            return `call:${head.name}`;
-        }
-        if (head.kind === 'base' && head.name === 'pattern') {
-            return 'pattern';
-        }
-        if (steps.length > 1) {
-            return `chain:${head.name}`;
-        }
+    const { head, tail } = unwindChain(un);
+    if (head.kind === 'call') {
+        return `call:${head.name}`;
     }
-    return null;
+    if (head.name === 'pattern') {
+        return 'pattern';
+    }
+    return tail.length > 0 ? `chain:${head.name}` : null;
 }
 
 /** Whether `lEls` holds the same elements as `cEls`, some moved. */
@@ -93,154 +78,87 @@ function isPureReorder(
 }
 
 /**
- * Diffs two array literals: element by element when every
- * unchanged one kept its place, as one `order` facet when the elements only moved, and otherwise by LCS
- * anchors with the elements between them paired by shape.
+ * Diffs two array literals: element by element when every unchanged one kept
+ * its place, as one `order` facet when the elements only moved, and otherwise
+ * by LCS anchors with the elements between them paired by shape.
  */
-export function diffAndSpliceArray(
+export function diffArray(
     cArr: ArrayNode,
     lArr: ArrayNode,
     pathKey: string,
     ctx: DiffContext,
-): string {
-    const appliedBefore = ctx.applied.size;
+): void {
     const cleanKey = pathKey.endsWith('/') ? pathKey.slice(0, -1) : pathKey;
     const keyAt = (index: number | string) =>
         cleanKey ? `${cleanKey}.${index}` : String(index);
     const cEls = cArr.elements as ShorelineNode[];
     const lEls = lArr.elements as ShorelineNode[];
-    const reordered = isPureReorder(cEls, lEls);
-    const exact = computeArrayLcsByKey(cEls, lEls, canonicalFingerprint);
-    const inPlace =
-        cEls.length === lEls.length && exact.every(({ ci, li }) => ci === li);
-
-    if (inPlace && !reordered) {
-        const replacements: TextReplace[] = [];
-        cEls.forEach((cEl, i) => {
-            const lEl = lEls[i];
-            if (!cEl || !lEl || canonicalEqual(cEl, lEl)) {
-                return;
-            }
-            const itemKey = keyAt(i);
-            const nextText = ctx.diffExpr(
-                cEl,
-                lEl,
-                itemKey,
-                formatFacetLabel(itemKey),
-            );
-            if (ctx.selected && nextText !== committedText(ctx, cEl)) {
-                replacements.push({
-                    end: cEl.end,
-                    start: cEl.start,
-                    text: nextText,
-                });
-            }
-        });
-        return ctx.selected ? committedWith(ctx, cArr, replacements) : '';
+    if (isPureReorder(cEls, lEls)) {
+        reportFacet(ctx, keyAt('order'), 'modified', 'reorder', lArr, cArr);
+        return;
     }
 
-    if (reordered) {
-        if (takeFacet(ctx, keyAt('order'), 'modified', 'reorder', lArr)) {
-            return liveText(ctx, lArr);
-        }
-        return ctx.selected ? committedText(ctx, cArr) : '';
-    }
-
-    const out: string[] = [];
-    const emitPaired = (ci: number, li: number): void => {
-        const itemKey = keyAt(li);
-        const text = ctx.diffExpr(
-            cEls[ci],
-            lEls[li],
-            itemKey,
-            formatFacetLabel(itemKey),
-        );
-        if (ctx.selected) {
-            const { end, start } = outerRange(cEls[ci]);
-            out.push(
-                committedWith(ctx, { end, start }, [
-                    { end: cEls[ci].end, start: cEls[ci].start, text },
-                ]),
-            );
-        }
+    const diffPair = (ci: number, li: number): void => {
+        const key = keyAt(li);
+        ctx.diffExpr(cEls[ci], lEls[li], key, formatFacetLabel(key));
     };
-    const emitGap = (
+    const exact = computeArrayLcsByKey(cEls, lEls, canonicalFingerprint);
+    if (cEls.length === lEls.length && exact.every(({ ci, li }) => ci === li)) {
+        cEls.forEach((_, i) => diffPair(i, i));
+        return;
+    }
+
+    /** Diffs the elements from `cStart` and `lStart` up to `cEnd` and `lEnd` in order. */
+    const diffGap = (
         cStart: number,
         cEnd: number,
         lStart: number,
         lEnd: number,
-    ) => {
+    ): void => {
         const paired = Math.min(cEnd - cStart, lEnd - lStart);
         for (let k = 0; k < paired; k++) {
-            emitPaired(cStart + k, lStart + k);
+            diffPair(cStart + k, lStart + k);
         }
         for (let li = lStart + paired; li < lEnd; li++) {
-            const itemKey = keyAt(li);
-            const lEl = lEls[li];
-            if (
-                takeFacet(ctx, itemKey, 'added', formatFacetLabel(itemKey), lEl)
-            ) {
-                out.push(liveText(ctx, outerRange(lEl)));
-            }
+            const key = keyAt(li);
+            const label = formatFacetLabel(key);
+            const added = outerRange(lEls[li]);
+            reportFacet(ctx, key, 'added', label, added, null);
         }
-        const prevLive = lStart + paired > 0 ? lEls[lStart + paired - 1] : null;
-        const anchor = prevLive
-            ? prevLive.end
-            : Math.min(lArr.start + 1, lArr.end);
+        const before = lStart + paired > 0 ? lEls[lStart + paired - 1] : null;
+        const at = before ? outerRange(before).end : lArr.start + 1;
         for (let ci = cStart + paired; ci < cEnd; ci++) {
-            const facetId = reportFacet(
+            reportFacet(
                 ctx,
                 keyAt(`-${ci}`),
                 'removed',
                 'item',
-                {
-                    end: anchor,
-                    start: anchor,
-                },
+                { end: at, start: at },
+                outerRange(cEls[ci]),
+                jointOf(ctx, at, lEls.length, before !== null, ci === 0),
             );
-            if (isSelected(ctx, facetId)) {
-                ctx.applied.add(facetId);
-            } else if (ctx.selected) {
-                out.push(committedText(ctx, outerRange(cEls[ci])));
-            }
         }
     };
 
-    const anchors = [...exact, { ci: cEls.length, li: lEls.length }];
     let cCursor = 0;
     let lCursor = 0;
-    for (const anchor of anchors) {
-        if (anchor.ci > cCursor && anchor.li > lCursor) {
-            let subC = cCursor;
-            let subL = lCursor;
-            const shapes = computeArrayLcsByKey(
-                cEls.slice(cCursor, anchor.ci),
-                lEls.slice(lCursor, anchor.li),
-                arrayElementSignature,
-            );
-            for (const pair of shapes) {
-                const ci = cCursor + pair.ci;
-                const li = lCursor + pair.li;
-                emitGap(subC, ci, subL, li);
-                emitPaired(ci, li);
-                subC = ci + 1;
-                subL = li + 1;
-            }
-            emitGap(subC, anchor.ci, subL, anchor.li);
-        } else {
-            emitGap(cCursor, anchor.ci, lCursor, anchor.li);
+    for (const anchor of [...exact, { ci: cEls.length, li: lEls.length }]) {
+        const [cFrom, lFrom] = [cCursor, lCursor];
+        const shapes = computeArrayLcsByKey(
+            cEls.slice(cFrom, anchor.ci),
+            lEls.slice(lFrom, anchor.li),
+            arrayElementSignature,
+        );
+        for (const pair of shapes) {
+            const ci = cFrom + pair.ci;
+            const li = lFrom + pair.li;
+            diffGap(cCursor, ci, lCursor, li);
+            diffPair(ci, li);
+            cCursor = ci + 1;
+            lCursor = li + 1;
         }
-        if (anchor.ci < cEls.length && ctx.selected) {
-            out.push(committedText(ctx, outerRange(cEls[anchor.ci])));
-        }
+        diffGap(cCursor, anchor.ci, lCursor, anchor.li);
         cCursor = anchor.ci + 1;
         lCursor = anchor.li + 1;
     }
-
-    if (!ctx.selected) {
-        return '';
-    }
-    return ctx.applied.size === appliedBefore
-        ? committedText(ctx, cArr)
-        : `[${out.join(', ')}]`;
 }

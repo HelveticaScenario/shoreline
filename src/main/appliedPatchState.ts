@@ -5,9 +5,6 @@ type Submission = Applied & { updateId: number };
 
 const EMPTY: Applied = { patchGraph: null, sourceId: null };
 
-/** Submissions older than this can no longer be the playing patch. */
-const MAX_SUBMISSIONS = 16;
-
 /**
  * The patches submitted to the engine, which reconciliation and buffer-switch
  * detection compare the next update against.
@@ -21,17 +18,23 @@ const MAX_SUBMISSIONS = 16;
  * engine reports as cancelled.
  */
 export class AppliedPatchState {
+    /** The submission that plays, once one does, and those since. */
     private submissions: Submission[] = [];
 
-    /** The state playing once the engine has applied updates up to this id. */
+    /**
+     * The state playing once the engine has applied updates up to this id. The
+     * engine never goes back to one before it.
+     */
     baseline(lastAppliedUpdateId: number): Applied {
-        for (let i = this.submissions.length - 1; i >= 0; i--) {
-            if (this.submissions[i].updateId <= lastAppliedUpdateId) {
-                const { patchGraph, sourceId } = this.submissions[i];
-                return { patchGraph, sourceId };
-            }
+        const index = this.submissions.findLastIndex(
+            ({ updateId }) => updateId <= lastAppliedUpdateId,
+        );
+        if (index === -1) {
+            return EMPTY;
         }
-        return EMPTY;
+        this.submissions = this.submissions.slice(index);
+        const { patchGraph, sourceId } = this.submissions[0];
+        return { patchGraph, sourceId };
     }
 
     /** Forget a submission the engine reports as cancelled. */
@@ -47,9 +50,6 @@ export class AppliedPatchState {
         updateId: number,
     ): void {
         this.submissions.push({ patchGraph, sourceId, updateId });
-        if (this.submissions.length > MAX_SUBMISSIONS) {
-            this.submissions.shift();
-        }
     }
 
     /** The engine holds no patch any more. */

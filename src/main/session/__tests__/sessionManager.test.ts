@@ -554,6 +554,7 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         guestA.applyLocalYjsUpdate(
             'untitled:1',
             Y.encodeStateAsUpdate(creatorDoc, beforeEdit),
+            'typing',
         );
         const editedUntitled = "scratXch: $sine('c4')\n";
         await waitFor(
