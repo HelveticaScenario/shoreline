@@ -10,8 +10,8 @@ startClient();
 
 describe('static resolution', () => {
     test('a binding is no place to write an output', async () => {
-        const [site] = await collect("$sine(seq := $('c e')).amp($perc(seq))");
-        expect(site).toMatchObject({ end: 21, insertable: false, start: 6 });
+        const [site] = await collect("$saw(seq := $('c e')).amp($perc(seq))");
+        expect(site).toMatchObject({ end: 20, insertable: false, start: 5 });
     });
 
     test('a cycle resolves as argument, chain receiver and method receiver', async () => {
@@ -60,7 +60,7 @@ describe('static resolution', () => {
 
     test('a chain method argument reads cv', async () => {
         expect(
-            await hints(`const seq = $('0 2 5')\n$sine('c').amp(seq)`),
+            await hints(`const seq = $('0 2 5')\n$saw('c').amp(seq)`),
         ).toEqual(["'c').amp(seq‹cv›"]);
     });
 
@@ -75,7 +75,7 @@ describe('static resolution', () => {
     test('named outputs, plain signals and pattern params get no site', async () => {
         expect(
             await hints(
-                `const seq = $('c e g')\nout: $saw(seq._cv).amp($perc(seq._trig))\n$sine('c').amp(2)\n$cycle($('c'))`,
+                `const seq = $('c e g')\nout: $saw(seq._cv).amp($perc(seq._trig))\n$saw('c').amp(2)\n$cycle($('c'))`,
             ),
         ).toEqual([]);
     });
@@ -89,7 +89,7 @@ describe('static resolution', () => {
     test('a mix amount reads cv', async () => {
         expect(
             await hints(
-                `const seq = $('1 2')\n$sine('c').lpf('c').wet(seq)\n$sine('c').pipeMix((x) => x, seq)`,
+                `const seq = $('1 2')\n$saw('c').lpf('c').wet(seq)\n$saw('c').pipeMix((x) => x, seq)`,
             ),
         ).toEqual([
             "c').lpf('c')‹12db›",
@@ -101,7 +101,7 @@ describe('static resolution', () => {
     test('a chain method option resolves by its own class', async () => {
         expect(
             await hints(
-                `const seq = $('c e')\nout: $sine('c').erratic(1, { trigger: seq, speed: seq }).track({ gain: seq })`,
+                `const seq = $('c e')\nout: $saw('c').erratic(1, { trigger: seq, speed: seq }).track({ gain: seq })`,
             ),
         ).toEqual([
             'trigger: seq‹trig›',
@@ -113,7 +113,7 @@ describe('static resolution', () => {
     test('$delay resolves its signals as a call and as a chain', async () => {
         expect(
             await hints(
-                `const seq = $('1 2')\n$delay(seq, seq, { feedback: seq })\n$sine('c').delay(seq)`,
+                `const seq = $('1 2')\n$delay(seq, seq, { feedback: seq })\n$saw('c').delay(seq)`,
             ),
         ).toEqual([
             '$delay(seq‹cv›',

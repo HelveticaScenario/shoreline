@@ -22,7 +22,7 @@ describe('before a run', () => {
         ],
         [
             'an array built in a loop',
-            `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\nout: $sine(seqs‹._cv›).amp($perc(seqs‹._trig›))`,
+            `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\nout: $saw(seqs‹._cv›).amp($perc(seqs‹._trig›))`,
         ],
         [
             'a module',
@@ -39,11 +39,11 @@ describe('before a run', () => {
         ],
         [
             'an inline binding shows it after its value',
-            'lead: $sine(seq := $`c e g`‹._cv›).amp($perc(seq‹._trig›))',
+            'lead: $saw(seq := $`c e g`‹._cv›).amp($perc(seq‹._trig›))',
         ],
         [
             'an inline binding in parentheses',
-            "lead: $sine((seq := ($('c')))‹._cv›).amp($perc(seq‹._trig›))",
+            "lead: $saw((seq := ($('c')))‹._cv›).amp($perc(seq‹._trig›))",
         ],
         [
             'a value that ends in an inline binding',

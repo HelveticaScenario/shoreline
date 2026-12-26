@@ -72,7 +72,7 @@ describe('utilities', () => {
     test('$remap takes its output range, then its input range', () => {
         const patch = execPatch('out: $remap($sine("C4"), 0, 1, -5, 5)');
         expect(params(patch, '$remap')).toEqual({
-            input: [cable('out/$sine-1')],
+            input: [cable('out/$sine-1', 'sin')],
             outMin: 0,
             outMax: 1,
             inMin: -5,
@@ -83,7 +83,7 @@ describe('utilities', () => {
     test('$curve takes its exponent', () => {
         const patch = execPatch('out: $curve($sine("C4"), 2)');
         expect(params(patch, '$curve')).toEqual({
-            input: [cable('out/$sine-1')],
+            input: [cable('out/$sine-1', 'sin')],
             exp: 2,
         });
     });
@@ -112,7 +112,7 @@ describe('utilities', () => {
     test('$quantizer turns a scale name into the V/Oct of its notes', () => {
         const patch = execPatch('out: $quantizer($sine("C4"), "C(major)")');
         expect(params(patch, '$quantizer')).toEqual({
-            input: [cable('out/$sine-1')],
+            input: [cable('out/$sine-1', 'sin')],
             scale: [0, 2, 4, 5, 7, 9, 11].map((semitone) => semitone / 12),
         });
     });
@@ -182,7 +182,7 @@ describe('utilities', () => {
         );
         expect(params(patch, '$math')).toEqual({
             expression: 'sin(x * 3.14159)',
-            x: [cable('out/$sine-1')],
+            x: [cable('out/$sine-1', 'sin')],
         });
     });
 

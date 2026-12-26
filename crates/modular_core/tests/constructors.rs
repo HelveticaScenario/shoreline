@@ -75,9 +75,11 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$cycle" => json!({ "pattern": mini_payload("0") }),
         "$lpg" | "$slew" | "$hold" | "$motionFollower" | "$quantizer" | "$unison" | "$rising"
         | "$falling" | "$setLanes" | "$mono" | "$left" | "$right" | "$mid" | "$side" | "$pan"
-        | "$stereoFold" => {
+        | "$stereoFold" | "$hilbert" => {
             json!({ "input": 0.0 })
         }
+        "$polar" => json!({ "x": 0.0, "y": 0.0 }),
+        "$vbf" => json!({ "input": 0.0, "freq": 0.0 }),
         "$stereo" => json!({ "left": 0.0, "right": 0.0 }),
         "$rotate" => json!({ "input": 0.0, "angle": 0.0 }),
         "$fromMidSide" => json!({ "mid": 0.0, "side": 0.0 }),

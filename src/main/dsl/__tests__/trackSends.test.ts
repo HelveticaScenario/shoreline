@@ -175,7 +175,7 @@ describe("the mixer's send dials", () => {
             sourceIndex: 0,
         });
         expect(single.controlSources).toEqual([
-            expect.objectContaining({ portName: 'output' }),
+            expect.objectContaining({ portName: 'sin' }),
         ]);
     });
 

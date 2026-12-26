@@ -19,6 +19,10 @@ fn cable(module: &str) -> Value {
     json!({ "type": "cable", "module": module, "port": "output", "lane": 0 })
 }
 
+fn sine(module: &str) -> Value {
+    json!({ "type": "cable", "module": module, "port": "sin", "lane": 0 })
+}
+
 /// `modules`, each read by a `$remap` that maps it from its own range, so
 /// every bounded output stores its bounds.
 fn build(modules: &[(&str, &str, Value, ProcessingMode)]) -> Patch {
@@ -28,11 +32,16 @@ fn build(modules: &[(&str, &str, Value, ProcessingMode)]) -> Patch {
 fn with_readers(
     modules: &[(&str, &str, Value, ProcessingMode)],
 ) -> Vec<(String, &'static str, Value, ProcessingMode)> {
-    let readers = modules.iter().map(|(id, ..)| {
+    let readers = modules.iter().map(|(id, module_type, ..)| {
+        let input = if *module_type == "$sine" {
+            sine(id)
+        } else {
+            cable(id)
+        };
         (
             format!("read_{id}"),
             "$remap",
-            json!({ "input": cable(id), "outMin": 0.0, "outMax": 1.0 }),
+            json!({ "input": input, "outMin": 0.0, "outMax": 1.0 }),
             ProcessingMode::Block,
         )
     });
@@ -97,7 +106,7 @@ fn moving_source(mode: ProcessingMode) -> [(&'static str, &'static str, Value, P
             json!({
                 "input": cable("saw"),
                 "outMin": -1.0,
-                "outMax": cable("lfo"),
+                "outMax": sine("lfo"),
                 "inMin": -5.0,
                 "inMax": 5.0,
             }),
@@ -189,7 +198,7 @@ fn a_feedback_cycle_reads_the_delayed_slots_bounds() {
             json!({
                 "input": cable("b"),
                 "outMin": cable("saw"),
-                "outMax": cable("lfo"),
+                "outMax": sine("lfo"),
                 "inMin": -5.0,
                 "inMax": 5.0,
             }),

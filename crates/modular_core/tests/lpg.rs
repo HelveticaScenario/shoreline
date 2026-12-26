@@ -92,7 +92,7 @@ fn lpg_color_brightens_a_half_open_gate() {
                 "lpg",
                 "$lpg",
                 json!({
-                    "input": { "type": "cable", "module": "osc", "port": "output", "lane": 0 },
+                    "input": { "type": "cable", "module": "osc", "port": "sin", "lane": 0 },
                     "level": 1.0,
                     "color": color,
                 }),

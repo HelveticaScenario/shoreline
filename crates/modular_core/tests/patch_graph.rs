@@ -110,7 +110,7 @@ fn from_graph_cable_routing_sine_to_signal() {
             "sig",
             "$signal",
             json!({
-                "value": { "type": "cable", "module": "osc", "port": "output", "lane": 0 }
+                "value": { "type": "cable", "module": "osc", "port": "sin", "lane": 0 }
             }),
         ),
     ]);
@@ -126,7 +126,7 @@ fn from_graph_cable_routing_sine_to_signal() {
     for _ in 0..1000 {
         process_frame(&patch);
         sig_samples.push(sig_module.get_value_at(DEFAULT_PORT, 0, 0));
-        osc_samples.push(osc_module.get_value_at(DEFAULT_PORT, 0, 0));
+        osc_samples.push(osc_module.get_value_at(SINE_PORT, 0, 0));
     }
 
     // The $signal output should match the oscillator's output exactly
@@ -153,7 +153,7 @@ fn from_graph_multi_module_osc_to_filter_to_mix() {
             "filt",
             "$lpf",
             json!({
-                "input": { "type": "cable", "module": "osc", "port": "output", "lane": 0 },
+                "input": { "type": "cable", "module": "osc", "port": "sin", "lane": 0 },
                 "cutoff": -2.0  // very low cutoff ≈ 65 Hz — should heavily attenuate
             }),
         ),
@@ -178,7 +178,7 @@ fn from_graph_multi_module_osc_to_filter_to_mix() {
             "$mix",
             json!({
                 "inputs": [
-                    [{ "type": "cable", "module": "osc", "port": "output", "lane": 0 }]
+                    [{ "type": "cable", "module": "osc", "port": "sin", "lane": 0 }]
                 ]
             }),
         ),
@@ -243,8 +243,8 @@ fn from_graph_process_frame_advances_all_modules() {
     let mut slow_samples = Vec::new();
     for _ in 0..2000 {
         process_frame(&patch);
-        fast_samples.push(fast.get_value_at(DEFAULT_PORT, 0, 0));
-        slow_samples.push(slow.get_value_at(DEFAULT_PORT, 0, 0));
+        fast_samples.push(fast.get_value_at(SINE_PORT, 0, 0));
+        slow_samples.push(slow.get_value_at(SINE_PORT, 0, 0));
     }
 
     let (fast_mn, fast_mx) = min_max(&fast_samples);

@@ -60,8 +60,14 @@ fn delay_reads_do_not_depend_on_block_size() {
     // A fractional, modulated delay reads between buffer frames, so it rounds
     // alike only if every block size puts each sample at the same absolute
     // write position.
-    let cable =
-        |module: &str| json!({ "type": "cable", "module": module, "port": "output", "lane": 0 });
+    let cable = |module: &str| {
+        let port = if module == "lfo" {
+            SINE_PORT
+        } else {
+            DEFAULT_PORT
+        };
+        json!({ "type": "cable", "module": module, "port": port, "lane": 0 })
+    };
     let graph = make_graph(vec![
         ("src", "$saw", json!({ "freq": 0.0 })),
         ("lfo", "$sine", json!({ "freq": -4.0 })),

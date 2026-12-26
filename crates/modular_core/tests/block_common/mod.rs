@@ -24,8 +24,14 @@ pub(crate) const BLOCK_SIZE: usize = 64;
 pub(crate) const LANES: usize = 4;
 pub(crate) const BLOCKS: usize = 4;
 
+/// A cable from `module`'s default output: `sin` for the `$sine` `lfo`,
+/// `output` for every other module the harness builds.
 pub(crate) fn cable(module: &str, lane: usize) -> Value {
-    json!({ "type": "cable", "module": module, "port": "output", "lane": lane })
+    port_cable(module, if module == "lfo" { "sin" } else { "output" }, lane)
+}
+
+pub(crate) fn port_cable(module: &str, port: &str, lane: usize) -> Value {
+    json!({ "type": "cable", "module": module, "port": port, "lane": lane })
 }
 
 /// The output `module_type` gives when read as a signal itself.
@@ -182,7 +188,7 @@ pub(crate) fn render_with_bounds(
                     |id: &str, port: &str| patch.sampleables[id].get_value_at(port, lane, index);
                 out.0.push(read("dut", &dut_port));
                 out.1.push(read("src", "output"));
-                out.2.push(read("lfo", "output"));
+                out.2.push(read("lfo", "sin"));
                 out.3.push(dut.get_bounds_at(&dut_port, lane, index));
             }
         }

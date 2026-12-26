@@ -349,7 +349,7 @@ mod tests {
             ("bar", &[("frac", "output")]),
             ("half", &[("bar", "output")]),
             ("lfo", &[("half", "output")]),
-            ("mix", &[("lfo", "output"), ("clock", "beatTrigger")]),
+            ("mix", &[("lfo", "sin"), ("clock", "beatTrigger")]),
         ]);
         let mut found: Vec<String> = f64_modules(&cables, &module_types).into_iter().collect();
         found.sort();

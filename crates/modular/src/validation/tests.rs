@@ -67,7 +67,7 @@ fn vu_spec() -> modular_core::types::VuMeterSpec {
     modular_core::types::VuMeterSpec {
         key: "lead".to_string(),
         module_id: "tap-1".to_string(),
-        port_name: "output".to_string(),
+        port_name: "sin".to_string(),
         channels: 2,
         mute_module_id: Some("mute-1".to_string()),
         control_sources: None,
@@ -377,7 +377,7 @@ fn test_nested_signal_valid_cable_connection() {
                 skip_state_transfer: None,
                 params: json!({
                     "inputs": [
-                      {"type": "cable", "module": "sine-1", "port": "output"}
+                      {"type": "cable", "module": "sine-1", "port": "sin"}
                     ]
                 }),
             },
@@ -412,7 +412,7 @@ fn test_valid_cable_connection() {
                 id_is_explicit: None,
                 skip_state_transfer: None,
                 params: json!({
-                    "value": {"type": "cable", "module": "sine-1", "port": "output"}
+                    "value": {"type": "cable", "module": "sine-1", "port": "sin"}
                 }),
             },
         ],
@@ -614,7 +614,7 @@ fn test_buffer_ref_to_buffer_port_is_valid() {
 #[test]
 fn test_buffer_ref_to_non_buffer_port_rejected() {
     let schemas = schemas();
-    let patch = patch_with_buffer_ref("osc1", "output");
+    let patch = patch_with_buffer_ref("osc1", "sin");
     let errors = validate_patch(&patch, &schemas).unwrap_err();
     assert!(
         errors

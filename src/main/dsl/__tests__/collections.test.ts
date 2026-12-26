@@ -17,7 +17,7 @@ describe('collections', () => {
             'out: $c(...$sine("C4"), ...$saw("E4")).amp(0.5)',
         );
         expect(params(patch, '$amp')).toEqual({
-            input: [cable('out/$sine-1'), cable('out/$saw-1')],
+            input: [cable('out/$sine-1', 'sin'), cable('out/$saw-1')],
             factor: 0.5,
         });
     });
@@ -27,7 +27,7 @@ describe('collections', () => {
             'out: $r(...$sine("C4"), ...$saw("E4")).range(0, 1)',
         );
         expect(params(patch, '$remap')).toEqual({
-            input: [cable('out/$sine-1'), cable('out/$saw-1')],
+            input: [cable('out/$sine-1', 'sin'), cable('out/$saw-1')],
             outMin: 0,
             outMax: 1,
         });

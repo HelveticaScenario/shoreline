@@ -59,7 +59,7 @@ describe('hover on a := name', () => {
         ['bass: $saw(|seq := $`c2 e2`)', 'seq: Pattern'],
         ['bass: $saw(seq| := $`c2 e2`)', 'seq: Pattern'],
         ["bass: $saw(n|ote := 'c4')", 'note: "c4"'],
-        ["bass: $saw(p|air := $sine('c4'))", 'pair: CollectionWithRange'],
+        ["bass: $saw(p|air := $sine('c4'))", 'pair: SineOutputs'],
         ['const f = (a: number) => $saw(o|ut := a)', 'out: number'],
         ['bass: $saw(a := (b|b := 220))', 'bb: 220'],
         ['bass: $saw(n|um: number := 220)', 'num: number'],

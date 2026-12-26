@@ -7,17 +7,17 @@ use super::*;
 const SR: f32 = 44_100.0;
 const BLOCK: usize = 64;
 
-/// An update playing one `$sine` at `osc`, scoped once, with a stash sized
+/// An update playing one `$saw` at `osc`, scoped once, with a stash sized
 /// for its scope as the main thread builds it.
-fn sine_update() -> PatchUpdate {
+fn saw_update() -> PatchUpdate {
     let deserializers = modular_core::dsp::get_params_deserializers();
-    let cached = deserializers["$sine"](serde_json::json!({ "freq": 0.0 })).unwrap();
+    let cached = deserializers["$saw"](serde_json::json!({ "freq": 0.0 })).unwrap();
     let mut update = PatchUpdate::default();
     modular_core::insert_modules(
         &mut update.new_patch,
         [(
             "osc".to_string(),
-            "$sine".to_string(),
+            "$saw".to_string(),
             modular_core::params::DeserializedParams {
                 params: cached.params,
                 lane_count: cached.lane_count,
@@ -51,10 +51,10 @@ fn run_block(processor: &mut AudioProcessor) {
 #[test]
 fn a_contended_swap_plays_its_patch_and_installs_its_scopes_later() {
     let (_cmd, mut processor) = create_test_processor_with_block_size(BLOCK);
-    processor.apply_patch_update(Box::new(sine_update()), 0);
+    processor.apply_patch_update(Box::new(saw_update()), 0);
     run_block(&mut processor);
 
-    let mut next = sine_update();
+    let mut next = saw_update();
     let added = scope_key("added");
     next.scope_next
         .buffers
@@ -83,16 +83,16 @@ fn a_contended_swap_plays_its_patch_and_installs_its_scopes_later() {
 #[test]
 fn a_superseding_update_installs_only_its_own_membership_fresh() {
     let (_cmd, mut processor) = create_test_processor_with_block_size(BLOCK);
-    processor.apply_patch_update(Box::new(sine_update()), 0);
+    processor.apply_patch_update(Box::new(saw_update()), 0);
     run_block(&mut processor);
 
     let first_only = scope_key("first");
-    let mut first = sine_update();
+    let mut first = saw_update();
     first
         .scope_next
         .buffers
         .insert(first_only.clone(), test_scope(100, None, SR));
-    let second = sine_update();
+    let second = saw_update();
     let held = Arc::clone(&processor.scopes);
     let guard = held.lock();
     processor.apply_patch_update(Box::new(first), 0);
