@@ -95,6 +95,26 @@ describe('statements of two texts', () => {
         expect(pairsOf([A, B, BASS], [B, C, BASS])).toEqual(same(B, BASS));
     });
 
+    it('that repeat are the same in any layout', () => {
+        const [low, high] = ['c1', 'e1'].map((note) => `$saw("${note}").out()`);
+        const laidOut = [low, high].map((line) =>
+            line.replaceAll('"', "'").replace('.out', '\n    .out'),
+        );
+        const swapped = [
+            [low, laidOut[0]],
+            [high, laidOut[1]],
+        ];
+        expect(pairsOf([low, high], laidOut.toReversed())).toEqual(
+            pairsOf([low, high], [high, low]).map(([was, now]) => [
+                was,
+                swapped.find(([line]) => line === now)![1],
+            ]),
+        );
+        expect(pairsOf([low, high], [laidOut[1]])).toEqual([
+            [high, laidOut[1]],
+        ]);
+    });
+
     it('that repeat are told apart by their code when one is added beside an edit', () => {
         const [out, edited] = [500, 700].map(
             (freq) => `$out($saw('c2').lpf(${freq}))`,
@@ -114,6 +134,7 @@ describe('the item another surely is', () => {
         ['a b', 'c a b', 2, 'b'],
         ['f(1,x) f(2,y)', 'f(1,x) f(3,y)', 1, 'f(2,y)'],
         ['f(1,x) f(2,y)', 'f(4,x) f(3,y)', 1, 'f(2,y)'],
+        ['f("1",x) f("2",y)', "f('2',y,)", 0, 'f("2",y)'],
         // It is new.
         ['a b', 'c a b', 0, undefined],
         // Both changed places.

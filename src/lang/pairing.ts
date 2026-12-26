@@ -1,9 +1,13 @@
+import type { ShorelineNode } from './ast';
+import { canonicalEqual } from './facets/syntax';
 import { lcsPairs } from './lcs';
+import { oncePer } from './oncePer';
 import type { PatchSlotNode } from './slots/types';
 
 /** A statement or a call, by its code. */
 interface Item {
     readonly sourceText: string;
+    readonly node?: ShorelineNode | null;
 }
 
 /** A stretch of items in one text, and what is in its place in another. */
@@ -12,7 +16,14 @@ type Stretch<T> = readonly [from: readonly T[], to: readonly T[]];
 /** Items are paired in order where comparing each with each takes longer. */
 const MOST_COMPARISONS = 2_500;
 
-const TOKENS = /[\w$.]+|[^\w$.\s]/g;
+const TOKENS = /[\w$.]+|[^\w$.\s'"`;]/g;
+
+/** The code of an item without its layout: no space, quotes or last commas. */
+const tokensOf = oncePer(({ sourceText }: Item): readonly string[] =>
+    (sourceText.match(TOKENS) ?? []).filter(
+        (token, i, all) => token !== ',' || !/^[)\]}]$/.test(all[i + 1] ?? ''),
+    ),
+);
 
 /** Splits a stretch at the items that are a pair, each pair on its own. */
 function split<T>(
@@ -36,7 +47,7 @@ function split<T>(
 function likeness(a: readonly string[], b: readonly string[]): number {
     const left = Map.groupBy(b, (token) => token);
     const kept = a.filter((token) => left.get(token)?.pop() !== undefined);
-    return (2 * kept.length) / (a.length + b.length);
+    return (2 * kept.length) / Math.max(1, a.length + b.length);
 }
 
 /** Tells whether neither of two items is more like any other in the stretch. */
@@ -48,13 +59,7 @@ function mostAlike<T extends Item>([from, to]: Stretch<T>): (
     if (comparisons === 1 || comparisons > MOST_COMPARISONS) {
         return () => true;
     }
-    const tokens = new Map(
-        [...from, ...to].map((item) => [
-            item,
-            item.sourceText.match(TOKENS) ?? [],
-        ]),
-    );
-    const alike = (a: T, b: T) => likeness(tokens.get(a)!, tokens.get(b)!);
+    const alike = (a: T, b: T) => likeness(tokensOf(a), tokensOf(b));
     const most = new Map([
         ...from.map(
             (a) => [a, Math.max(...to.map((b) => alike(a, b)))] as const,
@@ -77,7 +82,22 @@ function pairsIn<T extends Item>(stretch: Stretch<T>): (readonly [T, T])[] {
         : [];
 }
 
-const isSame = (a: Item, b: Item) => a.sourceText === b.sourceText;
+/**
+ * Whether two statements or calls are the same code, whatever their layout. Two
+ * performers can have what plays in another one, once someone formats it.
+ */
+export function isSameButLayout(a: Item, b: Item): boolean {
+    if (a.sourceText === b.sourceText) {
+        return true;
+    }
+    if (a.node && b.node) {
+        return canonicalEqual(a.node, b.node);
+    }
+    const [one, other] = [tokensOf(a), tokensOf(b)];
+    return (
+        one.length === other.length && one.every((each, i) => each === other[i])
+    );
+}
 
 /** What the repeats of a statement share of their slot IDs. */
 export const slotKeyOf = (id: string): string => id.replace(/#\d+$/, '');
@@ -113,14 +133,17 @@ export function pairSlots(
         Map.groupBy(slots, ({ id }) => slotKeyOf(id));
     // Those still in their place come first, then those that have moved, none
     // of them past one of its kind.
-    for (const [olds, news] of [...split([from, to], isSame), [from, to]]) {
+    for (const [olds, news] of [
+        ...split([from, to], isSameButLayout),
+        [from, to],
+    ]) {
         const others = byKey(news);
         for (const [key, repeats] of byKey(olds)) {
             const found = split(
                 [repeats, others.get(key) ?? []],
                 (a, b) => pairs.get(a) === b,
             )
-                .flatMap((stretch) => split(stretch, isSame))
+                .flatMap((stretch) => split(stretch, isSameButLayout))
                 .flatMap(pairsIn);
             for (const [a, b] of found) {
                 pairs.set(a, b).set(b, a);
@@ -142,7 +165,7 @@ export function surePairOf<T extends Item>(
     item: T,
 ): T | undefined {
     const find = (olds: readonly T[], news: readonly T[]): T | undefined => {
-        const stretch = split([olds, news], isSame).find(([, now]) =>
+        const stretch = split([olds, news], isSameButLayout).find(([, now]) =>
             now.includes(item),
         );
         if (!stretch || stretch[0].length > stretch[1].length) {

@@ -78,6 +78,17 @@ describe('summarizeFacets', () => {
         expect(summarizeFacets('a: $sine(440)', 'a: $sine(440)')).toEqual([]);
     });
 
+    it('leaves out what only has another layout, unless nothing else changed', () => {
+        const before = 'a: $sine(440)\nb: $sine(440)';
+        const laidOut = 'a: $sine(\n  440,\n)';
+        expect(
+            summarizeFacets(before, `${laidOut}\nb: $sine(220)`, resolve),
+        ).toEqual(['b: sine.freq 220']);
+        expect(
+            summarizeFacets(before, `${laidOut}\nb: $sine(440)`, resolve),
+        ).toEqual(['a']);
+    });
+
     it('shows six entries and how many more', () => {
         const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
         const src = names.map((n) => `${n}: $sine(440)`).join('\n');

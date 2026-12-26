@@ -35,20 +35,25 @@ function changedEntries(
 /**
  * What changed from `parentSrc` to `src`, for a history row: `+name` for an
  * added slot, `−name` for a removed one, and `name: facet value` for each
- * changed facet, at most six entries and a `+N more`.
+ * changed facet, at most six entries and a `+N more`. A statement that only got
+ * another layout is left out, unless that is all that changed.
  */
 export function summarizeFacets(
     parentSrc: string | null,
     src: string,
     paramResolver?: FacetParamResolver,
 ): string[] {
-    const entries = slotChanges(parentSrc ?? '', src, paramResolver).flatMap(
-        (change) =>
-            change.kind === 'changed'
-                ? changedEntries(change)
-                : [
-                      `${change.kind === 'added' ? '+' : '−'}${slotLabelOf(change.slot.id)}`,
-                  ],
+    const changes = slotChanges(parentSrc ?? '', src, paramResolver);
+    const code = changes.filter(
+        (change) => change.kind !== 'changed' || change.facets.length > 0,
+    );
+    // Layout and comments only count where nothing else changed.
+    const entries = (code.length > 0 ? code : changes).flatMap((change) =>
+        change.kind === 'changed'
+            ? changedEntries(change)
+            : [
+                  `${change.kind === 'added' ? '+' : '−'}${slotLabelOf(change.slot.id)}`,
+              ],
     );
     const distinct = [...new Set(entries)];
     return distinct.length > MAX_ENTRIES

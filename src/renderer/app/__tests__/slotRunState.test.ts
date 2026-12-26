@@ -239,6 +239,12 @@ describe('the statements a run changed', () => {
         expect(changedIn(AFTER)).toEqual(['track:bass', 'track:pad']);
     });
 
+    it('leave out those that only have another layout', () => {
+        play(BEFORE);
+        play('bass: $saw("d2")\nlead: $sine("e4")\nhat: $noise(\n)\n');
+        expect(changedIn(BEFORE)).toEqual(['track:bass']);
+    });
+
     it('leave out what only a control changed', () => {
         play(SOURCE);
         setLevel(0.75);
