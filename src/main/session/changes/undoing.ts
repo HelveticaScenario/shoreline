@@ -1,9 +1,20 @@
 import { diffEdit, type FacetParamResolver } from '@shoreline/lang';
-import { type Change, type State, type TextEdit, type } from './changes';
+import {
+    type Change,
+    type Habits,
+    has,
+    type State,
+    type TextEdit,
+    textOf,
+    turn,
+    type,
+} from './changes';
 import type { Written } from './backlog';
 import { habitsIn, placesBeside } from './placing';
 import { givenBack } from './returning';
-import { swap, withoutNone } from './telling';
+import { give, swap, withoutNone } from './telling';
+import { isSameCode } from './patches';
+import { placesOf } from './places';
 import { habitsOf, tidy } from './typing';
 
 /**
@@ -34,9 +45,55 @@ export function undoIn(
         }
         return now;
     };
-    return type(state, made, author, habits, (plain) =>
+    const undone = type(state, made, author, habits, (plain) =>
         withoutNone(giveBack(tidy(giveBack(plain), made, paramResolver))),
     );
+    return undone.changes
+        .filter((each) => each.owner === author && !has(state.changes, each))
+        .reduce(laidOutBack, undone);
+}
+
+const wordsOf = (text: string) => (text.match(/\w+/g) ?? []).join(' ');
+
+/**
+ * `state` with `change` its holder's again if it is code that was taken, laid
+ * out anew since: put back as it was, and then laid out as it is.
+ */
+function laidOutBack(state: State, change: Change): State {
+    const live = textOf(state);
+    const { author, end, k, start } = {
+        ...placesOf(state.changes).find((each) => each.change === change)!,
+        author: change.owner,
+    };
+    const writing = (text: string) =>
+        live.slice(0, start) + text + live.slice(end);
+    const was = state.taken.findLast(
+        ({ from, owner, text, to }) =>
+            owner !== author &&
+            from === change.from &&
+            to === change.to &&
+            /\w/.test(text) &&
+            wordsOf(text) === wordsOf(change.text) &&
+            isSameCode(live, writing(text)),
+    );
+    if (!was) {
+        return state;
+    }
+    const only = (one: Change): Habits => ({
+        ceiling: (at) => at,
+        floor: (at) => at,
+        joins: (each) => each === one,
+        precedes: () => false,
+    });
+    const back = type(
+        state,
+        { end, start, text: was.text },
+        author,
+        only(change),
+        (plain) => give(plain, k, was.owner),
+    );
+    const laidOut = { end: start + was.text.length, start, text: change.text };
+    return turn(back, laidOut, author, only(back.changes[k]), (plain) => plain);
 }
 
 /**

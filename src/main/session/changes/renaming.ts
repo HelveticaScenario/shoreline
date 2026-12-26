@@ -1,6 +1,6 @@
 import type { PatchSlotNode } from '@shoreline/lang';
 import type { Change, State } from './changes';
-import { readPatch } from './patches';
+import { isSameCode, readPatch } from './patches';
 
 /**
  * The other halves of the renames that `plays` have one half of. A renamed
@@ -32,7 +32,7 @@ function isRenamedAs(
     if (gone.text !== '' || made.owner === gone.owner) {
         return false;
     }
-    const deleted = slotsIn(playing.slice(gone.from, gone.to)).map(codeUnnamed);
+    const deleted = slotsIn(playing.slice(gone.from, gone.to));
     const now = slotsIn(made.text);
     return taken.some(
         ({ from, owner, text, to }) =>
@@ -41,11 +41,11 @@ function isRenamedAs(
             slotsIn(text).some(
                 (slot) =>
                     slot.name !== null &&
-                    deleted.includes(codeUnnamed(slot)) &&
+                    deleted.some((each) => isSameUnnamed(each, slot)) &&
                     now.some(
                         (each) =>
                             each.name === slot.name ||
-                            codeUnnamed(each) === codeUnnamed(slot),
+                            isSameUnnamed(each, slot),
                     ),
             ),
     );
@@ -53,6 +53,10 @@ function isRenamedAs(
 
 const slotsIn = (text: string) => readPatch(text).tree.slots;
 
-/** What a statement reads as without its name. */
-const codeUnnamed = ({ name, sourceText }: PatchSlotNode) =>
-    sourceText.trimEnd().replace(name ?? '', '');
+/** Whether two statements are the same but for their names. */
+function isSameUnnamed(one: PatchSlotNode, other: PatchSlotNode): boolean {
+    const [a, b] = [one, other].map(({ name, sourceText }) =>
+        name ? sourceText.replace(name, '_') : sourceText,
+    );
+    return isSameCode(a, b);
+}

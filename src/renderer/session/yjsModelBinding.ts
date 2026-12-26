@@ -4,6 +4,7 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import {
     createDocEntry,
     encodeEntryState,
+    FORMAT_ORIGIN,
     REMOTE_ORIGIN,
     replaceDocParts,
     seedSoloEntry,
@@ -36,9 +37,9 @@ export type { YjsModelBindingHost } from './yjsModelBindingHost';
 /**
  * Pure-TypeScript binding between per-file Yjs documents and Monaco models.
  *
- * - Owns a per-file `Y.UndoManager` scoped to `LOCAL_ORIGIN` and `CONTROL_ORIGIN`,
- *   so Cmd+Z / Cmd+Shift+Z reverts only what the local user typed and the controls
- *   they moved, and never deletes a remote peer's text.
+ * - Owns a per-file `Y.UndoManager` that tracks only the local user's edits, so
+ *   Cmd+Z / Cmd+Shift+Z reverts only what they typed, the controls they moved and
+ *   the formatting they did, and never deletes a remote peer's text.
  * - Normalizes every bound model to LF before applying deltas so UTF-16 offsets
  *   match across macOS, Linux, and Windows peers.
  * - Provides `Y.RelativePosition` encode/resolve helpers for remote cursors and
@@ -169,6 +170,11 @@ export class YjsModelBinding {
         this.gestures.run(this.docs.get(relPath), isContinuation, fn);
     }
 
+    /** Run `fn`, which formats what the last UI gesture on `relPath` wrote, in its undo step. */
+    formatInGesture(relPath: string, fn: () => void): void {
+        this.gestures.run(this.docs.get(relPath), true, fn, FORMAT_ORIGIN);
+    }
+
     /** Re-key a tracked doc in place on file/folder rename without destroying its Y.Doc or UndoManager. */
     rename(oldRel: string, newRel: string): void {
         const moved = renameDocEntries(this.docs, oldRel, newRel, (entry) =>
@@ -233,10 +239,11 @@ export class YjsModelBinding {
         }
     }
 
-    /** Apply local Monaco content changes to `relPath`'s Yjs doc. */
+    /** Apply local Monaco content changes, `isFormat` if formatting made them, to `relPath`'s Yjs doc. */
     applyLocalChanges(
         relPath: string,
         changes: readonly LocalContentChange[],
+        isFormat = false,
     ): void {
         if (this.applyingRemote || changes.length === 0) {
             return;
@@ -246,7 +253,7 @@ export class YjsModelBinding {
         if (!entry || entry.disposed) {
             return;
         }
-        const { origin } = this.gestures;
+        const origin = this.gestures.originOf(isFormat);
         if (!entry.hydrated) {
             entry.pendingLocal.push({ changes, origin });
             return;

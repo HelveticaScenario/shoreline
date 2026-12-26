@@ -161,11 +161,13 @@ code.
   or toggle that does not play yet changes only the text, so the host reads that
   move from there (`hostLiveControl.ts`).
 - **Whoever holds the code still does.** Each edit is sent with what made it
-  (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, or undoing
-  what was typed. `src/renderer/session/yjsDocEntry.ts` tells them apart, and
-  undoing what a control wrote is a control's too. The host takes a guest's word
-  for it, as anyone in a session can run any code in it. Text that peers merge, as
-  when one rejoins, counts as typed. See
+  (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, undoing what
+  was typed, or formatting. `src/renderer/session/yjsDocEntry.ts` tells them
+  apart, and undoing what a control or formatting wrote is the same kind again.
+  Formatting changes the layout of what the host counts as playing too, so it
+  leaves nothing pending but the little that would change someone's update.
+  The host takes a guest's word for it, as anyone in a session can run any code
+  in it. Text that peers merge, as when one rejoins, counts as typed. See
   [whose edit is whose](changes/ARCHITECTURE.md).
 - **A held `$btn`** is let go for everyone if its holder leaves
   (`hostHeldGates.ts`).

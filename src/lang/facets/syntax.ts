@@ -10,7 +10,6 @@ import { isPatternTag, stringLiteral } from '../astLiterals';
 import { openNode } from '../nodeBase';
 import { unwrapAssertions, VALUE_WRAPPERS } from '../nodeQueries';
 import { canonical } from '../sameProgram';
-import { formatFacetLabel } from './ids';
 
 const fingerprints = new WeakMap<ShorelineNode, string | null>();
 
@@ -163,15 +162,17 @@ export function hasSpreadArg(args: readonly ShorelineNode[]): boolean {
 /** Controls whose second argument is the value their label names. */
 const VALUED_CONTROLS: ReadonlySet<string> = new Set(['slider', 'toggleBtn']);
 
-/** The label of an argument's facet: a control's own label for its value. */
+/**
+ * The label of an argument that is there: a control's own label for its value,
+ * and `fallback` for what has no better one.
+ */
 export function labelForArgNode(
     callName: string,
     callArgs: readonly ShorelineNode[],
     argIndex: number,
-    argNode: ShorelineNode,
-    fallbackKey: string,
+    fallback: string,
 ): string {
-    const unwrapped = unwrapAssertions(argNode);
+    const unwrapped = unwrapAssertions(callArgs[argIndex]);
     if (
         unwrapped.type === 'TaggedTemplateExpression' &&
         isPatternTag(unwrapped)
@@ -184,7 +185,7 @@ export function labelForArgNode(
             return controlName;
         }
     }
-    return formatFacetLabel(fallbackKey);
+    return fallback;
 }
 
 export function isBinaryExpression(
@@ -233,7 +234,16 @@ export function statementRootExpressions(
         cStmt.type === 'ExpressionStatement' &&
         lStmt.type === 'ExpressionStatement'
     ) {
-        return { cExpr: cStmt.expression, lExpr: lStmt.expression };
+        const cExpr = cStmt.expression;
+        const lExpr = lStmt.expression;
+        const isSameName =
+            cExpr.type === 'AssignmentExpression' &&
+            lExpr.type === 'AssignmentExpression' &&
+            cExpr.operator === lExpr.operator &&
+            canonicalEqual(cExpr.left, lExpr.left);
+        return isSameName
+            ? { cExpr: cExpr.right, lExpr: lExpr.right }
+            : { cExpr, lExpr };
     }
     return null;
 }

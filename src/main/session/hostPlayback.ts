@@ -199,6 +199,18 @@ export class HostPlaybackController {
         return true;
     }
 
+    /** Takes `source` as what plays of `normalizedPath`: the same code, laid out anew. */
+    layOut(normalizedPath: string, source: string): void {
+        const playing = this.playingSource(normalizedPath);
+        if (
+            playing !== null &&
+            playing !== source &&
+            this.lastPlayback?.kind === 'run'
+        ) {
+            this.lastPlayback = { ...this.lastPlayback, source };
+        }
+    }
+
     /** The runs of `normalizedPath` on their way. */
     private comingOf(normalizedPath: string): ComingRun[] {
         return [...this.coming].filter(

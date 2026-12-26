@@ -97,7 +97,7 @@ describe('reading a history', () => {
         expect(rows[1]).toMatchObject({
             bar: 2,
             bpm: 100,
-            facets: ['bass: saw.0 "c3"'],
+            facets: ['bass: saw argument "c3"'],
             labels: [],
             starred: false,
         });

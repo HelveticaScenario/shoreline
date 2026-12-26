@@ -1,5 +1,6 @@
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
+import { tokens } from '../design/tokens';
 import { Button, IconButton, TextInput } from './ui';
 import './SessionActiveView.css';
 
@@ -154,7 +155,9 @@ export function SessionActiveView({
                                 <span
                                     className="session-peer-dot"
                                     style={{
-                                        backgroundColor: peer.color,
+                                        backgroundColor: isSelf
+                                            ? tokens.color.session.accent
+                                            : peer.color,
                                     }}
                                 />
                                 <div className="session-peer-info">

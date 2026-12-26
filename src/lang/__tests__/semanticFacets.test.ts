@@ -1,24 +1,24 @@
+import type { ModuleSchema } from '@modular/core';
+import schemas from '@modular/core/schemas.json';
 import { describe, expect, it } from 'vitest';
-import { GLOBALS } from '../../shared/dsl/globalDocs';
-import { BUILTIN_CALL_PARAMS } from '../facets/params';
 import {
     createFacetParamResolver,
     diffSlotFacets,
     facetCovers,
-    formatFacetLabel,
-    parseDeclaration,
     type FacetParamResolver,
     type SourceSpan,
 } from '../index';
+
+const resolver = createFacetParamResolver(schemas as unknown as ModuleSchema[]);
 
 /** Each facet's ID, the committed code it changes and the live code it spans. */
 function changesOf(
     committed: string,
     live: string,
     slotId: string,
-    resolver?: FacetParamResolver,
+    paramsOf?: FacetParamResolver,
 ): Array<[facetId: string, was: string | null, is: string]> {
-    return diffSlotFacets(committed, live, slotId, 0, resolver).map(
+    return diffSlotFacets(committed, live, slotId, 0, paramsOf).map(
         ({ committedSpan, committedText, facetId, span }) => {
             expect(
                 committedSpan &&
@@ -59,18 +59,6 @@ describe('semanticFacets', () => {
         expect(facetCovers(`${EQ}.0.freq`, EQ)).toBe(false);
     });
 
-    it.each([
-        [null, 'track'],
-        ['state', 'mute/solo'],
-        ['base', 'source'],
-        ['tap', 'output'],
-        ['tr808.kick.tone', 'kick.tone'],
-        ['lpf.cutoff/slider.value', 'slider.value'],
-        ['mix.inputs.order', 'mix.inputs order'],
-    ])('names the facet %s %s', (key, label) => {
-        expect(formatFacetLabel(key)).toBe(label);
-    });
-
     it('diffs mute/solo, inline pattern, and module param independently on one track', () => {
         const committed = [
             'kick: $tr808.kick($`x ~ x ~`, { tone: 0.5, decay: 0.4 })',
@@ -93,7 +81,7 @@ describe('semanticFacets', () => {
         expect(diff.map((f) => f.label)).toEqual([
             'mute',
             'pattern',
-            'tone',
+            'kick.tone',
             'cutoff',
         ]);
     });
@@ -658,26 +646,6 @@ describe('semanticFacets', () => {
     });
 
     it('resolves real positional argument names from schemas and built-in DSL functions', () => {
-        const fakeSchemas = [
-            {
-                name: '$saw',
-                positionalArgs: [{ name: 'freq' }],
-            },
-            {
-                name: '$lpf',
-                positionalArgs: [
-                    { name: 'input' },
-                    { name: 'cutoff' },
-                    { name: 'resonance' },
-                ],
-            },
-            {
-                name: '$reverb',
-                positionalArgs: [{ name: 'input' }, { name: 'mix' }],
-            },
-        ] as never;
-        const resolver = createFacetParamResolver(fakeSchemas);
-
         // Chained methods offset by 1 (receiver is positionalArgs[0]);
         // direct calls ($saw, $slider) start at positionalArgs[0].
         const committed =
@@ -689,14 +657,14 @@ describe('semanticFacets', () => {
             ['track:lead::saw.freq', "'c3'", "'g3'"],
             ['track:lead::lpf.cutoff/slider.value', '400', '1200'],
             ['track:lead::lpf.resonance', '1', '3'],
-            ['track:lead::reverb.mix', '2', '4'],
+            ['track:lead::reverb.amount', '2', '4'],
         ]);
         const diff = diffSlotFacets(committed, live, 'track:lead', 0, resolver);
-        expect(diff.map((f) => formatFacetLabel(f.facetKey))).toEqual([
+        expect(diff.map(({ label }) => label)).toEqual([
             'saw.freq',
-            'slider.value',
+            'Cutoff',
             'lpf.resonance',
-            'reverb.mix',
+            'reverb.amount',
         ]);
 
         // Direct call $lpf(sig, cutoff, resonance) uses arg 1 = cutoff, arg 2 = resonance
@@ -706,6 +674,148 @@ describe('semanticFacets', () => {
             ['track:lead::lpf.cutoff', '400', '900'],
             ['track:lead::lpf.resonance', '1', '2'],
         ]);
+    });
+});
+
+describe('the label of an edit', () => {
+    const labelsOf = (from: string, was: string, is: string) => {
+        expect(from.split(was)).toHaveLength(2);
+        const to = from.replace(was, () => is);
+        return diffSlotFacets(from, to, 'track:x', 0, resolver).map(
+            ({ label }) => label,
+        );
+    };
+
+    const EGRET = [
+        'x: $sampler(egretWav, 1, { mode: `loop` })',
+        '  .amp(',
+        '    $clock._barTrigger',
+        '      .clockDivider(5)',
+        '      .coinFlip(2.59)',
+        '      .sah($clock._beatTrigger),',
+        '  )',
+        '  .amp($adsr($trackTap(`egret`).active.scope(), { attack: 2 }))',
+        '  .track({ gain: 4.96 })',
+    ].join('\n');
+
+    it.each([
+        ['egretWav', 'birdWav', 'sampler.wav'],
+        [', 1,', ', 2,', 'sampler.gate'],
+        ['clockDivider(5)', 'clockDivider(3)', 'clockDivider.division'],
+        ['2.59', '3', 'coinFlip.probability'],
+        ['.sah($clock._beatTrigger)', '.sah(1)', 'sah.trigger'],
+        ['`egret`', '`heron`', 'trackTap.name'],
+        [', { attack: 2 }', '', 'adsr.config'],
+        ['4.96', '4', 'track.gain'],
+    ])('names what %s to %s changes', (was, is, label) => {
+        expect(labelsOf(EGRET, was, is)).toEqual([label]);
+    });
+
+    it.each([
+        ['x: $input.lpf(400)', '400', '500', 'lpf.cutoff'],
+        ["x: $saw('c2').mi.sixOp(1)", '(1)', '(2)', 'sixOp.voice'],
+        ["x: $saw('c2').tr808.kick({ tone: 1 })", '1', '2', 'kick.tone'],
+        ["x: $`c3`.scale('c(min)')", 'min', 'maj', 'scale.scale'],
+        ['x: $v.osc(4).scale(2)', '2', '3', 'scale.zoom'],
+        ['x: $v.osc(4).toCV().range(0, 5)', '0', '1', 'range.outMin'],
+        ["x: $v.video('a').audio.range(0, 5)", '0', '1', 'range.outMin'],
+        ["x: $v.video('a')._playhead.range(0, 5)", '0', '1', 'range.outMin'],
+        ['x: $v.toCV(a).range(0, 2)', '2', '3', 'range.outMax'],
+        ['x: $scopeXY(a).range(1, 2)', '2', '3', 'range.max'],
+        ['x: $v.time.range(0, 1)', '0', '0.5', 'range.min'],
+        ['x: $v.time.hsv(1)', '1', '2', 'hsv.saturation'],
+        ['x: trail.read({ zoom: 1 }).scale(2)', '2', '3', 'scale.zoom'],
+        ['x: $v.buffer().write(pen)', 'pen', 'ink', 'write.signal'],
+        ["x: $`0`.trans('0 2')", '0 2', '0 3', 'trans.rhs'],
+        ["x: $`0`.trans.in('0 2')", '0 2', '0 3', 'in.rhs'],
+        ['x: pen.hsv(1).write(trails)', 'trails', 'echo', 'write.buffer'],
+        ["x: $`0`.trans.out('4').range(1, 5)", '5', '6', 'range.outMax'],
+        ["x: $`0`.trans.mix('4')", '4', '5', 'mix.rhs'],
+        ['x: pen.mix(film, 0.5)', '0.5', '1', 'mix.amount'],
+        ['x: $phase.fold(1)', '1', '2', 'fold.amount'],
+        ['x: $saw($bars(1 / 8))', '8', '16', 'bars.bars'],
+        ['x: $adsr(a, { attack: 1 * 2 })', '2', '3', 'adsr.attack'],
+        ['x: $saw([1, 2 * 3])', '3', '4', 'saw.freq item'],
+        ['x: a.scope({ range: [-5, 5] })', ', 5', ', 1', 'scope.range item'],
+        ['x: $eq(a, { bands: [{ freq: 1 }] })', '1', '2', 'bands.freq'],
+        ['x: $mix([a, b])', 'a, b', 'b, a', 'mix.inputs order'],
+        ['x = { base: 440, top: 880 }', '440', '441', 'base'],
+        ['x: [{ tap: 3 }]', '3', '4', 'tap'],
+        ['x: $saw(1)', 'saw', 'sine', 'sine'],
+        ['x: $saw(1)', '$saw(1)', '$lpf($saw(1), 2)', 'lpf'],
+        ["x: $enosc.scale.custom('0', 1)", '1', '2', 'custom.repeatsOctave'],
+        ['x = $cycle(a, { lanes: 2 })', '2', '3', 'cycle.lanes'],
+        // A name of the patch's is what a method that only one kind has says.
+        ['x: pic.hsv(1).scale(2)', '2', '3', 'scale.zoom'],
+        ['x: pic.scale(2).out()', '2', '3', 'scale.zoom'],
+        ['x: lfo.range(0, 1).lpf(2)', '0', '3', 'range.outMin'],
+        ['x: osc.lpf(400).range(1, 5)', '(1', '(2', 'range.outMin'],
+        ['x: osc._gate.range(0, 5)', '0', '1', 'range.outMin'],
+        ['x: $saw(lead._pitch)', 'lead', 'pad', 'saw.freq'],
+        ['x: $adsr($clock._beatTrigger)', 'clock', 'input', 'adsr.gate'],
+    ])('names the argument in %s', (from, was, is, label) => {
+        expect(labelsOf(from, was, is)).toEqual([label]);
+    });
+
+    it.each([
+        ['S_a:', 'S__a:', 'mute'],
+        ['S__a:', '_a:', 'solo'],
+        ['S__a:', 'S_a:', 'mute'],
+        ['a:', 'S__a:', 'mute/solo'],
+        ['S_a:', 'a:', 'solo'],
+    ])('says what of a track %s to %s changes', (was, is, what) => {
+        const [from, to] = [was, is].map((name) => `${name} $saw(1)`);
+        expect(
+            diffSlotFacets(from, to, 'track:a').map(({ label }) => label),
+        ).toEqual([what]);
+    });
+
+    it.each([
+        // While a method is typed over another, only that one is an edit.
+        [
+            '$clock._barTrigger.clockDivider(5).sah(2)',
+            '.clockDivider(5)',
+            '.clock(5)',
+        ],
+        ['$input.lpf(400).reverb(2)', '.lpf(400)', '.l(400)'],
+        ['$v.time.add(1).scale(2)', '.add(1)', '.ad(1)'],
+        ['$saw(1).mi.chorus(1).lpf(2)', '.mi.chorus(1)', '.mi.ch(1)'],
+        ['$tr808.kick(1).lpf(2)', '$tr808.kick(1)', '$tr808.kic(1)'],
+        ['$v.osc(1).scale(2)', '$v.osc(1)', '$v.os(1)'],
+    ])('takes a half-typed name in %s for one edit', (from, was, is) => {
+        const to = from.replace(was, () => is);
+        expect(
+            changesOf(`x: ${from}`, `x: ${to}`, 'track:x', resolver),
+        ).toEqual([[expect.any(String), was, is]]);
+    });
+
+    it.each([
+        ['x: $c($sine(1), 2)', '2', '3', 'c argument'],
+        ['x: $c($sine(1), 2)', ', 2', '', 'c argument'],
+        ['x: key(2)', '2', '3', 'key argument'],
+        ['x: a.track({ sends: [b, 2] })', '2', '3', 'track.sends item'],
+        ['x: a.track({ sends: [b, c] })', ', c', '', 'track.sends item'],
+        ['x: a.track({ sends: [b] })', 'b', 'b, c', 'track.sends item'],
+        ['x: [1, 2]', '2', '3', 'item'],
+        ['x: [[1, 2]]', '2', '3', 'item'],
+        ['x: a.lpf(1)', 'a', 'b', 'source'],
+        ['x: a', 'a', 'b', 'source'],
+        ['x: a * 2', '2', '3', 'source'],
+        ['x: (a * 2).lpf(1)', '2', '3', 'source'],
+        ['x: saw(1, 2)', '2', '3', 'saw argument'],
+        ['x: a.lpf(Math.exp(1))', 'exp(1)', 'exp(2)', 'exp argument'],
+        ['x: $saw(1).lpf(1)', '$saw(1)', 'b', 'source'],
+        // The two kinds of signal each have their own `scale` and `range`, and
+        // a video signal and a buffer their own `write`.
+        ['x: trails.write(pen)', 'pen', 'ink', 'write argument'],
+        ['x: pic.scale(2)', '2', '3', 'scale argument'],
+        ['x: pic.range(0, 1)', '0', '0.5', 'range argument'],
+        ['x: voice(1).scale(2)', '2', '3', 'scale argument'],
+        ["x: $cycle('c2 '.repeat(4))", '4', '5', 'repeat argument'],
+        ['x: $cycle(line.repeat(4))', '4', '5', 'repeat argument'],
+    ])('says what has no name in %s without a number', (...edit) => {
+        const [from, was, is, label] = edit;
+        expect(labelsOf(from, was, is)).toEqual([label]);
     });
 });
 
@@ -778,9 +888,11 @@ describe('every change is a facet', () => {
     it.each([
         ["x: $delay($saw('c2'), 1)", "x: delay($saw('c2'), 1)"],
         ['x: a.lpf(800)', 'x: a?.lpf(800)'],
+        ['x += a', 'x -= a'],
+        ['x[0] = a', 'x[1] = a'],
     ])('takes the body for one no facet stands for: %s to %s', (from, to) => {
         expect(facetsOf(from, to)).toEqual([
-            ['track:x::body', from.slice('x: '.length), to.slice('x: '.length)],
+            ['track:x::body', from.replace('x: ', ''), to.replace('x: ', '')],
         ]);
     });
 
@@ -811,23 +923,5 @@ describe('every change is a facet', () => {
         ['x: a * b', 'x: a * (b + c)', [['track:x::rhs', 'b', 'b + c']]],
     ])('leaves the parentheses of %s to %s out', (from, to, changes) => {
         expect(facetsOf(from, to)).toEqual(changes);
-    });
-});
-
-describe('BUILTIN_CALL_PARAMS', () => {
-    it("names each global's parameters as its declaration does", () => {
-        const declared = new Map<string, string[]>();
-        for (const global of GLOBALS) {
-            const { name, params } = parseDeclaration(global.declarations[0]);
-            if (params.length > 0 && !params.some((p) => p.rest)) {
-                declared.set(
-                    name.replace(/^\$/, '') || '$',
-                    params.map((p) => p.name),
-                );
-            }
-        }
-        for (const [name, params] of declared) {
-            expect(BUILTIN_CALL_PARAMS[name], name).toEqual(params);
-        }
     });
 });

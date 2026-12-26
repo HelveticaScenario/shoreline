@@ -24,7 +24,7 @@ Shoreline is TypeScript plus three things:
   the renderer (`src/renderer`), so it uses no Node, Electron or DOM API.
 - **Two entry points, both path aliases** (`tsconfig.json`, the Vite and Vitest
   configs):
-    - `@shoreline/lang` → `index.ts`: everything but formatting.
+    - `@shoreline/lang` → `index.ts`: everything but the Prettier plugin.
     - `@shoreline/prettier-plugin` → `prettierPlugin.ts`: the Prettier plugin.
       The index re-exports no `prettier*` file, so the renderer never loads
       Prettier (`src/renderer/rendererImports.test.ts` checks this).

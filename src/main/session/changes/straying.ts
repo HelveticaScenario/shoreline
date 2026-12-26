@@ -54,7 +54,14 @@ function liveHomes(state: State): (slot: PatchSlotNode) => PatchSlotNode {
     const live = readPatch(textOf(state)).tree.slots;
     const played = readPatch(state.playing).tree.slots;
     const was = pairSlots(live, played);
-    return (slot) => was.get(slot) ?? surePairOf(played, live, slot) ?? slot;
+    // A home is asked for at each place of a statement, and pairing is slow.
+    const homes = new Map(
+        live.map((slot) => [
+            slot,
+            was.get(slot) ?? surePairOf(played, live, slot) ?? slot,
+        ]),
+    );
+    return (slot) => homes.get(slot)!;
 }
 
 /** The code of the update that `picked` make, in order. */

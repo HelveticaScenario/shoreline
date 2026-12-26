@@ -16,7 +16,7 @@ export interface DiffContext {
     readonly liveOffset: number;
     /** The facets found so far. */
     readonly facets: DirtySlotFacet[];
-    readonly resolveParamName: FacetParamResolver;
+    readonly paramsOf: FacetParamResolver;
     /** Diffs two nested expressions in this same diff. */
     readonly diffExpr: (
         cNode: ShorelineNode,

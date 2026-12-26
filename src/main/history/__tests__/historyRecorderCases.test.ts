@@ -280,7 +280,7 @@ describe('HistoryRecorder', () => {
 
     it('keeps an update whose facet summary fails, so the next names a parent on disk', async () => {
         const { land, run, written } = setup({
-            resolveParamName: () => {
+            paramResolver: () => {
                 throw new Error('no schemas');
             },
         });

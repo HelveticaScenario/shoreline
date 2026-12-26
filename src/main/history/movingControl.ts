@@ -26,8 +26,7 @@ export class MovingControl {
     constructor(
         /** Runs a task in order with recording. */
         private readonly enqueue: (task: () => void) => void,
-        private readonly resolveParamName?: () =>
-            FacetParamResolver | undefined,
+        private readonly paramResolver?: () => FacetParamResolver | undefined,
     ) {}
 
     /** Whether an edit of `history`'s patch at `ts` goes on moving the control. */
@@ -109,10 +108,6 @@ export class MovingControl {
     }
 
     private summarized({ node, parent }: ControlUpdate): UpdateRecord {
-        return withFacetSummary(
-            node,
-            parent?.src ?? null,
-            this.resolveParamName,
-        );
+        return withFacetSummary(node, parent?.src ?? null, this.paramResolver);
     }
 }
