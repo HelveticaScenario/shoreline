@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PEER_PALETTE } from '../../shared/palette';
+import { OWN_HUE, PEER_PALETTE } from '../../shared/palette';
 import { tokens } from './tokens';
 
 const RENDERER_DIR = path.resolve(import.meta.dirname, '..');
@@ -456,9 +456,19 @@ describe('design tokens', () => {
         }
     });
 
-    it('keeps every pair of peer hues far enough apart to tell people by', () => {
-        for (const [i, a] of PEER_PALETTE.entries()) {
-            for (const b of PEER_PALETTE.slice(i + 1)) {
+    it('gives the cursor and own unapplied edits one hue', () => {
+        expect(tokens.color.editor.cursor).toBe(OWN_HUE);
+        expect(tokens.color.session.accent).toBe(OWN_HUE);
+    });
+
+    it('keeps every pair of peer hues, and the own one, far enough apart to tell people by', () => {
+        const hues = [
+            OWN_HUE,
+            tokens.color.session.fallbackPeer,
+            ...PEER_PALETTE,
+        ];
+        for (const [i, a] of hues.entries()) {
+            for (const b of hues.slice(i + 1)) {
                 const [la, aa, ba] = hexToOklab(a);
                 const [lb, ab, bb] = hexToOklab(b);
                 expect(

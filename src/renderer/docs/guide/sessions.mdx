@@ -28,7 +28,7 @@ Everyone works in the host's workspace folder, on the same open tabs:
 | Action                                    | What happens                                                                |
 | ----------------------------------------- | --------------------------------------------------------------------------- |
 | Opening a tab, even an untitled one       | It opens for everyone                                                       |
-| Typing in a file                          | Everyone sees it as you type, with your cursor and selection in your color  |
+| Typing in a file                          | Everyone sees it as you type, with your name, cursor and selection          |
 | Undo and redo                             | Only your own edits are undone, never someone else's                        |
 | Saving (<Key command="shoreline.save" />) | The file is saved on the host's computer, with everyone's edits             |
 | Renaming, moving or deleting a file       | It changes on the host's computer and for every guest                       |
@@ -72,7 +72,8 @@ each other up:
   to what is playing. A new track or module belongs as a whole to whoever last
   typed in it. Undoing a change to someone's edit gives it back to them, and
   neither moving a control nor formatting changes whose code it is. The editor outlines your
-  edits in one color and everyone else's in another.
+  edits in the color of your cursor, which nobody else's label ever has, and
+  everyone else's in another.
 - **When someone leaves**, their edits stay in the code in a third color, and
   nobody else's update plays them. They get them back when they rejoin, unless
   someone else has changed them since.

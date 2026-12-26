@@ -14,17 +14,20 @@ export const CHALK_PALETTE = {
     teal: '#4ec9b0',
 } as const;
 
+/** The user's own hue on their own screen: their cursor, and their unapplied edits. */
+export const OWN_HUE = CHALK_PALETTE.sky;
+
 /**
  * Ordered peer hues for multiplayer sessions, drawn from `CHALK_PALETTE`. No
- * two may look alike, since a hue says whose cursor or edit is shown.
+ * two may look alike, nor any like `OWN_HUE`, since a hue says whose cursor or
+ * edit is shown. Teal, which the user's own selection has, comes last.
  */
 export const PEER_PALETTE = [
-    CHALK_PALETTE.sky,
     CHALK_PALETTE.apricot,
-    CHALK_PALETTE.teal,
+    CHALK_PALETTE.sage,
+    CHALK_PALETTE.coral,
     CHALK_PALETTE.mauve,
     CHALK_PALETTE.gold,
-    CHALK_PALETTE.coral,
     CHALK_PALETTE.frost,
-    CHALK_PALETTE.sage,
+    CHALK_PALETTE.teal,
 ] as const;

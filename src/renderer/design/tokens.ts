@@ -1,4 +1,4 @@
-import { CHALK_PALETTE } from '../../shared/palette';
+import { CHALK_PALETTE, OWN_HUE } from '../../shared/palette';
 
 const primitives = {
     black: '#000000',
@@ -103,14 +103,14 @@ export const tokens = {
             bracketMatchBorder: CHALK_PALETTE.teal,
             buttonBg: primitives.teal700,
             buttonHover: primitives.teal600,
-            cursor: CHALK_PALETTE.teal,
+            cursor: OWN_HUE,
             lineNumber: primitives.gray500,
             lineNumberActive: primitives.gray400,
             activeSeqStep: 'rgba(78, 201, 176, 0.25)',
         },
         session: {
             /** Your own unapplied edits in a multiplayer session. */
-            accent: CHALK_PALETTE.sky,
+            accent: OWN_HUE,
             /** Another peer's unapplied edits. */
             warning: CHALK_PALETTE.apricot,
             /** Unapplied edits of a peer who left. */
@@ -126,7 +126,8 @@ export const tokens = {
                 unclaimed: '#8a8a8a',
             },
             ink: primitives.gray950,
-            fallbackPeer: CHALK_PALETTE.sky,
+            /** A peer whose own color is unknown. */
+            fallbackPeer: primitives.gray400,
         },
         viz: {
             /** Trigger threshold line and trigger-mode amber accent on oscilloscopes. */
