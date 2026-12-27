@@ -64,7 +64,6 @@ import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
 import { useBottomPanel } from './hooks/useBottomPanel';
-import { useEditableConfig } from './hooks/useEditableConfig';
 import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
 import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
@@ -77,7 +76,8 @@ import {
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
-import { useSettings } from './settings/SettingsContext';
+import { changeConfig, useConfig } from './queries/config';
+import { useSettings } from './settings/useSettings';
 import type { EditorBuffer } from './types/editor';
 
 const createEqController = () =>
@@ -129,13 +129,8 @@ function App() {
     const [isModuleProfileOpen, setIsModuleProfileOpen] = useState(false);
     const [isPaletteOpen, setIsPaletteOpen] = useState(false);
 
-    const [appConfig, changeAppConfig, appConfigLoaded] =
-        useEditableConfig(true);
-    const bottomPanel = useBottomPanel(
-        appConfig,
-        changeAppConfig,
-        appConfigLoaded,
-    );
+    const { config, loaded: configLoaded } = useConfig();
+    const bottomPanel = useBottomPanel(config, changeConfig, configLoaded);
     const isMixerVisible = bottomPanel.tab === 'mixer';
 
     const errors = usePatchErrors();
@@ -533,9 +528,9 @@ function App() {
                 </div>
                 <Sidebar
                     docs={bottomPanel.docs}
-                    config={appConfig}
-                    onConfigChange={changeAppConfig}
-                    configLoaded={appConfigLoaded}
+                    config={config}
+                    onConfigChange={changeConfig}
+                    configLoaded={configLoaded}
                     sessionPeerCount={
                         session.snapshot.status === 'connected'
                             ? session.snapshot.peers.length

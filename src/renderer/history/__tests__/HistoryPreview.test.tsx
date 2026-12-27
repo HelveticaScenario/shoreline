@@ -82,7 +82,7 @@ vi.mock('../../components/monaco/exampleModels', () => ({
 vi.mock('../../components/monaco/theme', () => ({
     MONACO_THEME_ID: 'modular-dark',
 }));
-vi.mock('../../settings/SettingsContext', () => ({
+vi.mock('../../settings/useSettings', () => ({
     useSettings: () => fakes.settings,
 }));
 vi.mock('../../app/moduleSchemasStore', () => ({
