@@ -1,4 +1,4 @@
-import { type Change, retell, type State } from './changes';
+import { type Change, rediff, type State } from './changes';
 import { bracesAround, mend } from './marks';
 import { readPatch } from './patches';
 import { swap } from './telling';
@@ -80,7 +80,7 @@ export function withBreaks(state: State, owner?: string): State {
         return state;
     }
     const [gone, added] = [changes[k - 1], changes[k]];
-    const told = retell(
+    const told = rediff(
         state,
         [k - 1, k + 1],
         [gone.from, added.to],

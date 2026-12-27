@@ -1,5 +1,11 @@
 import { type FacetParamResolver, hunksOf, pairSlots } from '@shoreline/lang';
-import { NOBODY, type State, type TextEdit, textOf, turn } from './changes';
+import {
+    controlEdit,
+    NOBODY,
+    type State,
+    type TextEdit,
+    textOf,
+} from './changes';
 import type { Written } from './backlog';
 import { readPatch } from './patches';
 import type { Place } from './places';
@@ -8,14 +14,14 @@ import { isWord } from './telling';
 import { settle } from './settle';
 
 /** The state after a control that `author` moved wrote its value. */
-export function turnIn(
+export function controlEditIn(
     state: State,
     { author, end, start, text }: Written,
     paramResolver: FacetParamResolver | undefined,
 ): State {
     const made = { end, start, text };
     const write = (next: State, each: TextEdit, place = placeOf(next, each)) =>
-        turn(
+        controlEdit(
             next,
             each,
             author,

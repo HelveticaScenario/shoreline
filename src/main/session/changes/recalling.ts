@@ -1,4 +1,4 @@
-import { type Change, has, recall, type State } from './changes';
+import { type Change, has, rediffTaken, type State } from './changes';
 import { isSeparator } from './telling';
 
 /**
@@ -21,7 +21,7 @@ export function remembered(state: State): State {
     }
     const isSame =
         all.length === taken.length && all.every((way) => has(taken, way));
-    return isSame ? state : recall(state, all);
+    return isSame ? state : rediffTaken(state, all);
 }
 
 /** An entry that was added with a comma or a space beside it, as only the entry. */

@@ -82,9 +82,9 @@ function loadModel(source) {
                 ),
             );
     return {
-        edit: (state, { end, start, text }, author, habits) =>
+        plainEdit: (state, { end, start, text }, author, habits) =>
             stateOf(
-                Edits.__default.Edit(
+                Edits.__default.PlainEdit(
                     stateFor(state),
                     big(start),
                     big(end),
@@ -103,10 +103,10 @@ function loadModel(source) {
                     text,
                 ),
             ),
-        move: (state, [from, to], value, owner, follows) =>
+        rebase: (state, [from, to], value, owner, follows) =>
             next(
                 state,
-                Session.Step.create_Control(
+                Session.Step.create_Rebase(
                     big(from),
                     big(to),
                     value,
@@ -114,15 +114,15 @@ function loadModel(source) {
                     (c) => follows(changeOf(c)),
                 ),
             ),
-        play: (state, picks) =>
+        commit: (state, picks) =>
             next(
                 state,
-                Session.Step.create_Landing((c) => picks(changeOf(c))),
+                Session.Step.create_Commit((c) => picks(changeOf(c))),
             ),
-        retell: (state, [i, j], [from, to], cs) =>
+        rediff: (state, [i, j], [from, to], cs) =>
             next(
                 state,
-                Session.Step.create_Retelling(
+                Session.Step.create_Rediff(
                     big(i),
                     big(j),
                     big(from),
@@ -130,11 +130,11 @@ function loadModel(source) {
                     seqOf(cs),
                 ),
             ),
-        recall: (state, cs) =>
-            next(state, Session.Step.create_Recalling(seqOf(cs))),
+        rediffTaken: (state, cs) =>
+            next(state, Session.Step.create_RediffTaken(seqOf(cs))),
         textOf: (state) => String(Texts.__default.Text(stateFor(state))),
-        turn: writing('create_Turning'),
-        type: writing('create_Typing'),
+        controlEdit: writing('create_ControlEdit'),
+        edit: writing('create_Edit'),
         updateOf: (state, who) =>
             String(Texts.__default.UpdateOf(stateFor(state), who)),
     };
@@ -173,7 +173,7 @@ function retold(plain, taken, { below, pick }) {
  * Another way to tell some changes in a row, which does not always say the
  * same: one change for all, an addition further on, or anything.
  */
-function retelling({ changes, playing }, read, { below, pick, text }) {
+function rediffOf({ changes, playing }, read, { below, pick, text }) {
     const i = below(changes.length + 1);
     const j = i + below(3);
     const mid = changes.slice(i, j);
@@ -214,7 +214,7 @@ function retelling({ changes, playing }, read, { below, pick, text }) {
  * What is remembered, some of it told further on or back, or with other space,
  * commas and braces, or beside some of those, which is not always the same.
  */
-function recalling({ playing, taken }, { below, pick }) {
+function takenRediffOf({ playing, taken }, { below, pick }) {
     return taken
         .filter(() => below(4) > 0)
         .flatMap((change) => {
@@ -263,20 +263,20 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
     const random = randomFrom(seed);
     const { below, flags, pick, text } = random;
     const counts = {
+        commit: 0,
+        controlEdit: 0,
+        edit: 0,
         fair: 0,
         kept: 0,
-        land: 0,
         marked: 0,
-        move: 0,
-        recall: 0,
-        retell: 0,
-        turn: 0,
-        type: 0,
+        rebase: 0,
+        rediff: 0,
+        rediffTaken: 0,
         unfair: 0,
         unkept: 0,
         unmarked: 0,
-        unrecalled: 0,
         untold: 0,
+        untoldTaken: 0,
     };
     const differences = [];
     const same = (what, app, expected, input) => {
@@ -315,7 +315,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
         };
     };
     const steps = {
-        land(state) {
+        commit(state) {
             const isPicked = flags();
             const plain = kernel.updateOf(state, isPicked);
             const at = below(plain.length + 1);
@@ -337,62 +337,70 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                     [state, change],
                 );
             }
-            const app = kernel.play(state, isPicked);
-            same('land', app, proved.play(state, isPicked), state);
+            const app = kernel.commit(state, isPicked);
+            same('commit', app, proved.commit(state, isPicked), state);
             return app;
         },
-        move(state) {
+        rebase(state) {
             const { length } = state.playing;
             const from = below(length + 1);
             const to = from + below(Math.min(4, length - from + 1));
             const args = [state, [from, to], text(3), pick(OWNERS), flags()];
-            const app = kernel.move(...args);
-            same('move', app, proved.move(...args), args);
+            const app = kernel.rebase(...args);
+            same('rebase', app, proved.rebase(...args), args);
             return app;
         },
-        recall(state) {
-            const args = [state, recalling(state, random)];
-            const app = kernel.recall(...args);
-            same('recall', app, proved.recall(...args), args);
-            counts.unrecalled += app === state ? 1 : 0;
+        rediffTaken(state) {
+            const args = [state, takenRediffOf(state, random)];
+            const app = kernel.rediffTaken(...args);
+            same('rediffTaken', app, proved.rediffTaken(...args), args);
+            counts.untoldTaken += app === state ? 1 : 0;
             return app;
         },
-        retell(state) {
-            const args = [state, ...retelling(state, kernel.read, random)];
-            const app = kernel.retell(...args);
-            same('retell', app, proved.retell(...args), args);
+        rediff(state) {
+            const args = [state, ...rediffOf(state, kernel.read, random)];
+            const app = kernel.rediff(...args);
+            same('rediff', app, proved.rediff(...args), args);
             counts.untold += app === state ? 1 : 0;
             return app;
         },
-        turn(state) {
+        controlEdit(state) {
             const { author, habits, made } = randomEdit(state);
             const input = [state, made, author];
             // Never asked for where someone holds what the control writes in.
             let told = state;
-            const app = kernel.turn(state, made, author, habits, (plain) => {
-                told = retold(plain, state.taken, random);
-                counts[
-                    kernel.keepsOthers(plain, told, author) ? 'kept' : 'unkept'
-                ]++;
-                return told;
-            });
+            const app = kernel.controlEdit(
+                state,
+                made,
+                author,
+                habits,
+                (plain) => {
+                    told = retold(plain, state.taken, random);
+                    counts[
+                        kernel.keepsOthers(plain, told, author)
+                            ? 'kept'
+                            : 'unkept'
+                    ]++;
+                    return told;
+                },
+            );
             same(
-                'turn',
+                'controlEdit',
                 app,
-                proved.turn(state, made, author, habits, told),
+                proved.controlEdit(state, made, author, habits, told),
                 input,
             );
             return app;
         },
-        type(state) {
+        edit(state) {
             const { author, habits, made } = randomEdit(state);
             const input = [state, made, author];
             let told;
-            const app = kernel.type(state, made, author, habits, (plain) => {
+            const app = kernel.edit(state, made, author, habits, (plain) => {
                 same(
-                    'edit',
+                    'plainEdit',
                     plain,
-                    proved.edit(state, made, author, habits),
+                    proved.plainEdit(state, made, author, habits),
                     input,
                 );
                 told = retold(plain, state.taken, random);
@@ -404,9 +412,9 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                 return told;
             });
             same(
-                'type',
+                'edit',
                 app,
-                proved.type(state, made, author, habits, told),
+                proved.edit(state, made, author, habits, told),
                 input,
             );
             return app;
@@ -425,13 +433,13 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             );
         }
         const kind = pick([
-            'land',
-            'move',
-            'recall',
-            'retell',
-            'turn',
-            'type',
-            'type',
+            'commit',
+            'rebase',
+            'rediffTaken',
+            'rediff',
+            'controlEdit',
+            'edit',
+            'edit',
         ]);
         counts[kind]++;
         state = steps[kind](state);
@@ -443,7 +451,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             state = randomState(random);
         }
     }
-    const did = `${counts.type} edits (${counts.unfair} told unfairly), ${counts.turn} values that controls wrote, ${counts.land} updates, ${counts.move} control moves, ${counts.retell} other ways to tell an edit (${counts.untold} refused) and ${counts.recall} to tell those remembered (${counts.unrecalled} refused), seed ${seed}`;
+    const did = `${counts.edit} edits (${counts.unfair} told unfairly), ${counts.controlEdit} values that controls wrote, ${counts.commit} updates, ${counts.rebase} control moves, ${counts.rediff} other ways to tell an edit (${counts.untold} refused) and ${counts.rediffTaken} to tell those remembered (${counts.untoldTaken} refused), seed ${seed}`;
     return {
         isDone:
             differences.length === 0 &&
@@ -454,9 +462,9 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                 counts.kept,
                 counts.unkept,
                 counts.untold,
-                counts.retell - counts.untold,
-                counts.unrecalled,
-                counts.recall - counts.unrecalled,
+                counts.rediff - counts.untold,
+                counts.untoldTaken,
+                counts.rediffTaken - counts.untoldTaken,
             ].every((n) => n > 0),
         output: [`Compared over ${did}`, ...differences].join('\n'),
     };

@@ -1,5 +1,5 @@
 import { diffEdits, type FacetParamResolver } from '@shoreline/lang';
-import { has, play, type State, textOf } from './changes';
+import { commit, has, type State, textOf } from './changes';
 import {
     canGoOn,
     goneOn,
@@ -35,7 +35,7 @@ import { compose } from './needs';
 import { remembered } from './recalling';
 import { reordered } from './reordering';
 import { settleBeside } from './settle';
-import { turnIn } from './turning';
+import { controlEditIn } from './controlEditing';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
 import { unmoved } from './unmoving';
@@ -50,9 +50,9 @@ export class Moment {
 }
 
 const WAYS = {
-    control: turnIn,
+    control: controlEditIn,
     // What it changes besides the layout takes no one's code either.
-    format: turnIn,
+    format: controlEditIn,
     typing: typeIn,
     undo: undoIn,
 };
@@ -192,7 +192,7 @@ export class Timeline {
         );
         const landed = followedOn(
             moment.state,
-            play(moment.state, (change) => picked.includes(change)),
+            commit(moment.state, (change) => picked.includes(change)),
             picked.map(({ from, text, to }) => ({
                 end: to,
                 start: from,

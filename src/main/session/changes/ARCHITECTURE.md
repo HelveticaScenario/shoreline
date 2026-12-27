@@ -25,28 +25,28 @@ one, does whoever deletes the comma hold that code.
 
 `changes.ts` holds this and nothing else. It has six ways to a new state:
 
-- **`type`**: someone edits the text, or undoes an edit. It becomes their change.
+- **`edit`**: someone edits the text, or undoes an edit. It becomes their change.
   If it is in or right beside a change of someone else's, it can take that one
   over, and undoing it gives that one back.
-- **`turn`**: a control writes its new value in the text. The value goes in the
-  change it is written in, which stays with whoever holds it. Where nobody holds
-  one, it is a change of whoever moved the control.
-- **`play`**: an update lands. Its changes are playing, and the rest stay.
-- **`move`**: a control changes what plays. So do an option that was moved past
-  others, and the commas that an update needs.
-- **`retell`**: one performer's changes are told another way that reads the same,
+- **`controlEdit`**: a control writes its new value in the text. The value goes in
+  the change it is written in, which stays with whoever holds it. Where nobody
+  holds one, it is a change of whoever moved the control.
+- **`commit`**: an update lands. Its changes are playing, and the rest stay.
+- **`rebase`**: a control changes what plays, under the changes to it. So do an
+  option that was moved past others, and the commas that an update needs.
+- **`rediff`**: one performer's changes are told another way that reads the same,
   so that what someone else writes next is beside them and not in them.
-- **`recall`**: the same for edits that someone else took, so that they can be
-  given back whatever is edited beside them in the meantime.
+- **`rediffTaken`**: the same for edits that someone else took, so that they can
+  be given back whatever is edited beside them in the meantime.
 
-A control does both `turn` and `move`, in either order: its value plays at once,
-and is written in the text when the control is let go.
+A control does both `controlEdit` and `rebase`, in either order: its value plays
+at once, and is written in the text when the control is let go.
 
-Formatting is nobody's edit. It does a `turn` for nobody and a `play` of what
-nobody then holds: the layout of someone's change stays in it, and the rest is
-laid out in what plays (`formatting.ts`). Moving an option is nobody's either: the
-`type` that puts it there is followed by a `play` of it and a `move` of whatever
-was changed in it, which stays with whoever changed it (`reordering.ts`).
+Formatting is nobody's edit. It does a `controlEdit` for nobody and a `commit` of
+what nobody then holds: the layout of someone's change stays in it, and the rest
+is laid out in what plays (`formatting.ts`). Moving an option is nobody's either:
+the `edit` that puts it there is followed by a `commit` of it and a `rebase` of
+whatever was changed in it, which stays with whoever changed it (`reordering.ts`).
 
 What a performer goes on typing or deleting in one place is one edit, however many
 keys it took, so typed code is told as pasted code is. With each key, `moments.ts`
@@ -54,8 +54,8 @@ makes the whole edit again at once where it was started, and then what others
 typed elsewhere since (`backlog.ts`). What they typed in another statement leaves
 the changes it left then (`merging.ts`), and only what is beside the edit is made
 again, unless that is more than two dozen edits. What comes of it is only another
-way to tell the last key (`goingOn.ts`): it goes through `recall` and `type` like
-any other. The key is an edit of its own where:
+way to tell the last key (`goingOn.ts`): it goes through `rediffTaken` and `edit`
+like any other. The key is an edit of its own where:
 
 - someone else would lose or gain an edit by it
 - it puts code that someone else edited back in another place than it was cut
@@ -116,14 +116,15 @@ unless they go on where they deleted it, or the text is then as it was: then nei
 was an edit.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
-`changes.ts`. `pnpm prove` checks the proof, checks that it assumes nothing,
-and runs both copies side by side on random steps to check that they do the same.
-Run it after any change to `changes.ts` or `proof/`. The unit tests do not.
+`changes.ts`, where the six steps have the same names but capitalized.
+`pnpm prove` checks the proof, checks that it assumes nothing, and runs both
+copies side by side on random steps to check that they do the same. Run it after
+any change to `changes.ts` or `proof/`. The unit tests do not.
 
 `proof/texts.dfy` is about texts with changes to them, `proof/edits.dfy` about
-`type`, `proof/turns.dfy` about `turn`, `proof/landings.dfy` about `play`,
-`proof/controls.dfy` about `move`, `proof/tellings.dfy` about `retell` and
-`recall`, and `proof/marks.dfy` about space, commas and braces.
+`edit`, `proof/controlEdits.dfy` about `controlEdit`, `proof/commits.dfy` about
+`commit`, `proof/rebases.dfy` about `rebase`, `proof/rediffs.dfy` about `rediff`
+and `rediffTaken`, and `proof/marks.dfy` about space, commas and braces.
 
 ## What is not proved
 
@@ -151,7 +152,7 @@ in, which nobody else has edited since and no update has played in
   `dividing.ts`, `cutting.ts`, `unmixing.ts`, `src/lang/textDiff.ts`), telling the entries of an object by
   name, and `returning.ts` gives back what they took and left whole
   (`toldBack.ts`). Code that its author deleted and wrote again with only
-  deletions between the two is no change. `type` takes it only if the text is the same and nobody gained
+  deletions between the two is no change. `edit` takes it only if the text is the same and nobody gained
   or lost a change by it (`isFair`), and keeps the plain change otherwise. The
   editor moves lines by writing the one that they go past on their other side.
   They are told as cut and pasted (`movedLines.ts`), so what moved is what was
@@ -161,8 +162,9 @@ in, which nobody else has edited since and no update has played in
   deletion is theirs alone (`unmoving.ts`). If they delete all that it went past
   too, it is told as one change to all of that.
 - **What a control wrote.** Text is typed unless the editor it came from says that
-  a control wrote it, as `src/main/session/ARCHITECTURE.md` describes. `turning.ts`
-  picks the change that a value is part of, and writes only what is new.
+  a control wrote it, as `src/main/session/ARCHITECTURE.md` describes.
+  `controlEditing.ts` picks the change that a value is part of, and writes only
+  what is new.
 - **What formatting is.** The editor says that too. `formatting.ts` divides it at
   the words that both layouts have, and writes each piece in the change it is in,
   or as nobody's. What plays is laid out too as far as it, and every update, stays

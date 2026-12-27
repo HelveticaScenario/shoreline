@@ -1,7 +1,7 @@
 import type { SourceSpan } from '@shoreline/lang';
 import {
     type Change,
-    retell,
+    rediff,
     type State,
     type TextEdit,
     textOf,
@@ -67,7 +67,7 @@ export function unmoved(state: Tracked, made: TextEdit, author: string): State {
         told = [{ from, text: text.slice(start, end), to }];
     }
     const { owner } = changes[i];
-    return retell(
+    return rediff(
         state,
         [i, j + 1],
         [from, to],
