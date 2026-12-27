@@ -1,7 +1,6 @@
 import type { ApplyPatchError } from '@modular/core';
 import type { DSLExecuteResult } from '../shared/ipcTypes';
 import type { DSLExecutionResult } from './dsl/executor';
-import type { SlotSubprogramResult } from './dsl/slotExecutor';
 
 /** What the engine made of a run's patch. */
 export interface EngineOutcome {
@@ -12,11 +11,10 @@ export interface EngineOutcome {
     updateId?: number;
 }
 
-/** The renderer's result of `run` and its engine `outcome`, with `sub`'s slot outcome when it ran slot by slot. */
+/** The renderer's result of `run` and what the engine made of it. */
 export function executeResultOf(
     run: DSLExecutionResult,
     outcome: EngineOutcome,
-    sub?: Extract<SlotSubprogramResult, { status: 'ok' }>,
 ): DSLExecuteResult {
     return {
         appliedPatch: run.patch,
@@ -34,6 +32,5 @@ export function executeResultOf(
         success: outcome.errors.length === 0,
         updateId: outcome.updateId,
         videoPreviews: run.videoPreviews,
-        ...(sub && { slotDiff: sub.diff }),
     };
 }

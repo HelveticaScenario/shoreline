@@ -7,7 +7,6 @@ import {
     type InlineBindingExpression,
     type ShorelineNode,
     type SourceSpan,
-    type Statement,
     type TrackStatement,
 } from './ast';
 import { readBrokenText, writeBrokenText } from './brokenText';
@@ -15,10 +14,6 @@ import { typeIsReadEarly } from './bindingUses';
 import type { AnalyzedBinding, HoistTarget } from './hoistAnalysis';
 import type { BrokenStatement, ParseResult } from './parser';
 import { buildScopes, type ScopeIndex } from './scope';
-import {
-    topLevelGlobalCall,
-    type TopLevelGlobalCall,
-} from './topLevelStatements';
 import {
     LET_DECL_FEATURES,
     PatchSpanMap,
@@ -182,10 +177,6 @@ class PatchLowerer implements SlotLoweringHost {
         const { bindings } = validation;
         this.bindings = new Map(bindings.map((b) => [b.node, b]));
         this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
-    }
-
-    globalCallOf(node: Statement): TopLevelGlobalCall | null {
-        return topLevelGlobalCall(node, this.scopes);
     }
 
     /** Writes the whole patch for the checker. */
@@ -529,6 +520,11 @@ export function lowerSlotsForRuntime(
 ): LoweredSlotsResult {
     return lowerSlots(
         tree,
-        new PatchLowerer(tree.parsed, 'runtime', tree.validation, new Map()),
+        new PatchLowerer(
+            tree.parsed,
+            'runtime',
+            validateShorelineAst(tree.parsed),
+            new Map(),
+        ),
     );
 }

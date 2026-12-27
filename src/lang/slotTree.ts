@@ -1,8 +1,8 @@
+import { keepingLast } from './keepingLast';
 import { oncePer } from './oncePer';
-import type { ParseResult } from './parser';
+import { parseShoreline, type ParseResult } from './parser';
 import { patchSlots } from './slots/shapes';
 import type { PatchDocumentTree } from './slots/types';
-import { validateShorelineAst } from './validator';
 
 export * from './slots/types';
 export { slotPieces } from './slots/shapes';
@@ -11,25 +11,19 @@ export { slotPieces } from './slots/shapes';
 export const buildPatchDocumentTree = oncePer(
     (parsed: ParseResult): PatchDocumentTree => {
         const slots = patchSlots(parsed);
-        const byId = new Map(slots.map((slot) => [slot.id, slot]));
         return {
-            byId,
+            byId: new Map(slots.map((slot) => [slot.id, slot])),
             parsed,
             slots,
             source: parsed.source,
-            transitiveHardDependencies: (slotId) => {
-                const found = new Set<string>();
-                const pending = [...(byId.get(slotId)?.deps.consts ?? [])];
-                while (pending.length > 0) {
-                    const id = pending.pop()!;
-                    if (id !== slotId && !found.has(id)) {
-                        found.add(id);
-                        pending.push(...(byId.get(id)?.deps.consts ?? []));
-                    }
-                }
-                return slots.flatMap(({ id }) => (found.has(id) ? [id] : []));
-            },
-            validation: validateShorelineAst(parsed),
         };
     },
+);
+
+/**
+ * The top-level slots of `source`, whatever in it does not parse. Texts read
+ * lately are kept apart from the parse cache, which holds the open patches.
+ */
+export const readPatchTree = keepingLast(16, (source) =>
+    buildPatchDocumentTree(parseShoreline(source, { cache: false })),
 );

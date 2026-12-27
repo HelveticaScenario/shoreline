@@ -95,50 +95,8 @@ function parseError(thrown: unknown, start: number): AcornError {
           });
 }
 
-/**
- * Whether cutting a broken statement at `tokenStart` would steal a
- * column-0 top-level declaration (`label: ...`, `const ...`, `type ...`,
- * `interface ...`) on a later line onto the broken statement
- * (e.g. `bass: $saw('c2').\nlead: $sine('e4')` or `bass: $saw('c2').\nconst y = 1`).
- */
-function cutsIntoTopLevelStarter(
-    source: string,
-    statementStart: number,
-    tokenStart: number,
-): boolean {
-    let lineStart = tokenStart;
-    while (
-        lineStart > statementStart &&
-        source[lineStart - 1] !== '\n' &&
-        source[lineStart - 1] !== '\r' &&
-        source[lineStart - 1] !== '\u2028' &&
-        source[lineStart - 1] !== '\u2029'
-    ) {
-        lineStart -= 1;
-    }
-    if (lineStart <= statementStart) {
-        return false;
-    }
-    const prefix = source.slice(lineStart, tokenStart);
-    if (prefix.length === 0 || /^\s/.test(prefix)) {
-        return false;
-    }
-    if (
-        /^(?:const|let|var|function|async|class|enum|namespace|type|interface)\s+$/.test(
-            prefix,
-        )
-    ) {
-        return true;
-    }
-    if (source[tokenStart] !== ':' || isBindingColon(source, tokenStart + 1)) {
-        return false;
-    }
-    const label = prefix.trimEnd();
-    return label.length > 0 && !('error' in parseTrackLabel(label));
-}
-
-/** Parses the statements from `start` on, until one does not parse. */
-function parseRun(source: string, start: number): StatementRun {
+/** Reads the statements from `start` on, until one does not parse. */
+function readRun(source: string, start: number): StatementRun {
     const comments: Comment[] = [];
     const body: Statement[] = [];
     const parser = new StrictParser(parserOptions(comments), source, start);
@@ -153,33 +111,16 @@ function parseRun(source: string, start: number): StatementRun {
         const { grammarErrors } = parser;
         return { body, comments, failure: null, grammarErrors };
     } catch (thrown) {
-        const error = parseError(thrown, statementStart);
-        const before = comments.filter((c) => c.start < statementStart);
-        const grammarErrors = parser.grammarErrors.filter(
-            ({ pos }) => pos < statementStart,
-        );
-        const { tokenStart = -1 } = error;
-        if (
-            tokenStart > statementStart &&
-            tokenStart < source.length &&
-            !cutsIntoTopLevelStarter(source, statementStart, tokenStart)
-        ) {
-            // The parser reads one token past the end of a statement.
-            const cut = parseRun(source.slice(0, tokenStart), statementStart);
-            if (!cut.failure) {
-                return {
-                    body: [...body, ...cut.body],
-                    comments: [...before, ...cut.comments],
-                    failure: { error, start: tokenStart },
-                    grammarErrors: [...grammarErrors, ...cut.grammarErrors],
-                };
-            }
-        }
         return {
             body,
-            comments: before,
-            failure: { error, start: statementStart },
-            grammarErrors,
+            comments: comments.filter((c) => c.start < statementStart),
+            failure: {
+                error: parseError(thrown, statementStart),
+                start: statementStart,
+            },
+            grammarErrors: parser.grammarErrors.filter(
+                ({ pos }) => pos < statementStart,
+            ),
         };
     }
 }
@@ -204,6 +145,70 @@ function startsOwnStatement(source: string, at: number): boolean {
         !isBindingColon(source, at + label[0].length) &&
         !('error' in parseTrackLabel(label[1]))
     );
+}
+
+/**
+ * The start of a line that may be new code half typed, though the statement
+ * above goes on with it. The `/` of a `//` may be indented, as the lines of a
+ * chain are.
+ */
+const MAYBE_NEW = /[ \t]*\/(?![/*])|[([+*-]|in\b/y;
+
+/**
+ * Where the statement from `start`, which does not parse, may end sooner: at
+ * the token that could not be read, as the parser reads one past the end of a
+ * statement, or at the last line before the error that may be new code.
+ */
+function earlierEnds(
+    source: string,
+    start: number,
+    { raisedAt, tokenStart = -1 }: AcornError,
+): number[] {
+    const lines: number[] = [];
+    for (const at of codeLineStarts(source, start)) {
+        if (at >= raisedAt) {
+            break;
+        }
+        lines.push(at);
+    }
+    // The name in `bass: $saw(1).⏎lead: ` is a label, and not a member.
+    const line = lines.findLast((at) => at < tokenStart);
+    const isToken =
+        start < tokenStart &&
+        tokenStart < source.length &&
+        (line === undefined || !startsOwnStatement(source, line));
+    const last = lines.findLast((at) => {
+        MAYBE_NEW.lastIndex = at;
+        return MAYBE_NEW.test(source);
+    });
+    return [
+        ...(isToken ? [tokenStart] : []),
+        ...(last === undefined ? [] : [last]),
+    ];
+}
+
+/**
+ * Parses the statements from `start` on, until one does not parse. One that
+ * parses up to an earlier end is whole, and the text after it is broken.
+ */
+function parseRun(source: string, start: number): StatementRun {
+    const run = readRun(source, start);
+    if (!run.failure) {
+        return run;
+    }
+    const { error, start: from } = run.failure;
+    for (const end of earlierEnds(source, from, error)) {
+        const cut = readRun(source.slice(0, end), from);
+        if (!cut.failure) {
+            return {
+                body: [...run.body, ...cut.body],
+                comments: [...run.comments, ...cut.comments],
+                failure: { error, start: end },
+                grammarErrors: [...run.grammarErrors, ...cut.grammarErrors],
+            };
+        }
+    }
+    return run;
 }
 
 /**
@@ -265,7 +270,7 @@ function syntaxDiagnostic(
     const reason =
         error.pos < span.end
             ? error
-            : (parseRun(source.slice(0, span.end), span.start).failure?.error ??
+            : (readRun(source.slice(0, span.end), span.start).failure?.error ??
               error);
     const message = reason.message.replace(/\s*\(\d+:\d+\)$/, '');
     const end = trimmed(source, comments, span).end;
@@ -319,7 +324,7 @@ function programNode(
 
 /** Parses a patch, or throws at its first syntax error. */
 export function parseStrictly(source: string): ParsedProgram {
-    const { body, comments, failure, grammarErrors } = parseRun(source, 0);
+    const { body, comments, failure, grammarErrors } = readRun(source, 0);
     if (failure) {
         throw failure.error;
     }
@@ -359,7 +364,8 @@ export function parseRecovering(source: string): ParsedProgram {
                       ...parserOptions(looseComments),
                       sourceType: 'script',
                   });
-        body.push(...(loose ?? []));
+        // acorn-loose may end with an empty statement past the text.
+        body.push(...(loose ?? []).filter((read) => read.start < span.end));
         keep(looseComments);
         broken.push({
             ...span,

@@ -158,6 +158,7 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
     const controls = m.useControlViews(active ?? '', code, running);
     const actions = m.useControlActions({
         codeStyle: CODE_STYLE,
+        controlAnchors: null,
         editorInstance: peer.surface.editor,
         onUse: () => {},
         setButtonValue: peer.engine.setButtonValue,

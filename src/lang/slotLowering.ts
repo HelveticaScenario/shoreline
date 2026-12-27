@@ -18,7 +18,7 @@ import {
     SL_LEAVE_FN,
     type SpanEmitter,
 } from './spanEmitter';
-import type { TopLevelGlobalCall } from './topLevelStatements';
+import { topLevelGlobalCall } from './topLevelStatements';
 
 export interface LoweredSlotsResult {
     code: string;
@@ -32,7 +32,6 @@ export interface LoweredSlotsResult {
 export interface SlotLoweringHost {
     readonly emitter: SpanEmitter;
     readonly trackCallSpans: TrackCallSpan[];
-    globalCallOf(node: Statement): TopLevelGlobalCall | null;
     emitRange(root: ShorelineNode, range: SourceSpan): void;
     emitTrackCall(
         track: TrackStatement,
@@ -70,7 +69,7 @@ class SlotLowerer {
             this.emitVariables(node, slot.name ?? slot.id);
             return;
         }
-        const globalCall = this.host.globalCallOf(node);
+        const globalCall = topLevelGlobalCall(node);
         if (globalCall) {
             this.emitValueIn(globalCall.calleeName, globalCall.call);
             this.host.emitter.writeSynthetic(';');

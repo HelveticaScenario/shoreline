@@ -3,7 +3,6 @@ import type {
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
-import { SlotRegistry } from '../dsl/slotRegistry';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { PlayingPatch } from './sessionTypesInternal';
 
@@ -24,7 +23,6 @@ export interface AdoptedRun {
     bufferPath: string;
     clock: SessionClockState;
     command: Omit<Extract<SessionPlaybackCommand, { kind: 'run' }>, 'seq'>;
-    registry: SlotRegistry;
 }
 
 /**
@@ -60,8 +58,6 @@ export function adoptedRun(
         playing: true,
         tempo: patch.tempo,
     };
-    const registry = new SlotRegistry();
-    registry.commit(patch.snapshots);
     return {
         bufferPath,
         clock,
@@ -74,6 +70,5 @@ export function adoptedRun(
             source: patch.source,
             trigger: 'Immediate',
         },
-        registry,
     };
 }

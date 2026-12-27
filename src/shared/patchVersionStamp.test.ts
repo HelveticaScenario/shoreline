@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    patchIdOf,
     stampPatchVersionSource,
     stripPatchVersionStamp,
 } from './patchVersionStamp';
@@ -38,6 +39,24 @@ describe('stampPatchVersionSource', () => {
         const stamped = stampPatchVersionSource('', '0.0.1');
         expect(stamped).toBe(`/**\n * @shoreline\n * @version 0.0.1\n */\n`);
         expect(stripPatchVersionStamp(stamped)).toBe('');
+    });
+});
+
+describe('patchIdOf', () => {
+    it('reads the history id a stamp holds, whatever its line endings', () => {
+        const stamped = stampPatchVersionSource(PATCH, '0.0.1', 'abc-123');
+        expect(patchIdOf(stamped)).toBe('abc-123');
+        expect(patchIdOf(stamped.replace(/\n/g, '\r\n'))).toBe('abc-123');
+        expect(stripPatchVersionStamp(stamped)).toBe(PATCH);
+        expect(patchIdOf(stampPatchVersionSource(stamped, '0.0.2'))).toBeNull();
+    });
+
+    it('finds none outside the block, or one that names no file', () => {
+        expect(patchIdOf(PATCH)).toBeNull();
+        expect(patchIdOf(`/**\n * @id mine\n */\n${PATCH}`)).toBeNull();
+        expect(
+            patchIdOf('/**\n * @shoreline\n * @id ../../etc\n */\n'),
+        ).toBeNull();
     });
 });
 

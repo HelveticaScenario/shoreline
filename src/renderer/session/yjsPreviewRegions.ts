@@ -1,14 +1,11 @@
+import type { SourceEdit } from '@shoreline/lang';
 import { simpleDiffString } from 'lib0/diff';
 
-/** A text edit in offsets of the text it applies to. */
-export interface TextEdit {
-    start: number;
-    end: number;
-    text: string;
-}
-
-/** The one edit that turns `from` into `to`, or null when they are equal. */
-export function textDiff(from: string, to: string): TextEdit | null {
+/**
+ * The one edit that turns `from` into `to`, or null when they are equal. No
+ * surrogate pair is split, as a `Y.Text` cannot hold half of one.
+ */
+export function textDiff(from: string, to: string): SourceEdit | null {
     if (from === to) {
         return null;
     }
@@ -29,13 +26,6 @@ export interface PreviewRegion {
     owners: readonly string[];
     docStart: number;
     docEnd: number;
-    text: string;
-}
-
-/** A doc edit in old-doc offsets, as a `Y.Text` delta lists them. */
-export interface DocEdit {
-    startOffset: number;
-    endOffset: number;
     text: string;
 }
 
@@ -83,7 +73,7 @@ export function regionsAfterPreviewEdit(
     docText: string,
     regions: readonly PreviewRegion[],
     owner: string,
-    edit: TextEdit,
+    edit: SourceEdit,
 ): PreviewRegion[] {
     const model = composePreview(docText, regions);
     if (model.slice(edit.start, edit.end) === edit.text) {
@@ -117,20 +107,21 @@ export function regionsAfterPreviewEdit(
 
 /**
  * Each region moved to the new doc's offsets after `edits` to the doc, or
- * null for one an edit meets: the doc's text replaces it.
+ * null for one an edit meets: the doc's text replaces it. The edits are in the
+ * old doc's offsets.
  */
 export function regionsAfterDocEdits(
     regions: readonly PreviewRegion[],
-    edits: readonly DocEdit[],
+    edits: readonly SourceEdit[],
 ): Array<PreviewRegion | null> {
     return regions.map((r) => {
         let shift = 0;
         for (const e of edits) {
-            if (e.startOffset <= r.docEnd && e.endOffset >= r.docStart) {
+            if (e.start <= r.docEnd && e.end >= r.docStart) {
                 return null;
             }
-            if (e.endOffset < r.docStart) {
-                shift += e.text.length - (e.endOffset - e.startOffset);
+            if (e.end < r.docStart) {
+                shift += e.text.length - (e.end - e.start);
             }
         }
         return shiftRegion(r, shift);
@@ -163,8 +154,8 @@ export function editsAroundPreviews(
     newModel: string,
     newStarts: readonly number[],
     texts: readonly string[],
-): TextEdit[] {
-    const edits: TextEdit[] = [];
+): SourceEdit[] {
+    const edits: SourceEdit[] = [];
     let oldAt = 0;
     let newAt = 0;
     for (let i = 0; i <= texts.length; i += 1) {

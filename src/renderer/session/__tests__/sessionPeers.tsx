@@ -15,6 +15,7 @@ import type {
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
+    EditKind,
 } from '../../../shared/sessionTypes';
 import { SessionManager } from '../../../main/session/sessionManager';
 import { makeBridge } from '../../../main/session/__tests__/sessionPeerDocs';
@@ -127,11 +128,15 @@ export class Peer {
             watchOpenFiles: async () => {},
             writeFile: async () => {},
         },
+        history: {
+            buffersReopened: async () => {},
+            untitledClosed: async () => {},
+        },
         languageServer: { patchClosed: async () => {} },
         session: {
-            applyYjsUpdate: (rel: string, update: Uint8Array) =>
+            applyYjsUpdate: (rel: string, update: Uint8Array, kind: EditKind) =>
                 this.invoke(() =>
-                    this.manager.applyLocalYjsUpdate(rel, update),
+                    this.manager.applyLocalYjsUpdate(rel, update, kind),
                 ),
             approveJoin: (id: string) =>
                 this.invoke(() => this.manager.approveJoinRequest(id)),
@@ -177,7 +182,10 @@ export class Peer {
         synthesizer: {
             getModuleParams: async () => ({}),
             setMixerMuteSolo: this.engine.setMixerMuteSolo,
-            setModuleParam: this.engine.setModuleParam,
+            setModuleParam: (
+                _sourceId: string | null,
+                ...edit: Parameters<RunningPatchStub['setModuleParam']>
+            ) => this.engine.setModuleParam(...edit),
             stop: async () => {},
         },
     };
@@ -208,7 +216,7 @@ export class Peer {
         vi.doUnmock('../../electronAPI');
         this.mixer = new this.modules.MixerController({
             setMixerMuteSolo: this.api.synthesizer.setMixerMuteSolo,
-            setModuleParam: this.api.synthesizer.setModuleParam,
+            setModuleParam: this.engine.setModuleParam,
         });
         this.mixer.edits.attachEditor(this.surface.editor);
         window.localStorage.clear();

@@ -4,7 +4,6 @@ import type {
     SemanticControlIntent,
 } from '../../shared/sessionTypes';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
-import { isLiveAppliedControlIntent } from '../../shared/liveControlSlotSync';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -16,10 +15,9 @@ export interface HostControlQueueDeps {
         normalizedPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     getCodeStyle: () => CodeStyle;
-    /** Called right before a live-applied control edit mutates Yjs so committed baselines stay in sync. */
-    onBeforeApplyLiveControl?: (
+    /** Writes a control in what plays, before the text changes. */
+    playControl: (
         intent: SemanticControlIntent,
-        style: CodeStyle,
         fromTrackOverride?: boolean,
     ) => void;
 }
@@ -121,31 +119,23 @@ export class HostControlCommitQueue {
                 }
             }
 
-            const style = this.deps.getCodeStyle();
-            const computed = computeSemanticControlCommit(
+            const { edits, result } = computeSemanticControlCommit(
                 currentSource,
                 normalized,
                 {
                     fromTrackOverride,
                     resolvedAnchor,
-                    style,
+                    style: this.deps.getCodeStyle(),
                 },
             );
-            if (
-                computed.result.applied &&
-                computed.edits &&
-                computed.edits.length > 0
-            ) {
-                if (isLiveAppliedControlIntent(normalized)) {
-                    this.deps.onBeforeApplyLiveControl?.(
-                        normalized,
-                        style,
-                        fromTrackOverride,
-                    );
-                }
+            // What plays can differ from a text that has the value already.
+            if (result.applied || result.reason === 'no-change') {
+                this.deps.playControl(normalized, fromTrackOverride);
+            }
+            if (result.applied && edits && edits.length > 0) {
                 this.deps.docs.applyHostAtomicEdits(
                     normalized.bufferPath,
-                    computed.edits,
+                    edits,
                     authorPeerId,
                 );
                 if (
@@ -153,14 +143,14 @@ export class HostControlCommitQueue {
                     normalized.kind === 'mixer' &&
                     normalized.action.type !== 'state'
                 ) {
-                    if (computed.result.dropsTrack) {
+                    if (result.dropsTrack) {
                         this.droppedTracks.add(trackKeyForDrop);
                     } else {
                         this.droppedTracks.delete(trackKeyForDrop);
                     }
                 }
             }
-            return computed.result;
+            return result;
         });
         this.queue = task.catch(() => {});
         return task;

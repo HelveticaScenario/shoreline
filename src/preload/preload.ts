@@ -44,11 +44,14 @@ import type {
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
+    SessionNeededEdit,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionSnapshot,
     SessionYjsUpdateEvent,
+    EditKind,
 } from '../shared/sessionTypes';
+import { historyApi, type HistoryAPI } from './historyApi';
 import { rethrowInvokeError } from './invokeError';
 import { sessionEditingApi, type SessionEditingAPI } from './sessionEditingApi';
 
@@ -353,6 +356,8 @@ export interface ElectronAPI {
         onMenuShow: (callback: () => void) => () => void;
     };
 
+    history: HistoryAPI;
+
     session: SessionEditingAPI & {
         host: (options: HostSessionOptions) => Promise<SessionSnapshot>;
         join: (options: JoinSessionOptions) => Promise<SessionSnapshot>;
@@ -367,9 +372,11 @@ export interface ElectronAPI {
         }>;
         closeFile: (relativePath: string) => Promise<void>;
         getDocState: (relativePath: string) => Promise<Uint8Array | null>;
+        /** Sends an edit, made the `kind` way, to the session. */
         applyYjsUpdate: (
             relativePath: string,
             update: Uint8Array,
+            kind: EditKind,
         ) => Promise<void>;
         updateCursor: (cursor: RemoteCursorState | null) => Promise<void>;
         updateName: (name: string) => Promise<void>;
@@ -380,6 +387,7 @@ export interface ElectronAPI {
         playbackRun: (
             bufferPath: string,
             trigger: QueuedTrigger,
+            accepted: readonly SessionNeededEdit[],
         ) => Promise<SessionPlaybackRunResult>;
         playbackStop: () => Promise<SessionPlaybackCommand>;
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
@@ -689,6 +697,11 @@ const electronAPI: ElectronAPI = {
         onMenuShow: menuEventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
     },
 
+    history: historyApi(
+        invokeIPC,
+        menuEventHandler<[string]>(IPC_CHANNELS.HISTORY_ON_CHANGE),
+    ),
+
     session: {
         ...sessionEditingApi(invokeIPC),
         host: (options) => invokeIPC('SESSION_HOST', options),
@@ -704,15 +717,15 @@ const electronAPI: ElectronAPI = {
             invokeIPC('SESSION_CLOSE_FILE', relativePath),
         getDocState: (relativePath) =>
             invokeIPC('SESSION_GET_DOC_STATE', relativePath),
-        applyYjsUpdate: (relativePath, update) =>
-            invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update),
+        applyYjsUpdate: (relativePath, update, kind) =>
+            invokeIPC('SESSION_APPLY_YJS_UPDATE', relativePath, update, kind),
         updateCursor: (cursor) => invokeIPC('SESSION_UPDATE_CURSOR', cursor),
         updateName: (name) => invokeIPC('SESSION_UPDATE_NAME', name),
         commitControl: (intent) => invokeIPC('SESSION_COMMIT_CONTROL', intent),
         sendLiveControl: (event) =>
             invokeIPC('SESSION_SEND_LIVE_CONTROL', event),
-        playbackRun: (bufferPath, trigger) =>
-            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger),
+        playbackRun: (bufferPath, trigger, accepted) =>
+            invokeIPC('SESSION_PLAYBACK_RUN', bufferPath, trigger, accepted),
         playbackStop: () => invokeIPC('SESSION_PLAYBACK_STOP'),
         onState: menuEventHandler<[SessionSnapshot]>(
             IPC_CHANNELS.SESSION_ON_STATE,

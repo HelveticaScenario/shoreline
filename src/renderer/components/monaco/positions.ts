@@ -1,5 +1,5 @@
 /** Between Monaco's 1-based positions and LSP's 0-based ones. */
-import type { editor, IPosition, IRange } from 'monaco-editor';
+import type { IPosition, IRange } from 'monaco-editor';
 import type { SourceSpan } from '@shoreline/lang';
 
 interface LspPosition {
@@ -36,7 +36,7 @@ export function toMonacoEdit({
 }
 
 export function rangeOfSpan(
-    model: editor.ITextModel,
+    model: { getPositionAt(offset: number): IPosition },
     { end, start }: SourceSpan,
 ): IRange {
     return rangeBetween(model.getPositionAt(start), model.getPositionAt(end));

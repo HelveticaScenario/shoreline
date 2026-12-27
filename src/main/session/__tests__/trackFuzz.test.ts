@@ -7,10 +7,29 @@ import { createSessionSim, type SessionSim } from './sessionSim';
 const schemas = schemasJson as unknown as ModuleSchema[];
 const PEERS = ['host', 'g1', 'g2'] as const;
 const NAMES = ['bass', 'lead', 'kick', 'pad'] as const;
+/**
+ * The module of each track. No two have the same one, since a track deleted
+ * beside one that reads the same is a renamed one.
+ */
+const MODULES: Readonly<Record<string, string>> = {
+    bass: 'saw',
+    kick: 'pulse',
+    lead: 'sine',
+    pad: 'supersaw',
+};
 const NOTES = ["'c2'", "'d2'", "'e3'"] as const;
 
 const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 150);
 const SEED_ENV = process.env.SHORELINE_FUZZ_SEED ?? '20261220';
+const PATH = process.env.SHORELINE_FUZZ_PATH;
+
+interface Deletion {
+    by: string;
+    /** How many steps of theirs it took. */
+    steps: number;
+    /** Whether undoing what they did last still undoes it. */
+    isUndoable: boolean;
+}
 
 /** One track, whose note is its only value; null where it does not exist. */
 interface Track {
@@ -18,15 +37,27 @@ interface Track {
     live: string | null;
     /** The last editor of the difference between the two. */
     owner: string | null;
-    /** What it held when it was last deleted. */
-    deleted: string | null;
+    /** How it was before it was last deleted. */
+    deletion: (Pick<Track, 'committed' | 'live' | 'owner'> & Deletion) | null;
     /** Who left it with a syntax error, which only they fix. */
     breaker: string | null;
+    /**
+     * Who deleted it as it plays and added it at the end. An edit of another
+     * performer's to it would need theirs, so only they edit it.
+     */
+    mover: string | null;
 }
 
 const pick = fc.nat({ max: 11 });
 const edit = fc.record({
-    kind: fc.constantFrom('note', 'delete', 'add', 'break' as const),
+    kind: fc.constantFrom(
+        'note',
+        'turn',
+        'delete',
+        'undo',
+        'add',
+        'break' as const,
+    ),
     note: pick,
     peer: pick,
     /** Whether a deletion goes key by key, and takes its line with it. */
@@ -52,7 +83,7 @@ class Session {
     readonly trace: string[] = [];
     readonly sim: SessionSim;
     private duringRun: Edit | null = null;
-    /** The tracks' order in the text. */
+    /** The tracks' order in the text, each deleted one where it was. */
     private order: string[] = ['bass', 'lead', 'kick'];
 
     constructor() {
@@ -61,8 +92,9 @@ class Session {
             this.tracks.set(name, {
                 breaker: null,
                 committed: live,
-                deleted: null,
+                deletion: null,
                 live,
+                mover: null,
                 owner: null,
             });
         }
@@ -83,7 +115,7 @@ class Session {
 
     private lineOf(name: string): string {
         const { breaker, live } = this.tracks.get(name)!;
-        return `${name}: $saw(${breaker ? '' : `${live})`}`;
+        return `${name}: $${MODULES[name]}(${breaker ? '' : `${live})`}`;
     }
 
     private isBroken(): boolean {
@@ -96,6 +128,32 @@ class Session {
         track.owner = live === track.committed ? null : peer;
     }
 
+    /**
+     * Code added at the end of a line goes among what was deleted there, so
+     * putting that back does not restore the text.
+     */
+    private forgetDeletionsAfter(name: string | undefined): void {
+        const from = name === undefined ? 0 : this.order.indexOf(name) + 1;
+        for (const each of this.order.slice(from)) {
+            const track = this.tracks.get(each)!;
+            if (track.live !== null) {
+                break;
+            }
+            if (track.deletion) {
+                track.deletion.isUndoable = false;
+            }
+        }
+    }
+
+    /** Undoing what `peer` did last no longer undoes a deletion. */
+    private forgetDeletionsBy(peer: string): void {
+        for (const track of this.tracks.values()) {
+            if (track.deletion?.by === peer) {
+                track.deletion.isUndoable = false;
+            }
+        }
+    }
+
     apply({ kind, note, peer: p, slow, track: t, wholeLine }: Edit): void {
         const peer = PEERS[p % PEERS.length];
         const name = NAMES[t % NAMES.length];
@@ -104,40 +162,76 @@ class Session {
         const line = this.lineOf(name);
         const at = sim.docText().indexOf(`${name}:`);
         const value = NOTES[note % NOTES.length];
+        if (track.mover && track.mover !== peer) {
+            return;
+        }
         if (track.breaker) {
             if (track.breaker === peer) {
+                this.forgetDeletionsBy(peer);
+                this.forgetDeletionsAfter(name);
                 sim.editAt(peer, at + line.length, 0, `${value})`);
                 track.breaker = null;
                 this.set(name, value, peer);
                 this.trace.push(`${peer} fixes ${name} with ${value}`);
             }
         } else if (track.live === null) {
-            if (kind === 'add') {
+            const isGone = track.committed !== null;
+            const { deletion } = track;
+            if (
+                kind === 'undo' &&
+                deletion?.by === peer &&
+                deletion.isUndoable
+            ) {
+                for (let i = 0; i < deletion.steps; i++) {
+                    sim.peer(peer).undo.undo();
+                }
+                this.forgetDeletionsBy(peer);
+                this.set(name, deletion.live, peer);
+                if (deletion.owner && deletion.committed === track.committed) {
+                    track.owner = deletion.owner;
+                }
+                this.trace.push(`${peer} undoes the deletion of ${name}`);
+            } else if (kind === 'add' && (!isGone || track.owner === peer)) {
+                this.forgetDeletionsBy(peer);
+                track.deletion = null;
+                this.forgetDeletionsAfter(
+                    this.order.findLast((n) => this.tracks.get(n)!.live),
+                );
                 const text = sim.docText();
-                // Typing back what was deleted gives it back to its owner, as
-                // undoing the deletion does.
-                const choices = NOTES.filter((v) => v !== track.deleted);
-                const added = choices[note % choices.length];
-                this.set(name, added, peer);
+                track.mover = isGone ? peer : null;
+                this.set(name, value, peer);
                 sim.editAt(peer, text.length, 0, `\n${this.lineOf(name)}`);
-                this.order.push(name);
-                this.trace.push(`${peer} adds ${name} with ${added}`);
+                this.order = [...this.order.filter((n) => n !== name), name];
+                this.trace.push(`${peer} adds ${name} with ${value}`);
             }
         } else if (kind === 'note' && value !== track.live) {
+            this.forgetDeletionsBy(peer);
             sim.editAt(peer, at + line.indexOf('(') + 1, 4, value);
             this.set(name, value, peer);
             this.trace.push(`${peer} sets ${name} to ${value}`);
+        } else if (kind === 'turn' && value !== track.live) {
+            const start = at + line.indexOf('(') + 1;
+            sim.hostControlEdit(peer, start, start + 4, value);
+            this.set(name, value, track.owner ?? peer);
+            this.trace.push(`${peer} turns ${name} to ${value}`);
         } else if (kind === 'delete' && !(this.isBroken() && slow)) {
             const from = wholeLine && at > 0 ? at - 1 : at;
             let end = at + line.length;
             const size = slow ? 1 : end - from;
+            this.forgetDeletionsBy(peer);
+            track.deletion = {
+                by: peer,
+                committed: track.committed,
+                isUndoable: true,
+                live: track.live,
+                owner: track.owner,
+                steps: (end - from) / size,
+            };
             while (end > from) {
                 end -= size;
                 sim.editAt(peer, end, size, '');
             }
-            track.deleted = track.live;
             this.set(name, null, peer);
-            this.order = this.order.filter((n) => n !== name);
             this.trace.push(
                 `${peer} deletes ${name}${slow ? ' key by key' : ''}${from < at ? ' and its line' : ''}`,
             );
@@ -146,6 +240,7 @@ class Session {
             track.live === track.committed &&
             !this.isBroken()
         ) {
+            this.forgetDeletionsBy(peer);
             sim.editAt(peer, at + line.length - 5, 5, '');
             track.breaker = peer;
             this.trace.push(`${peer} breaks ${name}`);
@@ -156,12 +251,18 @@ class Session {
         const peer = PEERS[p % PEERS.length];
         this.trace.push(`${peer} runs${during ? ', meanwhile' : ''}`);
         if ([...this.tracks.values()].some((t) => t.breaker === peer)) {
-            await expect(this.sim.run(peer)).rejects.toThrow(/execution error/);
+            await expect(this.sim.run(peer)).rejects.toThrow(/not finished/);
             return;
         }
         for (const track of this.tracks.values()) {
-            if (!track.breaker && (!track.owner || track.owner === peer)) {
+            const isHeld = track.mover && track.mover !== peer;
+            if (
+                !track.breaker &&
+                !isHeld &&
+                (!track.owner || track.owner === peer)
+            ) {
                 track.committed = track.live;
+                track.mover = null;
                 track.owner = null;
             }
         }
@@ -169,17 +270,20 @@ class Session {
         await this.sim.run(peer);
     }
 
+    context(): string {
+        return `after:\n  ${this.trace.join('\n  ')}\n${this.sim.docText()}`;
+    }
+
     check(): void {
-        const context = `after:\n  ${this.trace.join('\n  ')}\n${this.sim.docText()}`;
         const playing = (this.sim.committedSource() ?? '')
             .split('\n')
             .filter((line) => /^\w/.test(line))
             .sort();
         const expected = [...this.tracks]
             .filter(([, t]) => t.committed !== null)
-            .map(([name, t]) => `${name}: $saw(${t.committed})`)
+            .map(([name, t]) => `${name}: $${MODULES[name]}(${t.committed})`)
             .sort();
-        expect(playing, `what plays ${context}`).toEqual(expected);
+        expect(playing, 'what plays').toEqual(expected);
         if (this.isBroken()) {
             return;
         }
@@ -191,16 +295,16 @@ class Session {
                         ? '::delete'
                         : t.committed === null
                           ? ''
-                          : '::saw.freq';
+                          : `::${MODULES[name]}.freq`;
                 owners[`track:${name}${facet}`] = t.owner;
             }
         }
-        expect(this.sim.claimOwners(), `owners ${context}`).toEqual(owners);
+        expect(this.sim.claimOwners(), 'owners').toEqual(owners);
     }
 }
 
 describe('tracks added, deleted, broken and edited during a run', () => {
-    it('stay with whoever edited them last, and play once that performer runs', async () => {
+    it('stay with whoever typed in them last, and play once that performer runs', async () => {
         await fc.assert(
             fc.asyncProperty(
                 fc.array(step, { maxLength: 40, size: 'max' }),
@@ -217,6 +321,14 @@ describe('tracks added, deleted, broken and edited during a run', () => {
                             }
                             session.check();
                         }
+                    } catch (error) {
+                        const reason =
+                            error instanceof Error
+                                ? error.message
+                                : String(error);
+                        throw new Error(`${reason}\n${session.context()}`, {
+                            cause: error,
+                        });
                     } finally {
                         session.sim.dispose();
                     }
@@ -225,6 +337,7 @@ describe('tracks added, deleted, broken and edited during a run', () => {
             {
                 numRuns: NUM_RUNS,
                 ...(SEED_ENV === 'random' ? {} : { seed: Number(SEED_ENV) }),
+                ...(PATH ? { endOnFailure: true, path: PATH } : {}),
             },
         );
     }, 600_000);

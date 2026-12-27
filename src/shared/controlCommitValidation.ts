@@ -3,6 +3,7 @@ import {
     codeStyleFromPrettier,
     elementsOf,
     expressionOf,
+    diffEdit,
     firstNewError,
     isIdentifier,
     parseShoreline,
@@ -302,30 +303,17 @@ function passesSyntaxGuard(before: string, after: string): boolean {
     if (afterParsed.broken.length > beforeParsed.broken.length) {
         return false;
     }
-    const minLen = Math.min(before.length, after.length);
-    let diffStart = 0;
-    while (
-        diffStart < minLen &&
-        before.charCodeAt(diffStart) === after.charCodeAt(diffStart)
-    ) {
-        diffStart++;
+    const edit = diffEdit(before, after);
+    if (!edit) {
+        return true;
     }
-    let suffix = 0;
-    while (
-        suffix < minLen - diffStart &&
-        before.charCodeAt(before.length - 1 - suffix) ===
-            after.charCodeAt(after.length - 1 - suffix)
-    ) {
-        suffix++;
-    }
-    const diffEnd = before.length - suffix;
     const totalGrowth = after.length - before.length;
     const key = (end: number, { code }: ShorelineDiagnostic) =>
         `${end}:${code}`;
     const shiftedBefore = beforeParsed.diagnostics.flatMap((d) =>
-        d.end <= diffStart
+        d.end <= edit.start
             ? [key(d.end, d)]
-            : d.end >= diffEnd
+            : d.end >= edit.end
               ? [key(d.end + totalGrowth, d)]
               : [],
     );
