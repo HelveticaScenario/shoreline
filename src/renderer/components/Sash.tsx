@@ -2,10 +2,14 @@ import { Separator } from 'react-resizable-panels';
 import './Sash.css';
 
 /**
- * A group's `resizeTargetMinimumSize`: as wide as the sash's strip, so a drag
- * never starts on the editor's scrollbar beside it.
+ * Goes on every group that holds a sash. The target is as wide as the sash's
+ * strip, so a drag never starts on the editor's scrollbar beside it, and the
+ * stylesheet sets the cursor.
  */
-export const SASH_TARGET_SIZE = { coarse: 5, fine: 5 };
+export const SASH_GROUP_PROPS = {
+    disableCursor: true,
+    resizeTargetMinimumSize: { coarse: 5, fine: 5 },
+};
 
 interface SashProps {
     label: string;

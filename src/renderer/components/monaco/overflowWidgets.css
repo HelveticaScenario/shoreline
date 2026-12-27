@@ -1,0 +1,9 @@
+/* The widgets inside place themselves against the window. */
+.editor-overflow-widgets {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--z-popover);
+    width: 0;
+    height: 0;
+}

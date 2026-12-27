@@ -19,6 +19,14 @@
     min-width: 0;
 }
 
+.app-sidebar.left #sidebar {
+    order: -2;
+}
+
+.app-sidebar.left .app-sidebar-group > .app-sash {
+    order: -1;
+}
+
 .app-sidebar-panel-frame {
     display: flex;
     flex-direction: column;

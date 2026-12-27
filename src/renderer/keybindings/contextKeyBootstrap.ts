@@ -17,6 +17,7 @@
 
 import type { editor } from 'monaco-editor';
 
+import { overflowWidgetsHost } from '../components/monaco/overflowWidgets';
 import { contextKeys, type ContextKeyValue } from './contextKey';
 
 export type Teardown = () => void;
@@ -123,10 +124,11 @@ export function bindEditorContextConstants(
 }
 
 /**
- * Watch the editor DOM for the suggest / find widgets and mirror their
- * visibility into the context-key service. Returns a teardown.
+ * Watch the editor's DOM, and the host of its floating widgets, for the
+ * suggest / find widgets and mirror their visibility into the context-key
+ * service. Returns a teardown.
  *
- * Monaco mutates this subtree on every keystroke and scroll, so the observer
+ * Monaco mutates the editor on every keystroke and scroll, so the observer
  * only schedules a rescan; the scan itself (two `querySelector`s) runs at most
  * once per animation frame regardless of how many mutations land.
  */
@@ -135,11 +137,12 @@ export function bindEditorWidgetVisibility(
 ): Teardown {
     const root = ed.getDomNode();
     if (!root) return () => {};
+    const widgets = overflowWidgetsHost();
 
     let raf: number | null = null;
     const scan = () => {
         raf = null;
-        const suggest = root.querySelector('.suggest-widget');
+        const suggest = widgets.querySelector('.suggest-widget');
         const find = root.querySelector('.find-widget');
         contextKeys.setMany({
             suggestWidgetVisible: !!(
@@ -155,12 +158,14 @@ export function bindEditorWidgetVisibility(
     scan();
 
     const observer = new MutationObserver(schedule);
-    observer.observe(root, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['class'],
-        childList: true,
-    });
+    for (const node of [root, widgets]) {
+        observer.observe(node, {
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class'],
+            childList: true,
+        });
+    }
 
     return () => {
         if (raf != null) cancelAnimationFrame(raf);

@@ -8,10 +8,12 @@
 
 .app-sash[aria-orientation='vertical'] {
     width: 5px;
+    cursor: col-resize;
 }
 
 .app-sash[aria-orientation='horizontal'] {
     height: 5px;
+    cursor: row-resize;
 }
 
 .app-sash.into-previous[aria-orientation='vertical'] {

@@ -7,6 +7,7 @@ import {
     acquireExampleModel,
     releaseExampleModel,
 } from './monaco/exampleModels';
+import { overflowWidgetsHost } from './monaco/overflowWidgets';
 import {
     forgetExampleEditor,
     showExampleContextMenu,
@@ -22,24 +23,6 @@ interface ExampleEditorProps {
     exampleRef: RefObject<HTMLDivElement | null>;
     /** Called once the editor has drawn its first lines, and on dispose. */
     onLive: (live: boolean) => void;
-}
-
-/**
- * Where every example draws its hovers and other floating widgets: on the
- * page's body, since a reference card is placed by a transform, which would
- * make the card their frame, clip them to it and let the next card paint
- * over them.
- */
-let overflowHost: HTMLElement | null = null;
-
-function overflowWidgetsHost(): HTMLElement {
-    if (!overflowHost) {
-        // Monaco's widget styles apply within a `.monaco-editor`.
-        overflowHost = document.createElement('div');
-        overflowHost.className = 'monaco-editor code-example-overflow';
-        document.body.append(overflowHost);
-    }
-    return overflowHost;
 }
 
 /** Options matching `pre`'s type and padding, so the code sits where it was. */

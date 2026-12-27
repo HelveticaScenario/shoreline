@@ -1,9 +1,12 @@
 .app-bottom-panel-frame {
     display: flex;
     flex-direction: column;
+    min-width: 0;
 }
 
+/* Positioned so the focus ring of its topmost controls draws over the editor. */
 .app-bottom-panel {
+    position: relative;
     display: flex;
     flex-direction: column;
     flex: 1;

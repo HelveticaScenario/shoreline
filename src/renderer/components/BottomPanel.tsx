@@ -1,13 +1,13 @@
-import { type ReactNode, useLayoutEffect } from 'react';
-import { Group, Panel, usePanelRef } from 'react-resizable-panels';
+import type { ReactNode } from 'react';
+import { Group, Panel } from 'react-resizable-panels';
 import {
     BOTTOM_PANEL_DEFAULT_HEIGHT,
     BOTTOM_PANEL_MIN_HEIGHT,
     type BottomPanelState,
 } from '../hooks/useBottomPanel';
-import { useResizeEnd } from '../hooks/useStoredPanelSize';
+import { usePanelSize } from '../hooks/usePanelSize';
 import { DocsPanel } from './DocsPanel';
-import { Sash, SASH_TARGET_SIZE } from './Sash';
+import { Sash, SASH_GROUP_PROPS } from './Sash';
 import './BottomPanel.css';
 
 /** Room kept for the editor when the panel grows. */
@@ -25,26 +25,21 @@ interface BottomPanelProps {
 export function BottomPanel({ state, mixer, children }: BottomPanelProps) {
     const { tab, docs, height, commitHeight } = state;
     const open = tab !== null;
-    const panelRef = usePanelRef();
-
-    // The config file holds the height, so the panel follows it there. A
-    // closed panel stays mounted at zero height, so the docs keep their state.
-    useLayoutEffect(() => {
-        const panel = panelRef.current;
-        if (!panel) return;
-        if (!open) panel.collapse();
-        else if (Math.round(panel.getSize().inPixels) !== height)
-            panel.resize(height);
-    }, [open, height, panelRef]);
-
-    const onLayoutChanged = useResizeEnd(panelRef, commitHeight);
+    // A closed panel stays mounted, so the docs keep their state.
+    const { groupRef, panelRef, onLayoutChanged } = usePanelSize({
+        size: height,
+        open,
+        onSizeChange: commitHeight,
+    });
 
     return (
         <Group
             className="app-workspace"
             orientation="vertical"
+            {...SASH_GROUP_PROPS}
+            elementRef={groupRef}
             onLayoutChanged={onLayoutChanged}
-            resizeTargetMinimumSize={SASH_TARGET_SIZE}
+            // The edge of a closed panel is no divider.
             disabled={!open}
         >
             <Panel
@@ -63,11 +58,10 @@ export function BottomPanel({ state, mixer, children }: BottomPanelProps) {
                 />
             )}
             <Panel
-                style={{ overflow: 'hidden' }}
+                style={{ overflow: 'visible' }}
                 id="bottom-panel"
                 className="app-bottom-panel-frame"
                 panelRef={panelRef}
-                defaultSize={BOTTOM_PANEL_DEFAULT_HEIGHT}
                 minSize={BOTTOM_PANEL_MIN_HEIGHT}
                 // An open panel stops at its smallest size.
                 collapsible={!open}
