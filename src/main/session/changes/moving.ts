@@ -2,9 +2,9 @@ import type { FacetParamResolver, SourceEdit } from '@shoreline/lang';
 import { holderOf, movesIn } from './adding';
 import {
     type Change,
-    move,
+    commit,
     NOBODY,
-    play,
+    rebase,
     type State,
     updateOf,
 } from './changes';
@@ -24,7 +24,7 @@ export function playAs(
         (change) => updateOf(state, (each) => each === change) === playing,
     );
     return written
-        ? play(state, (change) => change === written)
+        ? commit(state, (change) => change === written)
         : withMoves(state, movesIn(state.playing, playing), paramResolver);
 }
 
@@ -36,7 +36,7 @@ export const withMoves = (
 ): State =>
     edits.reduceRight((next, { end, start, text }) => {
         const holder = start === end ? holderOf(next, start, text) : NOBODY;
-        const moved = move(next, [start, end], text, holder, isLine);
+        const moved = rebase(next, [start, end], text, holder, isLine);
         return holder === NOBODY ? moved : settle(moved, holder, paramResolver);
     }, state);
 

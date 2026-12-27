@@ -8,10 +8,10 @@ import {
 import type { Written } from './backlog';
 import {
     type Change,
+    commit,
     has,
-    move,
     NOBODY,
-    play,
+    rebase,
     type State,
     textOf,
 } from './changes';
@@ -144,7 +144,7 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     const more = state.changes
         .filter(isIn)
         .reduce((sum, each) => sum + codeIn(each.text) - goneIn(each), 0);
-    const whole = play(state, isIn);
+    const whole = commit(state, isIn);
     const all = more === 0 ? optionsIn(whole.playing) : undefined;
     if (
         all &&
@@ -153,7 +153,7 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     ) {
         return whole;
     }
-    const landed = play(state, (change) => own.has(change));
+    const landed = commit(state, (change) => own.has(change));
     const commas = commasFor(state, own, landed.playing);
     const moved = withMoves(landed, commas, paramResolver);
     const is = optionsIn(moved.playing);
@@ -171,7 +171,7 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
                 return false;
             }
             const alone = { ...state, changes: [change] };
-            const theirs = play(alone, () => true).playing;
+            const theirs = commit(alone, () => true).playing;
             const options = optionsIn(theirs);
             const entry = options && entriesByName(options).get(name);
             return entry && codeAt(theirs, entry.value) === value;
@@ -202,7 +202,7 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
         if (text !== given) {
             const { end, start } = value;
             const holder = holderOf(name, given);
-            held = move(held, [start, end], text, holder, isNone);
+            held = rebase(held, [start, end], text, holder, isNone);
         }
     }
     const next = withGone(held, [was, playing], author, optionsIn);
@@ -275,10 +275,10 @@ function withTheirs(
         if (!holder || holder === author) {
             return next;
         }
-        const landed = play(next, (each) => each === next.changes[i]);
+        const landed = commit(next, (each) => each === next.changes[i]);
         const stretch = [from, from + text.length] as const;
         const was = state.playing.slice(from, to);
-        return move(landed, stretch, was, holder, isNone);
+        return rebase(landed, stretch, was, holder, isNone);
     }, state);
 }
 
@@ -311,7 +311,7 @@ function withGone(
         if (next.changes.some((change) => change.from < at && at < change.to)) {
             return null;
         }
-        next = move(next, [at, at], text, author, isNone);
+        next = rebase(next, [at, at], text, author, isNone);
     }
     return next;
 }

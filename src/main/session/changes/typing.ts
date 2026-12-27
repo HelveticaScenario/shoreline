@@ -1,11 +1,11 @@
 import type { FacetParamResolver } from '@shoreline/lang';
 import {
     type Change,
+    edit,
     growth,
     type Habits,
     type State,
     textOf,
-    type,
     updateOf,
 } from './changes';
 import type { Written } from './backlog';
@@ -34,7 +34,7 @@ export function typeIn(
     const isOpen = isOpenTo(state, made);
     const isLoose = (change: Change) =>
         isSeparator(change.text) && isOpen(change);
-    return type(state, made, made.author, habitsOf(state, made), (plain) =>
+    return edit(state, made, made.author, habitsOf(state, made), (plain) =>
         giveBack(
             // A comma that is put in and one that is taken out are no edit.
             withoutNone(tidy(giveBack(plain), made, paramResolver), isLoose),

@@ -5,10 +5,11 @@
  * by one performer. Nothing here reads the language, so all of it holds for any
  * text, whether or not it parses.
  *
- * `type`, `turn`, `play`, `move`, `retell` and `recall` are the only ways to a
- * new state, and `isUnasked` and `marked` say what an update has besides its
- * sender's changes. What they guarantee is proved in `proof/session.dfy`, about functions
- * that do the same: change the two together, and run `pnpm prove`.
+ * `edit`, `controlEdit`, `commit`, `rebase`, `rediff` and `rediffTaken` are the
+ * only ways to a new state, and `isUnasked` and `marked` say what an update has
+ * besides its sender's changes. What they guarantee is proved in
+ * `proof/session.dfy`, about functions of the same names that do the same:
+ * change the two together, and run `pnpm prove`.
  */
 
 /** Holds what plays differently from the text because a control moved. */
@@ -171,7 +172,7 @@ export function around(
  * and takes in the whole of what it starts and ends in, but never any of a
  * change it is not made in.
  */
-export function edit(
+export function plainEdit(
     state: State,
     made: TextEdit,
     author: string,
@@ -292,14 +293,14 @@ export function isFair(
 const REMEMBERED = 256;
 
 /** An edit by `author`, told as `arrange` tells it if that is fair. */
-export function type(
+export function edit(
     state: State,
     made: TextEdit,
     author: string,
     habits: Habits,
     arrange: (plain: State) => State,
 ): State {
-    const plain = edit(state, made, author, habits);
+    const plain = plainEdit(state, made, author, habits);
     const told = arrange(plain);
     const { changes } = isFair(state, made, author, plain, told) ? told : plain;
     return {
@@ -330,7 +331,7 @@ export function keepsOthers(plain: State, told: State, author: string) {
  * with whoever holds it. Where nobody does it is an edit of `author`'s, told as
  * `arrange` tells it if that is fair and changes nothing that others hold.
  */
-export function turn(
+export function controlEdit(
     state: State,
     made: TextEdit,
     author: string,
@@ -341,8 +342,8 @@ export function turn(
         ({ owner }) => owner !== NOBODY,
     );
     return holder
-        ? type(state, made, holder.owner, habits, (plain) => plain)
-        : type(state, made, author, habits, (plain) => {
+        ? edit(state, made, holder.owner, habits, (plain) => plain)
+        : edit(state, made, author, habits, (plain) => {
               const told = arrange(plain);
               return keepsOthers(plain, told, author) ? told : plain;
           });
@@ -353,7 +354,7 @@ export function turn(
  * `to`. Left as they are unless `cs` say the same and are by the same one, so
  * nobody sees or plays anything else for it.
  */
-export function retell(
+export function rediff(
     state: State,
     [i, j]: readonly [number, number],
     [from, to]: readonly [number, number],
@@ -398,7 +399,7 @@ function isAsGood(playing: string, one: Change, other: Change): boolean {
  * of them does what one that is remembered does, but for marks, or changes no
  * more than those.
  */
-export function recall(state: State, cs: readonly Change[]): State {
+export function rediffTaken(state: State, cs: readonly Change[]): State {
     const { playing, taken } = state;
     const isTold = cs.every(
         (change) =>
@@ -411,7 +412,7 @@ export function recall(state: State, cs: readonly Change[]): State {
 }
 
 /** The changes `pick` picks play. */
-export function play(state: State, pick: Pick): State {
+export function commit(state: State, pick: Pick): State {
     const rest: Change[] = [];
     let shift = 0;
     for (const change of state.changes) {
@@ -483,7 +484,7 @@ const moved = (change: Change, shift: number): Change =>
  * else by `owner`. Code inserted at `f` comes before the insertions there that
  * `follows` picks.
  */
-export function move(
+export function rebase(
     { changes: cs, playing, taken }: State,
     [f, t]: readonly [number, number],
     x: string,

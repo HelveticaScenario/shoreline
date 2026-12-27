@@ -2,14 +2,14 @@ import { diffEdits } from '@shoreline/lang';
 import { canGoOn, type Made, onlyNew } from './backlog';
 import {
     type Change,
+    edit,
     type Habits,
     has,
     NOBODY,
-    recall,
+    rediffTaken,
     type State,
     type TextEdit,
     textOf,
-    type,
 } from './changes';
 import { atItems, follow, keyOf } from './following';
 import type { Replayed } from './goingBack';
@@ -101,9 +101,9 @@ export function toldIn(state: State, made: Made, told: State): State | null {
             !has(state.changes, change) &&
             !has(state.taken, change),
     );
-    const before = recall(state, [...state.taken, ...back]);
-    const next = type(before, made, author, APART, () => told);
-    return next.changes === told.changes ? recall(next, told.taken) : null;
+    const before = rediffTaken(state, [...state.taken, ...back]);
+    const next = edit(before, made, author, APART, () => told);
+    return next.changes === told.changes ? rediffTaken(next, told.taken) : null;
 }
 
 /** What an edit to a state writes and takes out. */

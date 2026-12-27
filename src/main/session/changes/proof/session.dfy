@@ -1,9 +1,9 @@
 include "texts.dfy"
 include "edits.dfy"
-include "turns.dfy"
-include "landings.dfy"
-include "controls.dfy"
-include "tellings.dfy"
+include "controlEdits.dfy"
+include "commits.dfy"
+include "rebases.dfy"
+include "rediffs.dfy"
 include "marks.dfy"
 
 /**
@@ -13,41 +13,41 @@ include "marks.dfy"
 module Session {
   import opened Texts
   import opened Edits
-  import opened Turns
-  import opened Landings
-  import opened Controls
-  import opened Tellings
+  import opened ControlEdits
+  import opened Commits
+  import opened Rebases
+  import opened Rediffs
   import opened Marks
 
   /** Everything that happens to a buffer that plays. */
   datatype Step =
     /** `text` is typed over the text everyone sees from `start` to `end`. */
-    | Typing(start: nat, end: nat, text: string, author: string, habits: Habits, told: State)
+    | Edit(start: nat, end: nat, text: string, author: string, habits: Habits, told: State)
     /** A control that `author` moved writes `text` there. */
-    | Turning(start: nat, end: nat, text: string, author: string, habits: Habits, told: State)
+    | ControlEdit(start: nat, end: nat, text: string, author: string, habits: Habits, told: State)
     /** An update plays the changes `pick` picks. */
-    | Landing(pick: Change -> bool)
+    | Commit(pick: Change -> bool)
     /** A control sets what plays from `from` to `to` to `value`. */
-    | Control(from: nat, to: nat, value: string, owner: string, follows: Change -> bool)
+    | Rebase(from: nat, to: nat, value: string, owner: string, follows: Change -> bool)
     /** Changes `i` up to `j` are told as `cs`, before someone writes beside them. */
-    | Retelling(i: nat, j: nat, first: nat, last: nat, cs: seq<Change>)
+    | Rediff(i: nat, j: nat, first: nat, last: nat, cs: seq<Change>)
     /** What is remembered of edits that others took is told as `cs`. */
-    | Recalling(cs: seq<Change>)
+    | RediffTaken(cs: seq<Change>)
 
   /** Whether a step changes the text everyone sees. */
-  predicate IsWriting(step: Step) { step.Typing? || step.Turning? }
+  predicate IsWriting(step: Step) { step.Edit? || step.ControlEdit? }
 
   /** Whether a step is all that writing does, and nothing plays or moves. */
-  predicate IsOfWriting(step: Step) { IsWriting(step) || step.Retelling? || step.Recalling? }
+  predicate IsOfWriting(step: Step) { IsWriting(step) || step.Rediff? || step.RediffTaken? }
 
   predicate Can(s: State, step: Step) requires Valid(s) {
     match step
-    case Typing(start, end, _, _, _, _) => start <= end <= |Text(s)|
-    case Turning(start, end, _, _, _, _) => start <= end <= |Text(s)|
-    case Landing(_) => true
-    case Control(from, to, _, _, _) => from <= to <= |s.playing|
-    case Retelling(_, _, _, _, _) => true
-    case Recalling(_) => true
+    case Edit(start, end, _, _, _, _) => start <= end <= |Text(s)|
+    case ControlEdit(start, end, _, _, _, _) => start <= end <= |Text(s)|
+    case Commit(_) => true
+    case Rebase(from, to, _, _, _) => from <= to <= |s.playing|
+    case Rediff(_, _, _, _, _) => true
+    case RediffTaken(_) => true
   }
 
   function Next(s: State, step: Step): (t: State)
@@ -55,20 +55,20 @@ module Session {
     ensures Valid(t)
   {
     match step
-    case Typing(start, end, text, author, habits, told) =>
-      TypeKeepsText(s, start, end, text, author, habits, told);
-      Type(s, start, end, text, author, habits, told)
-    case Turning(start, end, text, author, habits, told) =>
-      TurnKeepsText(s, start, end, text, author, habits, told);
-      Turn(s, start, end, text, author, habits, told)
-    case Landing(pick) => PlayKeepsText(s, pick); Play(s, pick)
-    case Control(from, to, value, owner, follows) =>
-      MoveKeepsText(s, from, to, value, owner, follows);
-      Move(s, from, to, value, owner, follows)
-    case Retelling(i, j, first, last, cs) =>
-      RetellKeepsText(s, i, j, first, last, cs);
-      Retell(s, i, j, first, last, cs)
-    case Recalling(cs) => Recall(s, cs)
+    case Edit(start, end, text, author, habits, told) =>
+      EditKeepsText(s, start, end, text, author, habits, told);
+      Edits.Edit(s, start, end, text, author, habits, told)
+    case ControlEdit(start, end, text, author, habits, told) =>
+      ControlEditKeepsText(s, start, end, text, author, habits, told);
+      ControlEdits.ControlEdit(s, start, end, text, author, habits, told)
+    case Commit(pick) => CommitKeepsText(s, pick); Commits.Commit(s, pick)
+    case Rebase(from, to, value, owner, follows) =>
+      RebaseKeepsText(s, from, to, value, owner, follows);
+      Rebases.Rebase(s, from, to, value, owner, follows)
+    case Rediff(i, j, first, last, cs) =>
+      RediffKeepsText(s, i, j, first, last, cs);
+      Rediffs.Rediff(s, i, j, first, last, cs)
+    case RediffTaken(cs) => Rediffs.RediffTaken(s, cs)
   }
 
   predicate CanAll(s: State, steps: seq<Step>)
@@ -106,10 +106,10 @@ module Session {
     ensures Next(s, step).playing == s.playing
     ensures Text(Next(s, step)) == Text(s)[..step.start] + step.text + Text(s)[step.end..]
   {
-    if step.Typing? {
-      TypeKeepsText(s, step.start, step.end, step.text, step.author, step.habits, step.told);
+    if step.Edit? {
+      EditKeepsText(s, step.start, step.end, step.text, step.author, step.habits, step.told);
     } else {
-      TurnKeepsText(s, step.start, step.end, step.text, step.author, step.habits, step.told);
+      ControlEditKeepsText(s, step.start, step.end, step.text, step.author, step.habits, step.told);
     }
   }
 
@@ -118,10 +118,10 @@ module Session {
     ensures Text(Next(s, step)) == Written(Text(s), step)
   {
     match step {
-      case Landing(pick) => PlayKeepsText(s, pick);
-      case Control(from, to, value, owner, follows) => MoveKeepsText(s, from, to, value, owner, follows);
-      case Retelling(i, j, first, last, cs) => RetellKeepsText(s, i, j, first, last, cs);
-      case Recalling(_) =>
+      case Commit(pick) => CommitKeepsText(s, pick);
+      case Rebase(from, to, value, owner, follows) => RebaseKeepsText(s, from, to, value, owner, follows);
+      case Rediff(i, j, first, last, cs) => RediffKeepsText(s, i, j, first, last, cs);
+      case RediffTaken(_) =>
       case _ => WritingKeepsText(s, step);
     }
   }
@@ -150,13 +150,13 @@ module Session {
     requires Valid(s) && Can(s, step)
   {
     match step
-    case Typing(start, end, _, author, _, _) =>
+    case Edit(start, end, _, author, _, _) =>
       author != you && Elsewhere(s, start, end, you) && !GivesBack(s, Next(s, step), you)
-    case Turning(start, end, _, author, _, _) => author != you && Elsewhere(s, start, end, you)
-    case Landing(pick) => forall c <- s.changes :: c.owner == you ==> !pick(c)
-    case Control(from, to, _, owner, follows) => owner != you && forall c <- Under(s, from, to, follows).1 :: c.owner != you
-    case Retelling(i, _, _, _, _) => i < |s.changes| ==> s.changes[i].owner != you
-    case Recalling(_) => true
+    case ControlEdit(start, end, _, author, _, _) => author != you && Elsewhere(s, start, end, you)
+    case Commit(pick) => forall c <- s.changes :: c.owner == you ==> !pick(c)
+    case Rebase(from, to, _, owner, follows) => owner != you && forall c <- Under(s, from, to, follows).1 :: c.owner != you
+    case Rediff(i, _, _, _, _) => i < |s.changes| ==> s.changes[i].owner != you
+    case RediffTaken(_) => true
   }
 
   predicate AreOfOthers(s: State, steps: seq<Step>, you: string)
@@ -175,14 +175,14 @@ module Session {
   {
     if steps != [] {
       match steps[0] {
-        case Typing(start, end, text, author, habits, told) =>
-          TypeElsewhere(s, start, end, text, author, habits, told, you);
-        case Turning(start, end, text, author, habits, told) =>
-          TurnElsewhere(s, start, end, text, author, habits, told, you);
-        case Landing(pick) => PlayKeepsPending(s, pick, you);
-        case Control(from, to, value, owner, follows) => MoveKeepsPending(s, from, to, value, owner, follows, you);
-        case Retelling(i, j, first, last, cs) => RetellKeepsPending(s, i, j, first, last, cs, you);
-        case Recalling(_) =>
+        case Edit(start, end, text, author, habits, told) =>
+          EditElsewhere(s, start, end, text, author, habits, told, you);
+        case ControlEdit(start, end, text, author, habits, told) =>
+          ControlEditElsewhere(s, start, end, text, author, habits, told, you);
+        case Commit(pick) => CommitKeepsPending(s, pick, you);
+        case Rebase(from, to, value, owner, follows) => RebaseKeepsPending(s, from, to, value, owner, follows, you);
+        case Rediff(i, j, first, last, cs) => RediffKeepsPending(s, i, j, first, last, cs, you);
+        case RediffTaken(_) =>
       }
       YoursStay(Next(s, steps[0]), steps[1..], you);
     }
@@ -192,28 +192,28 @@ module Session {
     requires Valid(s) && Can(s, step) && IsOfOthers(s, step, you) && IsOfWriting(step)
     ensures Pick(Next(s, step).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
   {
-    if step.Retelling? {
-      RetellKeepsPending(s, step.i, step.j, step.first, step.last, step.cs, you);
-    } else if step.Typing? {
-      TypeElsewhere(s, step.start, step.end, step.text, step.author, step.habits, step.told, you);
-    } else if step.Turning? {
-      TurnElsewhere(s, step.start, step.end, step.text, step.author, step.habits, step.told, you);
+    if step.Rediff? {
+      RediffKeepsPending(s, step.i, step.j, step.first, step.last, step.cs, you);
+    } else if step.Edit? {
+      EditElsewhere(s, step.start, step.end, step.text, step.author, step.habits, step.told, you);
+    } else if step.ControlEdit? {
+      ControlEditElsewhere(s, step.start, step.end, step.text, step.author, step.habits, step.told, you);
     }
   }
 
   // When they give you back an edit, you still hold all you held, and nothing but
   // that was not yours.
   lemma GivingBackTakesNothing(s: State, step: Step, you: string, c: Change)
-    requires Valid(s) && Can(s, step) && step.Typing? && step.author != you && c.owner == you
+    requires Valid(s) && Can(s, step) && step.Edit? && step.author != you && c.owner == you
     requires Elsewhere(s, step.start, step.end, you)
     ensures c in s.changes ==> c in Next(s, step).changes
     ensures c in Next(s, step).changes ==> c in s.changes || c in s.taken
   {
     if c in s.changes {
-      TypeTakesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, c);
+      EditTakesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, c);
     }
     if c in Next(s, step).changes {
-      TypeGivesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, c);
+      EditGivesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, c);
     }
   }
 
@@ -256,13 +256,13 @@ module Session {
 
   // 5. After someone else's update plays, yours plays both: what theirs changed
   // and every edit of yours.
-  lemma LandingAddsUp(s: State, pick: Change -> bool, you: string)
+  lemma CommitAddsUp(s: State, pick: Change -> bool, you: string)
     requires Valid(s)
-    ensures UpdateOf(Next(s, Landing(pick)), you) == Update(s, (c: Change) => pick(c) || c.owner == you)
+    ensures UpdateOf(Next(s, Commit(pick)), you) == Update(s, (c: Change) => pick(c) || c.owner == you)
   {
     var also := (who: string) => who == you;
-    var t := Play(s, pick);
-    PlayKeepsOthers(s, pick, also);
+    var t := Commits.Commit(s, pick);
+    CommitKeepsOthers(s, pick, also);
     PickAgree(t.changes, By(also), IsBy(you));
     PickAgree(s.changes, (c: Change) => pick(c) || also(c.owner), (c: Change) => pick(c) || c.owner == you);
   }
@@ -365,36 +365,36 @@ module Session {
   }
 
   // 6. An update that was asked for at `s` and lands once `since` was typed
-  // plays what it was asked to, but for what `moves` set, and leaves the text as
+  // plays what it was asked to, but for what `rebases` set, and leaves the text as
   // it is by then: `again` does to what was left of `s` what `since` did, in as
   // many edits or in fewer.
-  lemma LandingLater(s: State, pick: Change -> bool, moves: seq<Step>, since: seq<Step>, again: seq<Step>)
+  lemma CommitLater(s: State, pick: Change -> bool, rebases: seq<Step>, since: seq<Step>, again: seq<Step>)
     requires Valid(s) && CanAll(s, since) && DoesTheSame(s, since, again)
-    requires (forall step <- moves :: step.Control?) && CanAll(Next(s, Landing(pick)), moves)
-    ensures var left := After(Next(s, Landing(pick)), moves);
-      && (moves == [] ==> left.playing == Update(s, pick))
+    requires (forall step <- rebases :: step.Rebase?) && CanAll(Next(s, Commit(pick)), rebases)
+    ensures var left := After(Next(s, Commit(pick)), rebases);
+      && (rebases == [] ==> left.playing == Update(s, pick))
       && CanAll(left, again)
       && After(left, again).playing == left.playing
       && Text(After(left, again)) == Text(After(s, since))
   {
-    var left := After(Next(s, Landing(pick)), moves);
-    PlayKeepsText(s, pick);
-    MovesKeepText(Next(s, Landing(pick)), moves);
+    var left := After(Next(s, Commit(pick)), rebases);
+    CommitKeepsText(s, pick);
+    RebasesKeepText(Next(s, Commit(pick)), rebases);
     CanWriteIsCan(left, again);
     NothingIsLost(s, since);
     NothingIsLost(left, again);
     TypingNeverPlays(left, again);
   }
 
-  lemma MovesKeepText(s: State, moves: seq<Step>)
-    requires Valid(s) && CanAll(s, moves) && forall step <- moves :: step.Control?
-    ensures Text(After(s, moves)) == Text(s)
-    decreases |moves|
+  lemma RebasesKeepText(s: State, rebases: seq<Step>)
+    requires Valid(s) && CanAll(s, rebases) && forall step <- rebases :: step.Rebase?
+    ensures Text(After(s, rebases)) == Text(s)
+    decreases |rebases|
   {
-    if moves != [] {
-      assert moves[0] in moves;
-      StepWrites(s, moves[0]);
-      MovesKeepText(Next(s, moves[0]), moves[1..]);
+    if rebases != [] {
+      assert rebases[0] in rebases;
+      StepWrites(s, rebases[0]);
+      RebasesKeepText(Next(s, rebases[0]), rebases[1..]);
     }
   }
 
@@ -413,7 +413,7 @@ module Session {
   // does to the code that plays just what one that you made does, or nothing.
   lemma NobodyGivesYouCode(s: State, steps: seq<Step>, you: string, c: Change)
     requires Valid(s) && CanAll(s, steps) && c.owner == you
-    requires forall step <- steps :: step.Recalling? || (step.Typing? && step.author != you)
+    requires forall step <- steps :: step.RediffTaken? || (step.Edit? && step.author != you)
     requires c in After(s, steps).changes + After(s, steps).taken
     ensures IsYours(s, c)
     decreases |steps|
@@ -428,8 +428,8 @@ module Session {
       var d :| d in t.changes + t.taken && (d == c || IsAsGood(s.playing, d, c));
       if d != c { assert IsAsGood(s.playing, d, c); }
       assert d.owner == you;
-      if step.Typing? {
-        TypeGivesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, d);
+      if step.Edit? {
+        EditGivesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, d);
         assert d in s.changes + s.taken;
       } else if d !in s.changes + s.taken {
         if IsNoCode(s.playing, d) {
@@ -449,15 +449,15 @@ module Session {
     s: State, from: nat, to: nat, value: string, owner: string, follows: Change -> bool, you: string
   )
     requires Valid(s) && from <= to <= |s.playing|
-    requires IsOfOthers(s, Control(from, to, value, owner, follows), you)
+    requires IsOfOthers(s, Rebase(from, to, value, owner, follows), you)
     ensures var was := UpdateOf(s, you);
       exists a: nat, b: nat :: a <= b <= |was| && was[a..b] == s.playing[from..to]
-        && UpdateOf(Next(s, Control(from, to, value, owner, follows)), you) == was[..a] + value + was[b..]
+        && UpdateOf(Next(s, Rebase(from, to, value, owner, follows)), you) == was[..a] + value + was[b..]
   {
     var who := (each: string) => each == you;
-    var t := Move(s, from, to, value, owner, follows);
-    assert Next(s, Control(from, to, value, owner, follows)) == t;
-    MoveReachesOthers(s, from, to, value, owner, follows, who);
+    var t := Rebases.Rebase(s, from, to, value, owner, follows);
+    assert Next(s, Rebase(from, to, value, owner, follows)) == t;
+    RebaseReachesOthers(s, from, to, value, owner, follows, who);
     OfOne(s, who, you);
     OfOne(t, who, you);
   }
@@ -467,30 +467,30 @@ module Session {
   // other edit is as it was. Where nobody holds any of it, it is an edit of
   // `author`'s, and you hold what you held.
   lemma ControlsTakeNothing(s: State, step: Step, you: string)
-    requires Valid(s) && step.Turning? && Can(s, step) && you != step.author && you != Nobody
+    requires Valid(s) && step.ControlEdit? && Can(s, step) && you != step.author && you != Nobody
     ensures var (r, t) := (Around(s, step.start, step.end, step.habits), Next(s, step));
       if IsHeld(r.mid) then IsStillHeld(t.changes, r.left, r.mid, r.right)
       else Pick(t.changes, IsBy(you)) == Pick(s.changes, IsBy(you))
   {
-    var Turning(start, end, text, author, habits, told) := step;
+    var ControlEdit(start, end, text, author, habits, told) := step;
     if IsHeld(Around(s, start, end, habits).mid) {
-      TurnKeepsHolder(s, start, end, text, author, habits, told);
+      ControlEditKeepsHolder(s, start, end, text, author, habits, told);
     } else {
-      TurnLeavesOthers(s, start, end, text, author, habits, told, you);
+      ControlEditLeavesOthers(s, start, end, text, author, habits, told, you);
     }
   }
 
   // 10. Telling edits otherwise changes nothing that anyone sees or plays, not
   // even the one whose they are.
-  lemma RetellingChangesNothing(s: State, step: Step, you: string)
-    requires Valid(s) && step.Retelling? && Can(s, step)
+  lemma RediffChangesNothing(s: State, step: Step, you: string)
+    requires Valid(s) && step.Rediff? && Can(s, step)
     ensures Text(Next(s, step)) == Text(s) && Next(s, step).playing == s.playing
     ensures UpdateOf(Next(s, step), you) == UpdateOf(s, you)
   {
-    var Retelling(i, j, first, last, cs) := step;
+    var Rediff(i, j, first, last, cs) := step;
     var who := (each: string) => each == you;
-    RetellKeepsText(s, i, j, first, last, cs);
-    RetellKeepsUpdates(s, i, j, first, last, cs, who);
+    RediffKeepsText(s, i, j, first, last, cs);
+    RediffKeepsUpdates(s, i, j, first, last, cs, who);
     OfOne(s, who, you);
     OfOne(Next(s, step), who, you);
   }

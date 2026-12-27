@@ -1,5 +1,5 @@
 import type { Written } from './backlog';
-import { type Change, retell, type State } from './changes';
+import { type Change, rediff, type State } from './changes';
 import { placesOf } from './places';
 import { isSeparator } from './telling';
 
@@ -81,7 +81,7 @@ function clearedOf(
     const passed = playing.slice(Math.max(first, 0), last);
     const slidOn = () =>
         isSeparator(passed)
-            ? retell(state, [i, j], [first, last], slid(run, by, passed))
+            ? rediff(state, [i, j], [first, last], slid(run, by, passed))
             : state;
     const ways = [
         slidOn,
@@ -101,7 +101,7 @@ export function slidWith(state: State, k: number, by: number): State {
     if (text === '') {
         told = deletedOff(state, k, by);
     } else if (from === to && isSeparator(passed)) {
-        told = retell(
+        told = rediff(
             state,
             [k, k + 1],
             [first, last],
@@ -161,7 +161,7 @@ function trimmed(state: State, k: number, by: number): State {
                   },
               ];
     const first = Math.min(k, n);
-    return retell(state, [first, first + 2], [gone.from, gone.to], told);
+    return rediff(state, [first, first + 2], [gone.from, gone.to], told);
 }
 
 /** Deletion `i` told as `by` further on, if that deletes the same. */
@@ -173,7 +173,7 @@ export function deletedOff(state: State, i: number, by: number): State {
             ? state.playing.slice(first, from)
             : state.playing.slice(to, last);
     return isSeparator(passed)
-        ? retell(
+        ? rediff(
               state,
               [i, i + 1],
               [first, last],

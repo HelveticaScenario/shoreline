@@ -87,7 +87,7 @@ module Edits {
     Unless(s.playing, Change(r.from, r.to, Text(s)[r.a..start] + text + Text(s)[end..r.b], author))
   }
 
-  function Edit(
+  function PlainEdit(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits
   ): State
     requires Valid(s) && start <= end <= |Text(s)|
@@ -157,14 +157,14 @@ module Edits {
     EndsInOrder(s.changes, k, j - 1, 0, |s.playing|);
   }
 
-  lemma EditIsValid(
+  lemma PlainEditIsValid(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits
   )
     requires Valid(s) && start <= end <= |Text(s)|
-    ensures Valid(Edit(s, start, end, text, author, h))
-    ensures Edit(s, start, end, text, author, h).playing == s.playing
+    ensures Valid(PlainEdit(s, start, end, text, author, h))
+    ensures PlainEdit(s, start, end, text, author, h).playing == s.playing
     // 1. The text is as it was, with the edit made and nothing else.
-    ensures Text(Edit(s, start, end, text, author, h))
+    ensures Text(PlainEdit(s, start, end, text, author, h))
          == Text(s)[..start] + text + Text(s)[end..]
   {
     var (p, live) := (s.playing, Text(s));
@@ -224,12 +224,12 @@ module Edits {
       || ReachEnd(s.changes, 0, start, end) < Start(s.changes, k)
   }
 
-  lemma EditElsewhere(
+  lemma PlainEditElsewhere(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, you: string
   )
     requires Valid(s) && start <= end <= |Text(s)| && author != you
     requires Elsewhere(s, start, end, you)
-    ensures Pick(Edit(s, start, end, text, author, h).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
+    ensures Pick(PlainEdit(s, start, end, text, author, h).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
   {
     var r := Around(s, start, end, h);
     var i := Left(s.changes, 0, start, end, h);
@@ -318,13 +318,13 @@ module Edits {
    * An edit by `author`, told as `told` if that is fair. Here `told` is any
    * state at all, so nothing depends on how it is arrived at.
    */
-  function Type(
+  function Edit(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State
   ): State
     requires Valid(s) && start <= end <= |Text(s)|
   {
-    EditIsValid(s, start, end, text, author, h);
-    var plain := Edit(s, start, end, text, author, h);
+    PlainEditIsValid(s, start, end, text, author, h);
+    var plain := PlainEdit(s, start, end, text, author, h);
     var changes := if IsFair(s, start, end, author, h, plain, told) then told.changes else plain.changes;
     State(s.playing, changes, Latest(Pick(
       s.taken + Pick(s.changes, IsNotBy(author)),
@@ -332,27 +332,27 @@ module Edits {
     )))
   }
 
-  lemma TypeIsToldOrPlain(
+  lemma EditIsToldOrPlain(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State
   )
     requires Valid(s) && start <= end <= |Text(s)|
-    ensures var cs := Type(s, start, end, text, author, h, told).changes;
-      cs == told.changes || cs == Edit(s, start, end, text, author, h).changes
+    ensures var cs := Edit(s, start, end, text, author, h, told).changes;
+      cs == told.changes || cs == PlainEdit(s, start, end, text, author, h).changes
   {}
 
   // The text is as it was, with the edit made and nothing else. What plays
   // stays as it was.
-  lemma TypeKeepsText(
+  lemma EditKeepsText(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State
   )
     requires Valid(s) && start <= end <= |Text(s)|
-    ensures var t := Type(s, start, end, text, author, h, told);
+    ensures var t := Edit(s, start, end, text, author, h, told);
       Valid(t) && t.playing == s.playing && Text(t) == Text(s)[..start] + text + Text(s)[end..]
   {
-    EditIsValid(s, start, end, text, author, h);
+    PlainEditIsValid(s, start, end, text, author, h);
     ChangesInOrder(s.changes, 0, |s.playing|);
     PickIn(s.changes, IsNotBy(author));
-    var changes := Type(s, start, end, text, author, h, told).changes;
+    var changes := Edit(s, start, end, text, author, h, told).changes;
     PickIn(s.taken + Pick(s.changes, IsNotBy(author)), (c: Change) => c !in changes);
   }
 
@@ -387,16 +387,16 @@ module Edits {
   // Whatever anyone types, and however it is told, you hold every change you
   // held, unless they type in or right beside one, and no other, unless they put
   // back one that was taken.
-  lemma TypeElsewhere(
+  lemma EditElsewhere(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State, you: string
   )
     requires Valid(s) && start <= end <= |Text(s)| && author != you
-    requires Elsewhere(s, start, end, you) && !GivesBack(s, Type(s, start, end, text, author, h, told), you)
-    ensures Pick(Type(s, start, end, text, author, h, told).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
+    requires Elsewhere(s, start, end, you) && !GivesBack(s, Edit(s, start, end, text, author, h, told), you)
+    ensures Pick(Edit(s, start, end, text, author, h, told).changes, IsBy(you)) == Pick(s.changes, IsBy(you))
   {
-    EditIsValid(s, start, end, text, author, h);
-    var (plain, mine, others) := (Edit(s, start, end, text, author, h), IsBy(you), IsNotBy(author));
-    var t := Type(s, start, end, text, author, h, told);
+    PlainEditIsValid(s, start, end, text, author, h);
+    var (plain, mine, others) := (PlainEdit(s, start, end, text, author, h), IsBy(you), IsNotBy(author));
+    var t := Edit(s, start, end, text, author, h, told);
     if IsFair(s, start, end, author, h, plain, told) {
       var theirs := Pick(told.changes, others);
       var kept := KeptFrom(s, start, end, author);
@@ -419,21 +419,21 @@ module Edits {
         Pick(s.changes, mine);
       }
     } else {
-      EditElsewhere(s, start, end, text, author, h, you);
+      PlainEditElsewhere(s, start, end, text, author, h, you);
     }
   }
 
   // An edit that gives you back a change takes none from you, unless it is in or
   // right beside it.
-  lemma TypeTakesNothing(
+  lemma EditTakesNothing(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State, c: Change
   )
     requires Valid(s) && start <= end <= |Text(s)| && author != c.owner
     requires Elsewhere(s, start, end, c.owner) && c in s.changes
-    ensures c in Type(s, start, end, text, author, h, told).changes
+    ensures c in Edit(s, start, end, text, author, h, told).changes
   {
-    EditIsValid(s, start, end, text, author, h);
-    var (plain, mine, others) := (Edit(s, start, end, text, author, h), IsBy(c.owner), IsNotBy(author));
+    PlainEditIsValid(s, start, end, text, author, h);
+    var (plain, mine, others) := (PlainEdit(s, start, end, text, author, h), IsBy(c.owner), IsNotBy(author));
     PickIn(s.changes, mine);
     assert c in Pick(s.changes, mine);
     if IsFair(s, start, end, author, h, plain, told) {
@@ -445,22 +445,22 @@ module Edits {
       PickIn(theirs, (d: Change) => d in kept);
       PickIn(told.changes, others);
     } else {
-      EditElsewhere(s, start, end, text, author, h, c.owner);
+      PlainEditElsewhere(s, start, end, text, author, h, c.owner);
       PickIn(plain.changes, mine);
     }
   }
 
   // Nobody's typing puts code in your name: you hold only changes you held.
-  lemma TypeGivesNothing(
+  lemma EditGivesNothing(
     s: State, start: nat, end: nat, text: string, author: string, h: Habits, told: State, c: Change
   )
     requires Valid(s) && start <= end <= |Text(s)| && author != c.owner
-    requires var t := Type(s, start, end, text, author, h, told); c in t.changes || c in t.taken
+    requires var t := Edit(s, start, end, text, author, h, told); c in t.changes || c in t.taken
     ensures c in s.changes || c in s.taken
   {
-    EditIsValid(s, start, end, text, author, h);
-    var (plain, others) := (Edit(s, start, end, text, author, h), IsNotBy(author));
-    var t := Type(s, start, end, text, author, h, told);
+    PlainEditIsValid(s, start, end, text, author, h);
+    var (plain, others) := (PlainEdit(s, start, end, text, author, h), IsNotBy(author));
+    var t := Edit(s, start, end, text, author, h, told);
     if c !in t.changes {
       PickIn(s.taken + Pick(s.changes, others), (d: Change) => d !in t.changes);
       PickIn(s.changes, others);

@@ -3,7 +3,7 @@ import {
     type Change,
     growth,
     has,
-    retell,
+    rediff,
     type State,
     updateOf,
 } from './changes';
@@ -156,7 +156,7 @@ function settleRun(
         }))
         .filter(({ from, text, to }) => text !== playing.slice(from, to));
     const cs = asWritten(settled, run, playing);
-    return retell(
+    return rediff(
         state,
         [first, last],
         [
