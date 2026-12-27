@@ -51,7 +51,9 @@ describe('an update in a shared session', () => {
         const s = await start(["bass: $saw('c2')", "lead: $sine('e4')"]);
         edit('g1', "'e4'", "'g4'");
         edit('host', "$saw('c2')", '$saw(');
-        await expect(s.run('host')).rejects.toThrow(/DSL execution error/);
+        await expect(s.run('host')).rejects.toThrow(
+            'Your edits are not finished (line 1)',
+        );
         expect(s.committedSource()).toBe(
             ["bass: $saw('c2')", "lead: $sine('e4')"].join('\n'),
         );

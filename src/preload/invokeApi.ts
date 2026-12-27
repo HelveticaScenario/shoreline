@@ -148,6 +148,18 @@ const INVOKE_METHODS = {
         whatsNew: 'RELEASE_NOTES_WHATS_NEW',
         getAll: 'RELEASE_NOTES_GET_ALL',
     },
+    /** Patch histories: reading, marking and restoring updates. */
+    history: {
+        get: 'HISTORY_GET',
+        source: 'HISTORY_SOURCE',
+        tag: 'HISTORY_TAG',
+        star: 'HISTORY_STAR',
+        holds: 'HISTORY_HOLDS',
+        restore: 'HISTORY_RESTORE',
+        undoRestore: 'HISTORY_UNDO_RESTORE',
+        untitledClosed: 'HISTORY_UNTITLED_CLOSED',
+        buffersReopened: 'HISTORY_BUFFERS_REOPENED',
+    },
     session: {
         host: 'SESSION_HOST',
         join: 'SESSION_JOIN',
@@ -158,6 +170,7 @@ const INVOKE_METHODS = {
         openFile: 'SESSION_OPEN_FILE',
         closeFile: 'SESSION_CLOSE_FILE',
         getDocState: 'SESSION_GET_DOC_STATE',
+        /** Sends an edit, made the `kind` way, to the session. */
         applyYjsUpdate: 'SESSION_APPLY_YJS_UPDATE',
         updateCursor: 'SESSION_UPDATE_CURSOR',
         updateName: 'SESSION_UPDATE_NAME',

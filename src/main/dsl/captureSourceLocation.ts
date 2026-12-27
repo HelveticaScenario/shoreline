@@ -4,24 +4,27 @@ import type {
     RunTableCall,
 } from '@shoreline/lang';
 
-/** The lines of the script before the patch's own. */
-let wrapperLines = 0;
-/** Reads the running script's positions as the patch's. */
-let positions: PatchPositions | null = null;
+/** What the positions of the script that runs mean. */
+interface RunningPatch {
+    /** The line its errors name for one of its own, or null for none. */
+    readonly namedLine: (line: number) => number | null;
+    readonly positions: PatchPositions;
+    /** The lines of the script before the patch's own. */
+    readonly wrapperLines: number;
+}
 
-/** Set what the positions of the script that runs mean, or that none does. */
-export function setRunningPatch(
-    patch: { positions: PatchPositions; wrapperLines: number } | null,
-): void {
-    positions = patch?.positions ?? null;
-    wrapperLines = patch?.wrapperLines ?? 0;
+let running: RunningPatch | null = null;
+
+/** Set the patch that runs, or that none does. */
+export function setRunningPatch(patch: RunningPatch | null): void {
+    running = patch;
 }
 
 /** The call the running patch has at `location`. */
 export function runningCallAt(
     location: PatchLocation | undefined,
 ): RunTableCall | undefined {
-    return location && positions?.callAt(location);
+    return location && running?.positions.callAt(location);
 }
 
 let pinnedLocation: PatchLocation | undefined;
@@ -78,9 +81,25 @@ export function errorSourceLocation(error: unknown): PatchLocation | undefined {
     return typeof stack === 'string' ? patchLocationIn(stack) : undefined;
 }
 
+type Line = Pick<PatchLocation, 'line'>;
+
+/** The line an error about `location` names, or null when it names none. */
+function namedLineOf(location: Line | undefined): number | null {
+    return location && running
+        ? running.namedLine(location.line)
+        : (location?.line ?? null);
+}
+
 /** ` (line N)` for an error message about `location`, or nothing without one. */
-export function lineSuffix(location: { line: number } | undefined): string {
-    return location ? ` (line ${location.line})` : '';
+export function lineSuffix(location: Line | undefined): string {
+    const line = namedLineOf(location);
+    return line === null ? '' : ` (line ${line})`;
+}
+
+/** `lineSuffix` as ` at line N`, for the middle of a message. */
+export function atLine(location: Line | undefined): string {
+    const line = namedLineOf(location);
+    return line === null ? '' : ` at line ${line}`;
 }
 
 /**
@@ -91,16 +110,13 @@ export function lineSuffix(location: { line: number } | undefined): string {
 const SCRIPT_PLACE = /<anonymous>:(\d+)(?::(\d+)|\n[^\n]*\n([ \t]*)\^)/;
 
 function patchLocationIn(stack: string): PatchLocation | undefined {
-    if (!positions) {
-        return undefined;
-    }
-    const found = SCRIPT_PLACE.exec(stack);
+    const found = running && SCRIPT_PLACE.exec(stack);
     if (!found) {
         return undefined;
     }
     const [, scriptLine, scriptColumn, caretIndent] = found;
-    return positions.ofRuntime(
-        Number(scriptLine) - wrapperLines,
+    return running?.positions.ofRuntime(
+        Number(scriptLine) - running.wrapperLines,
         scriptColumn === undefined
             ? caretIndent.length + 1
             : Number(scriptColumn),

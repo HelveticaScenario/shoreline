@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import * as Y from 'yjs';
+import type { EditKind } from '../../../shared/sessionTypes';
 import { YjsModelBinding, type YjsModelBindingHost } from '../yjsModelBinding';
 import type { BindableTextModel, LocalContentChange } from '../yjsModelOps';
 
@@ -31,16 +32,6 @@ export class FakeTextModel implements BindableTextModel {
 
     getValue(): string {
         return this.text;
-    }
-
-    getFullModelRange() {
-        const end = this.getPositionAt(this.text.length);
-        return {
-            endColumn: end.column,
-            endLineNumber: end.lineNumber,
-            startColumn: 1,
-            startLineNumber: 1,
-        };
     }
 
     getPositionAt(offset: number): { lineNumber: number; column: number } {
@@ -143,23 +134,35 @@ export async function flushMicrotasks(): Promise<void> {
     await Promise.resolve();
 }
 
-/** `main.sl` holding `initial`, bound to a session whose host's doc takes its updates. */
+/**
+ * `main.sl` holding `initial`, bound to a session whose host's doc takes its
+ * updates and holds `shared`, which reaches the binding `once` that settles.
+ */
 export async function inSession(
     initial: string,
-    host: Partial<YjsModelBindingHost> = {},
+    {
+        once = Promise.resolve(),
+        shared = initial,
+        ...host
+    }: Partial<YjsModelBindingHost> & {
+        once?: Promise<void>;
+        shared?: string;
+    } = {},
 ) {
     const hostDoc = new Y.Doc();
-    hostDoc.getText('content').insert(0, initial);
+    hostDoc.getText('content').insert(0, shared);
     const state = Y.encodeStateAsUpdate(hostDoc);
     const model = new FakeTextModel(initial);
     const sent: Uint8Array[] = [];
+    const kinds: EditKind[] = [];
     const binding = bindingOver(
         { 'main.sl': model },
         {
-            getDocState: async () => state,
+            getDocState: () => once.then(() => state),
             isConnected: () => true,
-            sendUpdate: (_id, update) => {
+            sendUpdate: (_id, update, kind) => {
                 sent.push(update);
+                kinds.push(kind);
                 Y.applyUpdate(hostDoc, update);
             },
             ...host,
@@ -170,6 +173,8 @@ export async function inSession(
     return {
         binding,
         hostText: () => hostDoc.getText('content').toJSON(),
+        /** What made each update sent. */
+        kinds,
         model,
         /** A peer's edit, reaching the host's doc and this binding. */
         peerEdit: (edit: (text: Y.Text) => void) => {

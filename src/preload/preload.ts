@@ -102,6 +102,10 @@ interface PushAPI {
     releaseNotes: {
         onMenuShow: (callback: () => void) => () => void;
     };
+    history: {
+        /** Calls back with a patch file's path when its history gains records. */
+        onChange: (callback: (filePath: string) => void) => () => void;
+    };
     session: {
         onState: (callback: (snapshot: SessionSnapshot) => void) => () => void;
         onYjsUpdate: (
@@ -216,6 +220,9 @@ const pushAPI: PushAPI = {
     },
     releaseNotes: {
         onMenuShow: menuEventHandler(MENU_CHANNELS.SHOW_RELEASE_NOTES),
+    },
+    history: {
+        onChange: menuEventHandler<[string]>(IPC_CHANNELS.HISTORY_ON_CHANGE),
     },
     session: {
         onState: menuEventHandler<[SessionSnapshot]>(

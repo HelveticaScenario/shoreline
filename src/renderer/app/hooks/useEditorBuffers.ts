@@ -1,4 +1,11 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import {
+    useEffect,
+    useLayoutEffect,
+    useReducer,
+    useRef,
+    useState,
+} from 'react';
+import electronAPI from '../../electronAPI';
 import { isGuestSession } from '../../session/sessionBridge';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
 import { requote } from '../../../lang/requote';
@@ -8,15 +15,16 @@ import {
     initialBufferState,
     type BufferState,
 } from '../bufferState';
+import { DEFAULT_PATCH } from '../../../shared/defaultPatch';
 import {
-    DEFAULT_PATCH,
+    getBufferId,
     readUnsavedBuffers,
     saveUnsavedBuffers,
 } from '../buffers';
 import { createEditorViewStates } from '../editorViewStates';
 import { useBufferDiskSync } from './useBufferDiskSync';
 import { useBufferSaving } from './useBufferSaving';
-import { useBufferTabs } from './useBufferTabs';
+import { forgetUntitledHistory, useBufferTabs } from './useBufferTabs';
 import { useFileRenameDelete } from './useFileRenameDelete';
 
 interface UseEditorBuffersParams {
@@ -41,6 +49,16 @@ export function useEditorBuffers({
         restoredBuffers,
         initialBufferState,
     );
+
+    // A layout effect runs before the effects that ask for a history.
+    useLayoutEffect(() => {
+        void electronAPI.history.buffersReopened(
+            restoredBuffers.map((buffer) => ({
+                patch: getBufferId(buffer),
+                text: buffer.content,
+            })),
+        );
+    }, [restoredBuffers]);
 
     const patchCode =
         findBuffer(buffers, activeBufferId)?.content ?? defaultPatch;
@@ -137,8 +155,10 @@ export function useEditorBuffers({
             type: 'openRemoteUntitled',
         });
 
-    const closeRemoteBuffer = (bufferId: string) =>
+    const closeRemoteBuffer = (bufferId: string) => {
         dispatch({ bufferId, type: 'close' });
+        forgetUntitledHistory(bufferId);
+    };
 
     const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
         const prefix = `${oldPath}/`;

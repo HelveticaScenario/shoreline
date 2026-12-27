@@ -1,13 +1,16 @@
+import { isDeepStrictEqual } from 'node:util';
+import { controlKey, extractControls } from '@shoreline/lang';
 import { controlLockIdForApplyEvent } from '../../shared/controlLockIds';
 import {
     controlApplyEventToIntent,
     isLiveControlApplyEvent,
     type LiveControlAnchor,
-} from '../../shared/liveControlSlotSync';
+} from '../../shared/playingControls';
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
+import type { DocTextMutation } from './docTextMutation';
 import type { HostHeldGates } from './hostHeldGates';
 import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
@@ -15,7 +18,7 @@ import type { HostSlotClaims } from './hostSlotClaims';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
-export interface HostControlApplyDeps {
+export interface HostControlDeps {
     bridge: SessionHostBridge;
     docs: WorkspaceDocStore;
     heldGates: HostHeldGates;
@@ -25,7 +28,7 @@ export interface HostControlApplyDeps {
 }
 
 /** Where an `eq`/`keyframes` intent's call sits in its live buffer. */
-export function liveAnchorFor(
+function liveAnchorFor(
     docs: WorkspaceDocStore,
     intent: SemanticControlIntent,
 ): LiveControlAnchor | undefined {
@@ -46,14 +49,96 @@ export function liveAnchorFor(
 }
 
 /**
+ * Writes a control that settled in what plays of its buffer and in the runs of
+ * it on their way, whichever of them there are.
+ */
+export function playControl(
+    { bridge, docs, playback, slotClaims }: HostControlDeps,
+    intent: SemanticControlIntent,
+    fromTrackOverride?: boolean,
+): void {
+    const { bufferPath } = intent;
+    const isHeard = playback.applyLiveControl(bufferPath, intent, {
+        fromTrackOverride,
+        liveAnchor: liveAnchorFor(docs, intent),
+        style: bridge.getCodeStyle(),
+    });
+    if (isHeard && slotClaims.syncPlaying(bufferPath)) {
+        slotClaims.broadcastClaims();
+    }
+}
+
+/**
+ * Writes the sliders and toggles that a control's edit moved, and that do not
+ * play yet, in the runs of their buffer on their way, as only the text says that
+ * those moved. One that plays moves by an event, and its text alone changes when
+ * that is undone, which plays with the next update of whoever undid it.
+ */
+export function moveControlsInRuns(
+    playback: HostPlaybackController,
+    { afterText, beforeText, filePath, kind }: DocTextMutation,
+): void {
+    if (kind !== 'control' || !playback.isComing(filePath)) {
+        return;
+    }
+    const movesIn = (source: string) =>
+        new Map(
+            movableIn(source, filePath).map((intent) => [
+                `${intent.kind} ${controlKey(intent)}`,
+                intent,
+            ]),
+        );
+    const before = movesIn(beforeText);
+    const playing = movesIn(playback.playingSource(filePath) ?? '');
+    for (const [key, intent] of movesIn(afterText)) {
+        const was = before.get(key);
+        if (was && !isDeepStrictEqual(was, intent) && !playing.has(key)) {
+            playback.applyToComing(filePath, intent);
+        }
+    }
+}
+
+/** Each slider and toggle in `source`, as a move to where it is there. */
+function movableIn(source: string, bufferPath: string) {
+    const { buttons, sliders } = extractControls(source);
+    return [
+        ...sliders.flatMap((slider) =>
+            'incomplete' in slider
+                ? []
+                : [
+                      {
+                          bufferPath,
+                          group: slider.group,
+                          kind: 'slider' as const,
+                          label: slider.label,
+                          value: slider.value,
+                      },
+                  ],
+        ),
+        ...buttons.flatMap((button) =>
+            'incomplete' in button || button.mode === 'gate'
+                ? []
+                : [
+                      {
+                          bufferPath,
+                          group: button.group,
+                          kind: 'button' as const,
+                          label: button.label,
+                          pressed: button.value,
+                      },
+                  ],
+        ),
+    ];
+}
+
+/**
  * Applies a control event from `senderId` on the host: drops it when another
- * peer's lock blocks it, folds a settled edit into the playing buffer's
- * committed sources, and relays it to the renderer and the other peers. Live
- * (in-gesture) events go best-effort. Momentary buttons held down are noted,
- * so a peer that leaves lets go of them.
+ * peer's lock blocks it, writes a settled one in what plays, and relays it to
+ * the renderer and the other peers. Live (in-gesture) events go best-effort.
+ * Momentary buttons held down are noted, so a peer that leaves lets go of them.
  */
 export function applyHostControlEvent(
-    deps: HostControlApplyDeps,
+    deps: HostControlDeps,
     event: SessionControlApplyEvent,
     senderId: string,
 ): void {
@@ -75,27 +160,13 @@ export function applyHostControlEvent(
         }
     }
     deps.heldGates.note(event, senderId);
-    if (!isLive && deps.playback.isPlayingBuffer(event.bufferPath)) {
-        const intent = controlApplyEventToIntent(event);
-        if (
-            intent &&
-            deps.playback.applyLiveControlToCommitted(
-                event.bufferPath,
-                intent,
-                {
-                    liveAnchor: liveAnchorFor(deps.docs, intent),
-                    style: deps.bridge.getCodeStyle(),
-                },
-            )
-        ) {
-            if (deps.slotClaims.syncCommitted(event.bufferPath)) {
-                deps.slotClaims.broadcastClaims();
-            }
-        }
+    const intent = isLive ? null : controlApplyEventToIntent(event);
+    if (intent) {
+        playControl(deps, { ...intent, bufferPath: event.bufferPath });
     }
     const isHostSender = senderId === deps.peerRegistry.selfId;
     if (!isHostSender) {
-        deps.bridge.onControlApply?.(event);
+        deps.bridge.onControlApply?.(event, senderId);
     }
     const excludePeerId = isHostSender ? undefined : senderId;
     if (isLive) {

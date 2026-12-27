@@ -15,6 +15,7 @@ export interface AppCommandHandlers {
     newFile: () => void;
     closeActiveBuffer: () => void;
     save: () => void;
+    star: () => void;
     openWorkspace: () => void;
     openKeybindings: () => void;
     showCommandPalette: () => void;
@@ -112,6 +113,11 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
                 'shoreline.save',
                 () => run('save'),
                 { category: 'File', label: 'Save' },
+            ],
+            [
+                'shoreline.star',
+                () => run('star'),
+                { category: 'Patch', label: 'Star Last Update' },
             ],
             [
                 'shoreline.openWorkspace',

@@ -63,13 +63,12 @@ describe('top-level const bindings and void global calls', () => {
         expect(validation.validTracks.map((t) => t.name.value)).toEqual([
             'lead',
         ]);
-        const scopes = buildScopes(parsed.program);
-        expect(
-            topLevelGlobalCall(parsed.program.body[2], scopes)?.calleeName,
-        ).toBe('$setTempo');
-        expect(
-            topLevelGlobalCall(parsed.program.body[4], scopes)?.calleeName,
-        ).toBe('console.log');
+        expect(topLevelGlobalCall(parsed.program.body[2])?.calleeName).toBe(
+            '$setTempo',
+        );
+        expect(topLevelGlobalCall(parsed.program.body[4])?.calleeName).toBe(
+            'console.log',
+        );
         expect(topLevelConstBinding(parsed.program.body[5])?.name).toBe(
             '_hidden',
         );

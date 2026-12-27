@@ -1,6 +1,6 @@
 import schemas from '@modular/core/schemas.json';
 import type { ModuleSchema } from '@modular/core';
-import { DEFAULT_PATCH } from '../../renderer/app/buffers';
+import { DEFAULT_PATCH } from '../../shared/defaultPatch';
 import { GUIDE_SOURCES } from '../../renderer/docs/guide/guideSources';
 import { dslModules } from '../../shared/dsl/dslModuleDocs';
 import { GLOBAL_ENTRIES } from '../../shared/dsl/globalDocs';

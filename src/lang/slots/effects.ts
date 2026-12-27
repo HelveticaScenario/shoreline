@@ -4,9 +4,10 @@ import {
     type ShorelineNode,
     type Statement,
 } from '../ast';
-import { LIST_CHANGES } from '../effects/methods';
+import { KNOWN_GLOBALS, LIST_CHANGES } from '../effects/methods';
 import { dotMember, isFunction, unwrapAssertions } from '../nodeQueries';
 import type { ScopeIndex } from '../scope';
+import { MISSING_NAME } from '../scopeNames';
 import { walkAst } from '../walk';
 
 /** Globals that write into their first argument. */
@@ -21,26 +22,28 @@ const OBJECT_MUTATING_GLOBALS: ReadonlySet<string> = new Set([
     'Reflect.set',
 ]);
 
-/** The patch's top-level value bindings that a statement uses, by name. */
+/**
+ * The top-level names that a statement uses. They count whether or not the
+ * patch declares them, so that another statement never decides what this one's
+ * are.
+ */
 export interface StatementEffects {
-    /** Every top-level binding it names. */
+    /** Every name it uses, but for those of modules and known globals. */
     readonly reads: ReadonlySet<string>;
-    /** Top-level bindings it assigns, deletes from, or changes in place. */
+    /** What it assigns, deletes from, or changes in place. */
     readonly writes: ReadonlySet<string>;
-    /** Top-level bindings it calls by name (`bump()`). */
+    /** What it calls by name (`bump()`), but for modules and known globals. */
     readonly callees: ReadonlySet<string>;
 }
 
-/** The name of the top-level value binding `id` refers to, if it does. */
-function rootBindingName(id: Identifier, scopes: ScopeIndex): string | null {
+/** Whether nothing inside the statement `id` is in declares what it names. */
+function isTopLevelName(id: Identifier, scopes: ScopeIndex): boolean {
     const resolved = scopes.resolve(id);
-    return resolved &&
-        resolved.scope === scopes.root &&
-        resolved.kind !== 'track' &&
-        resolved.kind !== 'inline'
-        ? resolved.name
-        : null;
+    return resolved ? resolved.scope === scopes.root : id.name !== MISSING_NAME;
 }
+
+const isLibraryName = (name: string) =>
+    name.startsWith('$') || KNOWN_GLOBALS.has(name);
 
 /** Root identifier at the base of a member chain (e.g. `cfg.a.b` -> `cfg`). */
 function rootObjectIdentifier(node: ShorelineNode): Identifier | null {
@@ -86,9 +89,9 @@ function writtenRoots(node: ShorelineNode | null | undefined): Identifier[] {
 }
 
 /**
- * What `statement` does with the patch's top-level bindings. A function it
- * assigns to one (`bump = () => ...`) runs only where it is called, so what
- * is inside does not count.
+ * What `statement` does with top-level names. A function it assigns to one
+ * (`bump = () => ...`) runs only where it is called, so what is inside does
+ * not count.
  */
 export function statementEffects(
     statement: Statement,
@@ -97,19 +100,22 @@ export function statementEffects(
     const callees = new Set<string>();
     const reads = new Set<string>();
     const writes = new Set<string>();
-    const add = (id: Identifier | null, into: Set<string>): void => {
-        const name = id && rootBindingName(id, scopes);
-        if (name) {
-            into.add(name);
+    const use = (id: Identifier, into: Set<string>): void => {
+        if (!isLibraryName(id.name) && isTopLevelName(id, scopes)) {
+            into.add(id.name);
         }
     };
-    const write = (id: Identifier | null): void => add(id, writes);
+    const write = (id: Identifier | null): void => {
+        if (id && isTopLevelName(id, scopes)) {
+            writes.add(id.name);
+        }
+    };
 
     walkAst(statement, (node) => {
         if (isIdentifier(node)) {
             const meaning = scopes.meaningOf(node);
             if (meaning !== null && meaning !== 'type') {
-                add(node, reads);
+                use(node, reads);
             }
             return;
         }
@@ -121,7 +127,7 @@ export function statementEffects(
                     node.operator === '=' &&
                     isFunction(unwrapAssertions(node.right)) &&
                     isIdentifier(left) &&
-                    rootBindingName(left, scopes)
+                    isTopLevelName(left, scopes)
                 );
             }
             case 'UpdateExpression':
@@ -142,7 +148,7 @@ export function statementEffects(
             case 'NewExpression': {
                 const callee = unwrapAssertions(node.callee);
                 if (isIdentifier(callee)) {
-                    add(callee, callees);
+                    use(callee, callees);
                     return;
                 }
                 const member = dotMember(callee);
@@ -152,7 +158,6 @@ export function statementEffects(
                 const base = rootObjectIdentifier(member.object);
                 if (
                     base &&
-                    scopes.resolve(base) === null &&
                     OBJECT_MUTATING_GLOBALS.has(`${base.name}.${member.name}`)
                 ) {
                     const target = node.arguments[0];

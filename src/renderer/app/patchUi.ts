@@ -246,9 +246,13 @@ export function buildPatchUi(
                   })),
               ])
             : null,
-        eqPanels: eqController.stage(result, editorInstance),
+        eqPanels: eqController.stage(result, editorInstance, sourceId),
         interpolationResolutions: result.interpolationResolutions,
-        keyframesPanels: keyframesController.stage(result, editorInstance),
+        keyframesPanels: keyframesController.stage(
+            result,
+            editorInstance,
+            sourceId,
+        ),
         mixerGates: result.mixerGates ?? {},
         sliderDefs,
         sourceId,

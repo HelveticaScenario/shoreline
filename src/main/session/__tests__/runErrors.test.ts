@@ -34,13 +34,10 @@ it.each(["type X = typeof import('y')", 'abstract interface I {}'])(
 it('names lines of the live buffer in the errors of a run made without broken text', async () => {
     const sim = await start("bass: $saw('c2')\nlead: $sine('e4')");
     sim.editReplace('g1', "'c2')", '\n\n\n(');
-    const validate = vi.spyOn(
-        HostPlaybackController.prototype,
-        'validatePrepared',
-    );
+    const validate = vi.spyOn(HostPlaybackController.prototype, 'validateRun');
     await sim.run('host');
-    const [, prepared, editorSource] = validate.mock.calls[0];
-    expect(prepared.runSource).toBe("bass: $saw('c2')\nlead: $sine('e4')");
+    const [run, editorSource] = validate.mock.calls[0];
+    expect(run.source).toBe("bass: $saw('c2')\nlead: $sine('e4')");
     expect(editorSource).toBe(sim.docText());
     sim.dispose();
 });

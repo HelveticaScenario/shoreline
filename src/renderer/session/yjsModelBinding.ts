@@ -1,9 +1,9 @@
+import type { SourceEdit } from '@shoreline/lang';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import {
     createDocEntry,
     encodeEntryState,
-    LOCAL_ORIGIN,
     REMOTE_ORIGIN,
     replaceDocParts,
     seedSoloEntry,
@@ -24,7 +24,8 @@ import {
     type LocalContentChange,
 } from './yjsModelOps';
 import { applyLocalChangesToEntry } from './yjsPreview';
-import { composePreview, type TextEdit } from './yjsPreviewRegions';
+import { composePreview } from './yjsPreviewRegions';
+import { rebaseEdits } from './yjsRebase';
 import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
@@ -35,8 +36,9 @@ export type { YjsModelBindingHost } from './yjsModelBindingHost';
 /**
  * Pure-TypeScript binding between per-file Yjs documents and Monaco models.
  *
- * - Owns a per-file `Y.UndoManager` scoped to `LOCAL_ORIGIN` so Cmd+Z / Cmd+Shift+Z
- *   reverts only the local user's edits and never deletes a remote peer's text.
+ * - Owns a per-file `Y.UndoManager` scoped to `LOCAL_ORIGIN` and `CONTROL_ORIGIN`,
+ *   so Cmd+Z / Cmd+Shift+Z reverts only what the local user typed and the controls
+ *   they moved, and never deletes a remote peer's text.
  * - Normalizes every bound model to LF before applying deltas so UTF-16 offsets
  *   match across macOS, Linux, and Windows peers.
  * - Provides `Y.RelativePosition` encode/resolve helpers for remote cursors and
@@ -76,7 +78,7 @@ export class YjsModelBinding {
     /** See `YjsDocPreviews.applyCodePreviewEdits`. */
     applyCodePreviewEdits(
         relPath: string,
-        edits: readonly TextEdit[],
+        edits: readonly SourceEdit[],
         options?: PreviewOptions,
     ): boolean {
         return this.previews.applyCodePreviewEdits(relPath, edits, options);
@@ -244,12 +246,13 @@ export class YjsModelBinding {
         if (!entry || entry.disposed) {
             return;
         }
+        const { origin } = this.gestures;
         if (!entry.hydrated) {
-            entry.pendingLocal.push(changes);
+            entry.pendingLocal.push({ changes, origin });
             return;
         }
-        this.gestures.noteLocalEdit(entry);
-        applyLocalChangesToEntry(entry, changes);
+        this.gestures.noteLocalEdit(entry, origin);
+        applyLocalChangesToEntry(entry, changes, origin);
         const model = this.host.getModel(relPath);
         if (model && !this.host.isActiveModel(model)) {
             // The editor reports changes only of the buffer it shows.
@@ -367,25 +370,22 @@ export class YjsModelBinding {
             entry.hydrating = false;
             entry.sessionBound = true;
             if (localDiffToPush && this.host.isConnected()) {
-                this.host.sendUpdate(entry.path, localDiffToPush);
+                this.host.sendUpdate(entry.path, localDiffToPush, 'typing');
             }
 
             const hydratedText = entry.text.toJSON();
-            const queuedLocal = entry.pendingLocal.splice(0);
-            const canReplayLocal =
-                queuedLocal.length > 0 &&
-                entry.preHydrateText !== null &&
-                entry.preHydrateText === hydratedText;
-
-            if (canReplayLocal) {
-                for (const batch of queuedLocal) {
-                    applyLocalChangesToYText(
-                        entry.doc,
-                        entry.text,
-                        batch,
-                        LOCAL_ORIGIN,
-                    );
-                }
+            for (const { changes, origin } of rebaseEdits(
+                entry.pendingLocal.splice(0),
+                entry.preHydrateText ?? hydratedText,
+                hydratedText,
+            )) {
+                this.gestures.noteLocalEdit(entry, origin);
+                applyLocalChangesToYText(
+                    entry.doc,
+                    entry.text,
+                    changes,
+                    origin,
+                );
             }
 
             if (state && state.byteLength > 0) {
@@ -474,8 +474,8 @@ export class YjsModelBinding {
         wireEntryObservers(entry, {
             onRemoteDelta: (relPath, delta, fullText) =>
                 this.handleObservedDelta(relPath, delta, fullText),
-            sendUpdate: (relPath, update) =>
-                this.host.sendUpdate(relPath, update),
+            sendUpdate: (relPath, update, kind) =>
+                this.host.sendUpdate(relPath, update, kind),
             shouldSend: () => this.host.isConnected() && entry.sessionBound,
         });
     }
