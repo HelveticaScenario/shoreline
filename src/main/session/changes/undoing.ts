@@ -1,13 +1,13 @@
 import { diffEdit, type FacetParamResolver } from '@shoreline/lang';
 import {
     type Change,
+    controlEdit,
+    edit,
     type Habits,
     has,
     type State,
     type TextEdit,
     textOf,
-    turn,
-    type,
 } from './changes';
 import type { Written } from './backlog';
 import { habitsIn, placesBeside } from './placing';
@@ -45,7 +45,7 @@ export function undoIn(
         }
         return now;
     };
-    const undone = type(state, made, author, habits, (plain) =>
+    const undone = edit(state, made, author, habits, (plain) =>
         withoutNone(
             giveBack(tidy(giveBack(plain), made, paramResolver)),
             isOpenTo(state, made),
@@ -88,7 +88,7 @@ function laidOutBack(state: State, change: Change): State {
         joins: (each) => each === one,
         precedes: () => false,
     });
-    const back = type(
+    const back = edit(
         state,
         { end, start, text: was.text },
         author,
@@ -96,7 +96,13 @@ function laidOutBack(state: State, change: Change): State {
         (plain) => give(plain, k, was.owner),
     );
     const laidOut = { end: start + was.text.length, start, text: change.text };
-    return turn(back, laidOut, author, only(back.changes[k]), (plain) => plain);
+    return controlEdit(
+        back,
+        laidOut,
+        author,
+        only(back.changes[k]),
+        (plain) => plain,
+    );
 }
 
 /**

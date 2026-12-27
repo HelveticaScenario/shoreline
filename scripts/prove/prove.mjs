@@ -20,10 +20,10 @@ const PROOF = path.join(ROOT, 'src/main/session/changes/proof');
 const FILES = [
     'texts',
     'edits',
-    'turns',
-    'landings',
-    'controls',
-    'tellings',
+    'controlEdits',
+    'commits',
+    'rebases',
+    'rediffs',
     'marks',
     'session',
 ].map((name) => path.join(PROOF, `${name}.dfy`));

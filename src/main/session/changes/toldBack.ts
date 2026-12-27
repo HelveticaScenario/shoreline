@@ -3,7 +3,7 @@ import {
     type Change,
     has,
     overlap,
-    retell,
+    rediff,
     type State,
     textOf,
 } from './changes';
@@ -248,7 +248,7 @@ function toldAs(
         if (!isBack || isMixed || replacesMore) {
             continue;
         }
-        const told = retell(
+        const told = rediff(
             state,
             [i, j],
             [from, to],

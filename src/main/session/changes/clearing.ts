@@ -1,6 +1,6 @@
 import type { Written } from './backlog';
 import { withBreaks } from './crossing';
-import { retell, type State, type TextEdit, textOf } from './changes';
+import { rediff, type State, type TextEdit, textOf } from './changes';
 import { readPatch } from './patches';
 import { type Place, placesOf } from './places';
 import { afterPlaying, beforePlaying, marksApart, withComma } from './parting';
@@ -107,7 +107,7 @@ function parted(state: State, made: Written): State {
             .slice(1)
             .map((at, i) => ({ from: cuts[i], owner, text, to: at }))
             .filter((each) => each.from < each.to);
-        return retell(next, [k, k + 1], [from, to], told);
+        return rediff(next, [k, k + 1], [from, to], told);
     }, state);
 }
 
@@ -151,7 +151,7 @@ function emptied(state: State, made: Written): State {
         ];
         const next =
             first >= 0 && last <= playing.length
-                ? retell(room, [k, k + 1], [first, last], told)
+                ? rediff(room, [k, k + 1], [first, last], told)
                 : room;
         return next === room ? null : next;
     };

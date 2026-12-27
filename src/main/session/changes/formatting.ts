@@ -8,13 +8,13 @@ import {
 import type { Written } from './backlog';
 import {
     type Change,
+    commit,
+    controlEdit,
     has,
     NOBODY,
-    play,
     type State,
     type TextEdit,
     textOf,
-    turn,
 } from './changes';
 import { compose, type Update } from './needs';
 import { isSameCode } from './patches';
@@ -62,7 +62,7 @@ function laidOut(state: State, live: string, after: string): State {
         pieces.reduceRight((next, piece) => {
             const written = writeIn(next, piece);
             return playing.has(piece)
-                ? play(
+                ? commit(
                       written,
                       (change) =>
                           change.owner === NOBODY && !has(next.changes, change),
@@ -244,7 +244,7 @@ function writeIn(state: State, made: TextEdit): State {
 
 /** Writes layout in a change, which stays its holder's, or as nobody's. */
 const writeAt = (state: State, made: TextEdit, { change, k }: Cell): State =>
-    turn(
+    controlEdit(
         state,
         made,
         NOBODY,

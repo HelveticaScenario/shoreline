@@ -3,7 +3,7 @@ import {
     type Change,
     has,
     isAlike,
-    retell,
+    rediff,
     type State,
     textOf,
 } from './changes';
@@ -145,7 +145,7 @@ const withDeletions = (before: State, now: State, { author }: Written): State =>
                 ? [{ from: cuts[i], owner, text: '', to: end }]
                 : [];
         });
-        const told = retell(
+        const told = rediff(
             next,
             [k, k + 1],
             [from, to],

@@ -1,7 +1,7 @@
 include "texts.dfy"
 
 /** What a control that changes what plays leaves of the changes. */
-module Controls {
+module Rebases {
   import opened Texts
 
   /**
@@ -71,7 +71,7 @@ module Controls {
    * on. The text everyone sees stays as it is, so where it reads otherwise,
    * that is a change to what plays.
    */
-  function Move(s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool): State
+  function Rebase(s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool): State
     requires Valid(s) && f <= t <= |s.playing|
   {
     var (p, r) := (s.playing, Under(s, f, t, follows));
@@ -150,22 +150,22 @@ module Controls {
 
   // 5. When a control changes what plays, the text everyone sees stays as it
   // is, and every update that holds no change there plays the control's move.
-  lemma MoveKeepsText(s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool)
+  lemma RebaseKeepsText(s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool)
     requires Valid(s) && f <= t <= |s.playing|
-    ensures Valid(Move(s, f, t, x, owner, follows)) && Text(Move(s, f, t, x, owner, follows)) == Text(s)
+    ensures Valid(Rebase(s, f, t, x, owner, follows)) && Text(Rebase(s, f, t, x, owner, follows)) == Text(s)
   {
     var (p, r) := (s.playing, Under(s, f, t, follows));
     var q := p[..f] + x + p[t..];
     var shift := |x| - (t - f);
     var live := Read(p, r.1, r.3, r.4);
     var added := Unless(q, Change(r.3, r.4 + shift, live, if r.1 == [] then owner else r.1[|r.1| - 1].owner));
-    MoveEnds(p, q, f, t, x, r.0, r.2, r.3, r.4);
+    RebaseEnds(p, q, f, t, x, r.0, r.2, r.3, r.4);
     UnlessReads(q, Change(r.3, r.4 + shift, live, if r.1 == [] then owner else r.1[|r.1| - 1].owner));
     ThreeRead(p, r.0, r.1, r.2, r.3, r.4);
     ThreeRead(q, r.0, added, Moved(r.2, shift, r.4, |p|), r.3, r.4 + shift);
   }
 
-  lemma MoveEnds(p: string, q: string, f: nat, t: nat, x: string, left: seq<Change>, right: seq<Change>, from: nat, to: nat)
+  lemma RebaseEnds(p: string, q: string, f: nat, t: nat, x: string, left: seq<Change>, right: seq<Change>, from: nat, to: nat)
     requires from <= f <= t <= to <= |p| && q == p[..f] + x + p[t..]
     requires Fits(left, 0, from) && Fits(right, to, |p|)
     ensures var shift := |x| - (t - f);
@@ -180,28 +180,28 @@ module Controls {
     MovedReads(p, q, right, shift, to, |p|);
   }
 
-  lemma MoveReachesOthers(
+  lemma RebaseReachesOthers(
     s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool, who: string -> bool
   )
     requires Valid(s) && f <= t <= |s.playing| && !who(owner)
     requires forall c <- Under(s, f, t, follows).1 :: !who(c.owner)
-    ensures Valid(Move(s, f, t, x, owner, follows))
+    ensures Valid(Rebase(s, f, t, x, owner, follows))
     ensures var was := Update(s, By(who));
       exists a: nat, b: nat :: a <= b <= |was| && was[a..b] == s.playing[f..t]
-        && Update(Move(s, f, t, x, owner, follows), By(who)) == was[..a] + x + was[b..]
+        && Update(Rebase(s, f, t, x, owner, follows), By(who)) == was[..a] + x + was[b..]
   {
-    MoveKeepsText(s, f, t, x, owner, follows);
+    RebaseKeepsText(s, f, t, x, owner, follows);
     var (p, r, pick) := (s.playing, Under(s, f, t, follows), By(who));
     var q := p[..f] + x + p[t..];
     var shift := |x| - (t - f);
     var added := Unless(q, Change(r.3, r.4 + shift, Read(p, r.1, r.3, r.4), if r.1 == [] then owner else r.1[|r.1| - 1].owner));
-    var after := Move(s, f, t, x, owner, follows);
+    var after := Rebase(s, f, t, x, owner, follows);
     var (left, right) := (Pick(r.0, pick), Pick(r.2, pick));
     var moved := Moved(r.2, shift, r.4, |p|);
     PickFits(r.0, pick, 0, r.3);
     PickFits(r.2, pick, r.4, |p|);
     PickMoved(r.2, shift, r.4, |p|, who, r.4);
-    MoveEnds(p, q, f, t, x, left, right, r.3, r.4);
+    RebaseEnds(p, q, f, t, x, left, right, r.3, r.4);
     assert Pick(s.changes, pick) == left + [] + right by {
       PickJoin(r.0 + r.1, r.2, pick); PickJoin(r.0, r.1, pick); PickNone(r.1, pick);
     }
@@ -303,13 +303,13 @@ module Controls {
   }
 
   /** What a control leaves of the changes, and the text beside those it moves. */
-  lemma MoveParts(s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool) returns (added: seq<Change>)
+  lemma RebaseParts(s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool) returns (added: seq<Change>)
     requires Valid(s) && f <= t <= |s.playing|
-    ensures var (r, q, shift) := (Under(s, f, t, follows), Move(s, f, t, x, owner, follows).playing, |x| - (t - f));
+    ensures var (r, q, shift) := (Under(s, f, t, follows), Rebase(s, f, t, x, owner, follows).playing, |x| - (t - f));
       && r.3 <= f <= t <= r.4 <= |s.playing| && Fits(r.0, 0, r.3) && Fits(r.2, r.4, |s.playing|)
       && |q| == |s.playing| + shift && r.4 + shift >= 0
       && s.changes == r.0 + r.1 + r.2
-      && Move(s, f, t, x, owner, follows).changes == r.0 + added + Moved(r.2, shift, r.4, |s.playing|)
+      && Rebase(s, f, t, x, owner, follows).changes == r.0 + added + Moved(r.2, shift, r.4, |s.playing|)
       && q[0..r.3] == s.playing[0..r.3]
       && q[r.4 + shift..|s.playing| + shift] == s.playing[r.4..|s.playing|]
       && forall c <- added :: c.owner == owner || exists d <- r.1 :: d.owner == c.owner
@@ -346,17 +346,17 @@ module Controls {
   }
 
   // A control leaves you every edit you made, unless it moves the code of one.
-  lemma MoveKeepsPending(
+  lemma RebaseKeepsPending(
     s: State, f: nat, t: nat, x: string, owner: string, follows: Change -> bool, you: string
   )
     requires Valid(s) && f <= t <= |s.playing| && owner != you
     requires forall c <- Under(s, f, t, follows).1 :: c.owner != you
-    ensures Valid(Move(s, f, t, x, owner, follows)) && Pending(Move(s, f, t, x, owner, follows), you) == Pending(s, you)
+    ensures Valid(Rebase(s, f, t, x, owner, follows)) && Pending(Rebase(s, f, t, x, owner, follows), you) == Pending(s, you)
   {
-    MoveKeepsText(s, f, t, x, owner, follows);
-    var added := MoveParts(s, f, t, x, owner, follows);
+    RebaseKeepsText(s, f, t, x, owner, follows);
+    var added := RebaseParts(s, f, t, x, owner, follows);
     var r := Under(s, f, t, follows);
-    var after := Move(s, f, t, x, owner, follows);
+    var after := Rebase(s, f, t, x, owner, follows);
     PartsKeepSwaps(s.playing, after.playing, r.0, r.1, r.2, added, r.3, r.4, |x| - (t - f), you);
     PendingIs(s, you, Pick(s.changes, IsBy(you)));
     PendingIs(after, you, Pick(after.changes, IsBy(you)));

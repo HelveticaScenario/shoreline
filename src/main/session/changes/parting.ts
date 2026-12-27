@@ -1,7 +1,7 @@
 import { codePieces, pieceAt } from '@shoreline/lang';
 import type { Cleared } from './clearing';
 import type { Written } from './backlog';
-import { type Change, retell, type State, textOf } from './changes';
+import { type Change, rediff, type State, textOf } from './changes';
 import { isBraceOf } from './marks';
 import { readPatch } from './patches';
 import { placesOf } from './places';
@@ -97,7 +97,7 @@ export function marksApart({ made, state }: Cleared): Cleared {
                 to,
             }));
             return cuts.length > 0
-                ? retell(room, [k, k + 1], [from, to], parts)
+                ? rediff(room, [k, k + 1], [from, to], parts)
                 : room;
         },
         state,
@@ -144,7 +144,7 @@ export function beforePlaying(state: State, made: Written): State {
         ) {
             const from = change.from + before;
             const text = told.slice(before, -gone.length);
-            return retell(
+            return rediff(
                 state,
                 [k, k + run.length],
                 [change.from, change.from + replaced.length],
@@ -217,7 +217,7 @@ export function withComma(state: State, made: Written): State {
             [change, other].some((each) => isSeparator(each.text));
         const both = { ...change, text: change.text + other?.text };
         return isRun && (place.end === start || place.end === end)
-            ? retell(next, [k, k + 2], [from, to], [both])
+            ? rediff(next, [k, k + 2], [from, to], [both])
             : next;
     }, state);
 }
