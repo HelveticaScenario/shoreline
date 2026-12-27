@@ -1,6 +1,6 @@
 import type { editor } from 'monaco-editor';
 import { diffEdits } from '@shoreline/lang';
-import type { HistoryAPI } from '../../preload/historyApi';
+import type { InvokeAPI } from '../../preload/invokeApi';
 import { rangeOfSpan } from '../components/monaco/positions';
 import { stopBufferUndoCapturing } from '../session/sessionBufferHooks';
 
@@ -15,7 +15,7 @@ const restoresOf = new WeakMap<editor.ITextModel, Restores>();
 /** The restores of `model`, followed as its text goes back and forth over them. */
 function followRestores(
     model: editor.ITextModel,
-    api: Pick<HistoryAPI, 'restore' | 'undoRestore'>,
+    api: Pick<InvokeAPI['history'], 'restore' | 'undoRestore'>,
 ): Restores {
     const held = restoresOf.get(model);
     if (held) {
@@ -59,7 +59,7 @@ export async function restoreNode({
     model,
     isWanted,
 }: {
-    api: Pick<HistoryAPI, 'restore' | 'undoRestore'>;
+    api: Pick<InvokeAPI['history'], 'restore' | 'undoRestore'>;
     filePath: string;
     id: string;
     /** The live buffer's model. */
