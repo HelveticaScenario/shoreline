@@ -126,6 +126,27 @@ describe('the setting that shows the code that plays', () => {
         wait();
         expect(song.shown()).toBe(marked);
     });
+
+    it.each([true, false])(
+        'keeps what is typed at the end of an edit in its outline, set to %s',
+        (showPlayingCode) => {
+            const song = songEditor('a: $saw(1).lpf(2)', 'a: $saw(5).lpf(2)');
+            setShowPlayingCode(song, showPlayingCode);
+            song.type(endOf(song, 'lpf(2)'), '.x(');
+            wait();
+            song.type(endOf(song, '$saw(5'), '6');
+            wait();
+            song.type(endOf(song, '$saw(56'), '7');
+            wait();
+            expect(song.groups()).toEqual({ 567: 'self' });
+            const outline = song
+                .options()
+                .find(({ className }) => className?.includes('dirty-span'));
+            expect(outline?.className?.includes('--joined')).toBe(
+                showPlayingCode,
+            );
+        },
+    );
 });
 
 describe('a pass', () => {

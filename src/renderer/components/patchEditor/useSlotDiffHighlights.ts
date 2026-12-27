@@ -174,15 +174,10 @@ export function useSlotDiffHighlights({
                 selfId: sess.selfId,
                 shownAt: marks.removedLines(),
             });
-            const highlights = dirtyHighlights(
-                dirtyFacets,
-                sharedPath !== null,
-            );
             marks.show(
-                showPlayingCodeRef.current
-                    ? highlights
-                    : highlights.map((each) => ({ ...each, ghost: null })),
+                dirtyHighlights(dirtyFacets, sharedPath !== null),
                 isUndrawn ? null : caretLine,
+                showPlayingCodeRef.current,
             );
         };
 
