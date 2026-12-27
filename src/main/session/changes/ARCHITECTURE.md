@@ -116,10 +116,10 @@ unless they go on where they deleted it, or the text is then as it was: then nei
 was an edit.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
-`changes.ts`, by the same names but capitalized. `pnpm prove` checks the proof,
-checks that it assumes nothing, and runs both copies side by side on random steps
-to check that they do the same. Run it after any change to `changes.ts` or
-`proof/`. The unit tests do not.
+`changes.ts`, where the six steps have the same names but capitalized.
+`pnpm prove` checks the proof, checks that it assumes nothing, and runs both
+copies side by side on random steps to check that they do the same. Run it after
+any change to `changes.ts` or `proof/`. The unit tests do not.
 
 `proof/texts.dfy` is about texts with changes to them, `proof/edits.dfy` about
 `edit`, `proof/controlEdits.dfy` about `controlEdit`, `proof/commits.dfy` about

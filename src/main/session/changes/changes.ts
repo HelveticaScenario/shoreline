@@ -364,7 +364,7 @@ export function rediff(
     const left = changes.slice(0, i);
     const mid = changes.slice(i, j);
     const right = changes.slice(j);
-    const isRetold =
+    const isRediffed =
         i < j &&
         j <= changes.length &&
         fits(left, 0, from) &&
@@ -373,7 +373,9 @@ export function rediff(
         fits(cs, from, to) &&
         read(playing, cs, from, to) === read(playing, mid, from, to) &&
         [...mid, ...cs].every(({ owner }) => owner === mid[0].owner);
-    return isRetold ? { ...state, changes: [...left, ...cs, ...right] } : state;
+    return isRediffed
+        ? { ...state, changes: [...left, ...cs, ...right] }
+        : state;
 }
 
 /** What plays with only one change made, without marks. */
