@@ -65,7 +65,10 @@ interface Pattern extends PatternModule {
    *
    * It can also be a pattern object, to share a rhythm or take another
    * pattern's: every note of a scale pattern, a transposed or gliding
-   * pattern or a kit is an onset, degree \`0\` included.
+   * pattern or a kit is an onset, degree \`0\` included. One symbol of a kit
+   * is a pattern too: \`.struct(drums.k.bd)\`.
+   *
+   * Steps that start together play one note, as long as the shortest of them.
    *
    * \`\`\`js
    * melody: $\`c4 e4\`.struct("x ~ x x").saw()
@@ -228,7 +231,8 @@ interface Pattern extends PatternModule {
   /**
    * Play this pattern's words as hits of a kit: each symbol has a lane of
    * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
-   * by position (\`drums[1]\`). With no symbols, it plays the default kit,
+   * by position (\`drums[1]\`). \`drums.k.sd\` is also a pattern of those
+   * hits alone. With no symbols, it plays the default kit,
    * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
    * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
    *
@@ -274,13 +278,26 @@ type DefaultKit = ${DEFAULT_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
         ),
         declared(
             'KitLanes',
-            `/** A kit's lanes by symbol: each the sequencer lane that symbol plays, with every output. */
-type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };`,
+            `/**
+ * A kit's lanes by symbol: each the pattern of that symbol's hits, and the
+ * sequencer lane that plays them, with every output.
+ */
+type KitLanes<K extends string> = { readonly [P in K]: KitHits };`,
+        ),
+        extending(
+            'KitPattern',
+            declared(
+                'KitHits',
+                `/** One symbol's hits in a kit, as a pattern: \`drums.k.sd\`. */
+interface KitHits extends KitPattern<never> {}`,
+            ),
         ),
         declared(
             'KitOutputs',
             `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
-type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`,
+type KitOutputs<K extends string> = CycleOutputs & {
+  readonly k: { readonly [P in K]: CycleOutputs };
+};`,
         ),
         extending(
             'PatternModule',
@@ -292,7 +309,16 @@ type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`
  * \`.trans\`.
  */
 interface KitPattern<K extends string> extends PatternModule {
-  /** Each symbol's lane, by name: \`drums.k.sd._trig\`. */
+  /**
+   * Each symbol's lane, by name: \`drums.k.sd._trig\`. A lane is a pattern of
+   * its own too, so its hits can be changed or lend their rhythm.
+   *
+   * \`\`\`js
+   * const drums = $\`bd ~ [~ bd] sd\`.kit()
+   * bass: $\`c2\`.struct(drums.k.bd).saw()   // plays with the kick
+   * claps: $tr909.clap(drums.k.sd.fast(2))
+   * \`\`\`
+   */
   readonly k: KitLanes<K>;
   /** {@link Pattern.fast}, keeping the kit. */
   fast(factor: number | string | Pattern): KitPattern<K>;

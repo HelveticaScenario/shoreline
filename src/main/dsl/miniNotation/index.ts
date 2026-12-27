@@ -14,7 +14,14 @@
 import type { SourceSpan } from '@shoreline/lang';
 import type { AtomValue, MiniAST, ParsedPattern, Located } from './ast';
 import { collectLeafSpans } from './collectLeafSpans';
-import { DEFAULT_KIT, kitSymbols, kitSymbolsArg, resolveKit } from './kit';
+import {
+    DEFAULT_KIT,
+    kitLane,
+    kitLanes,
+    kitSymbols,
+    kitSymbolsArg,
+    resolveKit,
+} from './kit';
 import { MiniParseError, parseMini } from './parser';
 import { ALIGNMENT_MODES, type AlignmentMode } from '../alignmentModes';
 import { captureSourceLocation } from '../captureSourceLocation';
@@ -484,7 +491,8 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  *
  * `.kit(symbols)`: plays the pattern's words as hits, each symbol on its own
  * lane. A kit has no pitch, so `.glide`, `.scale` and `.trans` refuse it, and
- * its lane count is fixed by its symbols so `.lanes` refuses it too.
+ * its lane count is fixed by its symbols so `.lanes` refuses it too. `.k.bd`
+ * is the pattern of one symbol's hits.
  *
  * `.cycle(...rest)`: shorthand for `$cycle(pattern, ...rest)`, forwarding
  * every argument after the pattern to the `$cycle` factory. The `$cycle` it
@@ -818,16 +826,31 @@ function isCycleMember(prop: string | symbol): boolean {
  * `$cycle`. The payload is what crosses to the engine: `patternPayload` gives
  * it to host code, and the script cannot reach it.
  * A pattern method's result keeps the `$cycle` settings of the pattern it
- * wraps.
+ * wraps. `playedBy` is as `registerPattern` takes it.
  */
 function patternHandle<T extends PatternPayload>(
     pattern: T,
     settings: CycleSettings = 'pattern' in pattern
         ? cycleSettings(pattern.pattern)
         : {},
+    playedBy?: () => unknown,
 ): Pattern<T> {
-    const isKitLanes = (prop: string | symbol) =>
-        prop === 'k' && kitSymbols(pattern) !== undefined;
+    const symbols = kitSymbols(pattern);
+    const hits = new Map<number, Pattern>();
+    /** A kit's `.k`: each symbol's hits, heard on their lane of the kit's `$cycle`. */
+    const k =
+        symbols &&
+        kitLanes(symbols, (lane) => {
+            const hit =
+                hits.get(lane) ??
+                patternHandle(
+                    kitLane(pattern, lane),
+                    settings,
+                    () => (cycleOf(pattern) as Record<number, unknown>)[lane],
+                );
+            hits.set(lane, hit);
+            return hit;
+        });
     // The same wire payload under other settings is a pattern of its own,
     // with a `$cycle` of its own.
     const withSettings = (change: CycleSettings) =>
@@ -840,9 +863,9 @@ function patternHandle<T extends PatternPayload>(
         glide: (g: NumberArgument, curve?: GlideCurve, mode?: GlideMode) =>
             makeGlide(pitched(pattern, 'glide'), g, curve, mode),
         groove: (groove: unknown) => withSettings({ groove }),
-        kit: (symbols?: readonly string[]) => makeKit(pattern, symbols),
+        kit: (named?: readonly string[]) => makeKit(pattern, named),
         lanes: (lanes: number) => {
-            if (kitSymbols(pattern)) {
+            if (symbols) {
                 throw new MiniParseError(
                     "a kit's lane count is fixed by its symbols, so .lanes cannot be used on a kit",
                 );
@@ -868,7 +891,10 @@ function patternHandle<T extends PatternPayload>(
                 if (Object.hasOwn(methods, prop)) {
                     return Reflect.get(methods, prop);
                 }
-                if (isCycleMember(prop) || isKitLanes(prop)) {
+                if (k && prop === 'k') {
+                    return k;
+                }
+                if (isCycleMember(prop)) {
                     const cycle = cycleOf(pattern) as object;
                     const value: unknown = Reflect.get(cycle, prop, cycle);
                     return typeof value === 'function'
@@ -885,11 +911,11 @@ function patternHandle<T extends PatternPayload>(
             has: (target, prop) =>
                 Object.hasOwn(methods, prop) ||
                 isCycleMember(prop) ||
-                isKitLanes(prop) ||
+                (k !== undefined && prop === 'k') ||
                 Reflect.has(target, prop),
         },
     ) as Pattern<T>;
-    registerPattern(handle, pattern, settings);
+    registerPattern(handle, pattern, settings, playedBy);
     return handle;
 }
 

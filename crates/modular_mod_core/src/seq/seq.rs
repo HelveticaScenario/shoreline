@@ -240,7 +240,7 @@ fn seq_bake_ribbon(
 /// Lane count derivation for Seq.
 ///
 /// Analyzes the baked ribbon window to determine maximum polyphony: the most
-/// non-rest haps sounding at once.
+/// notes held at once.
 ///
 /// This is called by TypeScript to derive lane count from params.
 /// Inside Seq::update(), we read params.lanes directly (which TypeScript
@@ -259,36 +259,56 @@ pub fn seq_derive_lane_count(params: &SeqParams) -> usize {
 
     const MAX_POLYPHONY: usize = 16;
 
-    // A baked hap's part never leaves its cycle, so each cycle is swept on its
-    // own. Starts come from the haps, which are sorted by `part_begin`; a part
-    // ending exactly where another starts does not overlap it. Zero-length
-    // parts never sound, so they are skipped; every counted end then belongs
-    // to a hap that started earlier.
-    let mut starts: Vec<f64> = Vec::new();
+    // Counted two ways, taking the higher. By their parts, haps include the
+    // notes already under way where the window begins. By their wholes, the
+    // notes that start are what voices hold: a change of speed or section can
+    // cut a note's part short, but its voice plays it to its end, even in a
+    // later cycle.
+    let mut parts: Vec<(f64, f64)> = Vec::new();
+    let mut notes: Vec<(f64, f64)> = Vec::new();
     let mut ends: Vec<f64> = Vec::new();
-    let mut max_simultaneous: usize = 0;
+    let mut max_simultaneous: usize = 1;
     for cycle_storage in cached {
-        starts.clear();
-        ends.clear();
+        parts.clear();
         for hap in &cycle_storage.haps {
-            if !hap.value.is_rest() && hap.part_end > hap.part_begin {
-                starts.push(hap.part_begin);
-                ends.push(hap.part_end);
+            // Zero-length parts never sound.
+            if hap.value.is_rest() || hap.part_end <= hap.part_begin {
+                continue;
+            }
+            parts.push((hap.part_begin, hap.part_end));
+            if hap.has_onset {
+                notes.push((hap.part_begin, hap.whole_end));
             }
         }
-        ends.sort_by(f64::total_cmp);
-        let mut ended = 0;
-        for (started, &begin) in starts.iter().enumerate() {
-            while ended < ends.len() && ends[ended] <= begin {
-                ended += 1;
-            }
-            max_simultaneous = max_simultaneous.max(started + 1 - ended);
-            if max_simultaneous >= MAX_POLYPHONY {
-                return MAX_POLYPHONY;
-            }
+        max_simultaneous = max_simultaneous
+            .max(most_at_once(&parts, &mut ends))
+            .max(most_at_once(&notes, &mut ends));
+        if max_simultaneous >= MAX_POLYPHONY {
+            return MAX_POLYPHONY;
         }
+        // Only a note that outlasts this cycle's haps can meet a later one.
+        let swept = parts.iter().map(|&(_, end)| end).fold(0.0, f64::max);
+        notes.retain(|&(_, end)| end > swept);
     }
-    max_simultaneous.max(1)
+    max_simultaneous
+}
+
+/// The most of `spans`, each a begin and a later end, that overlap at once.
+/// They are in order of their begins, and one ending exactly where another
+/// begins does not overlap it. `ends` is scratch.
+fn most_at_once(spans: &[(f64, f64)], ends: &mut Vec<f64>) -> usize {
+    ends.clear();
+    ends.extend(spans.iter().map(|&(_, end)| end));
+    ends.sort_by(f64::total_cmp);
+    let mut ended = 0;
+    let mut most = 0;
+    for (started, &(begin, _)) in spans.iter().enumerate() {
+        while ends[ended] <= begin {
+            ended += 1;
+        }
+        most = most.max(started + 1 - ended);
+    }
+    most
 }
 
 #[derive(Outputs, JsonSchema)]
@@ -532,8 +552,9 @@ const CYCLE_DOCS: ModuleDocs = ModuleDocs {
             title: "Kits",
             body: "`.kit(['bd', 'sd', …])` plays a pattern's words as the hits of a kit, each \
                    symbol on a lane of its own in order. `.k` reads a symbol's lane by name, \
-                   with every output: `drums.k.sd` is `drums[1]`. With no symbols the kit is \
-                   `bd sd ch oh cp rs lt ht`. A hit has no pitch, so its CV is 0, and a `'n` \
+                   with every output: `drums.k.sd` is `drums[1]`. It is a pattern of those \
+                   hits too, for `.fast` or another pattern's `.struct`. With no symbols the \
+                   kit is `bd sd ch oh cp rs lt ht`. A hit has no pitch, so its CV is 0, and a `'n` \
                    mark sets its velocity as a note's does.",
             table: None,
             examples: &[DocExample {

@@ -492,6 +492,44 @@ mod tests {
     }
 
     #[test]
+    fn steps_that_start_together_play_one_note() {
+        for rhythm in [mini("x*2, ~ x, x*4"), scaled(mini("0*2, ~ 4, 2*4"))] {
+            let source = structured(mini("c4"), rhythm);
+            assert_eq!(notes(source), [(0, 0), (4, 0), (8, 0), (12, 0)]);
+        }
+        // A speed that changes within the cycle keeps every beat.
+        assert_eq!(
+            notes(structured(mini("c4"), mini("x*[1 2 4]"))),
+            [(0, 0), (8, 0), (12, 0)]
+        );
+        // The chord itself still plays each of its notes.
+        assert_eq!(
+            notes(structured(mini("c4,e4"), mini("x, x"))),
+            [(0, 0), (0, 4)]
+        );
+    }
+
+    #[test]
+    fn every_step_of_a_shared_onset_lights_up() {
+        let spans = |rhythm: Value| {
+            let source = serde_json::from_value(structured(mini("c4"), rhythm)).unwrap();
+            let mut param = SeqPatternParam::from_source(source).unwrap();
+            param.bake(0.0, 1.0);
+            let mut spans: Vec<(u32, u32, u32)> = param.cached_haps()[0]
+                .span_arena
+                .iter()
+                .map(|span| (span.pattern_idx, span.start, span.end))
+                .collect();
+            spans.sort_unstable();
+            spans
+        };
+        assert_eq!(
+            spans(mini("x, x, x")),
+            [(0, 0, 2), (1, 0, 1), (1, 3, 4), (1, 6, 7)]
+        );
+    }
+
+    #[test]
     fn a_chord_is_one_step() {
         let chords = trans(mini("c4:M7 ~"), mini("0"));
         assert_eq!(notes(structured(mini("c4"), chords)), [(0, 0)]);

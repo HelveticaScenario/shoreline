@@ -103,8 +103,9 @@ reads: on/off steps for `.struct`, numbers for `.fast`, `.slow`, `.beat` and
 `.glide`, offsets for `.trans` (`crates/modular_mod_core/src/seq/operand.rs`).
 The timing methods and `$arrange` work in all of them. Pitch methods make a
 pattern of notes: `.struct` reads each of its notes as a step, and a number
-argument refuses it, as it does note names. Of the pitch methods, an
-offset takes only `.trans`, which adds to it.
+argument refuses it, as it does note names. Of the pitch methods, an offset
+takes only `.trans`, which adds to it. Steps of a `.struct` rhythm that start
+together become one, as long as the shortest (`src/structure.rs`).
 
 Scale and chord names are read by `crates/modular_dsp_common/src/scale.rs`, and
 the ways `.trans` lines up two patterns are in `src/sp_combine.rs`.
@@ -137,6 +138,11 @@ In a pattern like `` $`bd sd` ``, the words are names of drum hits.
 (`src/main/dsl/miniNotation/kit.ts`). In Rust a hit is a note at 0 V that always
 plays its own lane, and the kit has one lane per symbol. `drums.k.sd` is that
 lane by name.
+
+It is also a pattern: the same kit with every other hit turned into a rest.
+Read as a signal, it is the lane of the kit's own `$cycle`. Its pattern methods
+start from those hits alone, and what they return plays through a `$cycle` of
+its own.
 
 A hit has no pitch, so a kit refuses `.glide`, `.scale` and `.trans`. Two hits
 of one symbol at the same moment are an error.

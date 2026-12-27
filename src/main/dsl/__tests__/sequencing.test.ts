@@ -274,6 +274,8 @@ describe('sequencing', () => {
         "$`c4`.struct($`0 ~ 2`.scale('c(maj)'))",
         '$`c4`.struct($`bd ~ sd`.kit())',
         '$`bd sd`.kit().struct($`x x`)',
+        '$`c2`.struct($`bd*4, ~ sd, ch*8`.kit())',
+        '$`bd sd`.kit().struct($`bd*4, ~ sd, ch*8`.kit())',
         '$`c4 e4`.fast($`1 2`.slow(2)).slow($`2`)',
         '$`c4`.beat($`0,7`, $`<16 8>`)',
         '$`c4 e4`.glide($`0 0.1`)',

@@ -954,7 +954,7 @@ impl SeqPatternParam {
 
     /// Each source the haps at `indices` play from, quoted with their
     /// `symbol` atoms marked `»symbol«`. When fewer atoms than haps are
-    /// marked, an operand such as `.struct("x, x")` stacks them, so its
+    /// marked, an operand such as `.beat("0, 0", 4)` stacks them, so its
     /// atoms are marked too.
     fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
         let mut spans: Vec<(usize, usize, usize)> = indices

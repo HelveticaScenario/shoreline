@@ -40,6 +40,9 @@ export interface CycleSettings {
 
 const CYCLE_SETTINGS = new WeakMap<object, CycleSettings>();
 
+/** For each payload that another pattern's `$cycle` already plays, how to read it there. */
+const PLAYED_BY = new WeakMap<object, () => unknown>();
+
 /** The top-level bindings of the active DSL execution. */
 export interface PatternBindings {
     readonly currentBinding: string | null;
@@ -50,17 +53,22 @@ let activeBindings: PatternBindings | null = null;
 
 /**
  * Record `payload` as the wire payload of the pattern `handle`, built by the
- * running script call, with the `$cycle` settings it carries.
+ * running script call, with the `$cycle` settings it carries. `playedBy`
+ * reads it from another pattern's `$cycle` in place of one of its own.
  */
 export function registerPattern(
     handle: object,
     payload: object,
     settings: CycleSettings,
+    playedBy?: () => unknown,
 ): void {
     PAYLOADS.set(handle, payload);
     BUILT_AT.set(payload, captureSourceLocation());
     BUILT_IN_BINDING.set(payload, activeBindings?.currentBinding ?? null);
     CYCLE_SETTINGS.set(payload, settings);
+    if (playedBy) {
+        PLAYED_BY.set(payload, playedBy);
+    }
 }
 
 /** The `$cycle` settings a pattern carries; none for anything else. */
@@ -126,10 +134,14 @@ export function makeCycle(pattern: object, rest: unknown[]): unknown {
  * as a signal, or through any collection member. Made on first use, as a
  * module of the call that built the pattern: its errors point there, and it
  * belongs to the track or `const` line that call is in, whichever track reads
- * it first.
+ * it first. A kit's lane (`drums.k.bd`) reads the lane of the kit's `$cycle`.
  */
 export function cycleOf(pattern: object): unknown {
     const payload = patternPayload(pattern);
+    const playedBy = PLAYED_BY.get(payload);
+    if (playedBy) {
+        return playedBy();
+    }
     let cycle = sharedCycles.get(payload);
     if (cycle === undefined) {
         const build = () => makeCycle(payload, []);

@@ -269,7 +269,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    "Take the rhythm from a boolean pattern, or from another pattern's notes or a kit's hits, sampling this pattern at each onset",
+                    "Take the rhythm from a boolean pattern, or from another pattern's notes or a kit's hits, sampling this pattern at each onset. Steps that start together play one note",
                 example: "$`c e`.struct('x ~ x x')",
                 name: 'struct',
                 signature:
@@ -349,7 +349,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
+                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. Each is also a pattern of its own, as in `$`c2`.struct(drums.k.bd)`. A kit has no `.glide`, `.scale` or `.trans`",
                 example: "$`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
                 name: 'kit',
                 signature: 'kit(symbols?: string[]): KitPattern',
@@ -503,6 +503,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     DefaultKit: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
+    KitHits: type('Pattern'),
     KitLanes: type('Pattern'),
     KitOutputs: type('Pattern'),
     KitPattern: type('Pattern'),

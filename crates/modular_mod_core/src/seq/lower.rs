@@ -399,10 +399,11 @@ fn lower_slow<V: Domain>(payload: SlowPatternPayload) -> Lowered<V> {
 }
 
 /// Lower a `.struct(...)` wrapper: impose the boolean pattern's timing on the
-/// inner values. The bool pattern's sources follow the inner ones.
+/// inner values, once per onset however many of its steps start there. The bool
+/// pattern's sources follow the inner ones.
 fn lower_struct<V: Domain>(payload: StructPatternPayload) -> Lowered<V> {
     let (inner, mut per_source) = V::lower(*payload.pattern)?;
-    let bool_pat = lower_operand::<bool>(*payload.bool_pattern, &mut per_source)?;
+    let bool_pat = lower_operand::<bool>(*payload.bool_pattern, &mut per_source)?.merge_onsets();
     let pattern = match V::rest() {
         Some(rest) => inner.struct_with_rest(&bool_pat, rest),
         None => inner.struct_with_gaps(&bool_pat),
