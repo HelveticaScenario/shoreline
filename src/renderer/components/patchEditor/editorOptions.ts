@@ -1,6 +1,5 @@
 import type { editor } from 'monaco-editor';
 import { fontFamilyWithFallback } from '../../../shared/fonts';
-import { overflowWidgetsHost } from '../monaco/overflowWidgets';
 
 /**
  * A line number in a box of its own, which Monaco places in the gutter as
@@ -64,8 +63,11 @@ export function patchEditorOptions({
             bracketPairs: false,
             indentation: true,
         },
+        // Overflowing widgets (suggest, hover, parameter hints) render with
+        // `position: fixed`, escaping the `.app-main { overflow: hidden }`
+        // ancestor. They stay inside the editor's DOM node, so the
+        // widget-visibility observer of contextKeyBootstrap still sees them.
         fixedOverflowWidgets: true,
-        overflowWidgetsDomNode: overflowWidgetsHost(),
         // Unusual line terminators leave the buffer unasked. TypeScript counts
         // them as line breaks and the editor does not, so with them in place
         // the two disagree about every line below.

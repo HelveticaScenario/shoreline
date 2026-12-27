@@ -308,22 +308,27 @@
     padding: var(--space-2-5);
 }
 
-/* The index above the cards. `!important` overrides the panel layout's inline
-   styles. */
-.docs-panel .reference-browser.stacked {
-    flex-direction: column !important;
-}
+/* Narrower than the index's minimum plus the cards' minimum (INDEX_MIN_WIDTH +
+   CARDS_MIN_WIDTH in ReferenceBrowser.tsx), the index sits above the cards.
+   `!important` overrides the panel layout's inline styles. */
+@container (max-width: 359px) {
+    .docs-panel .reference-browser {
+        flex-direction: column !important;
+    }
 
-.docs-panel .reference-browser.stacked > [data-panel]:has(.reference-index) {
-    flex: 0 1 auto !important;
-    max-height: 30% !important;
-    border-bottom: 1px solid var(--border-subtle) !important;
-}
+    .docs-panel .reference-browser > [data-panel]:has(.reference-index) {
+        flex: 0 1 auto !important;
+        max-height: 30% !important;
+        border-bottom: 1px solid var(--border-subtle) !important;
+    }
 
-.docs-panel
-    .reference-browser.stacked
-    > [data-panel]:has(.reference-browser-main) {
-    flex: 1 !important;
+    .docs-panel .reference-browser > [data-panel]:has(.reference-browser-main) {
+        flex: 1 !important;
+    }
+
+    .docs-panel .reference-browser > .app-sash {
+        display: none;
+    }
 }
 
 .docs-panel .reference-index-list {

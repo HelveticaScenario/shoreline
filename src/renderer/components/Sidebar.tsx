@@ -35,7 +35,7 @@ const WIDTH_STORAGE_KEY = 'modular_sidebar_width';
 const SIDEBAR_DEFAULT_WIDTH = 280;
 const SIDEBAR_MIN_WIDTH = 160;
 /** Room kept for the editor column when the sidebar grows. */
-const WORKSPACE_MIN_WIDTH = 240;
+const WORKSPACE_MIN_WIDTH = 235;
 
 const TABS: { id: SidebarTab; label: string; icon: LucideIcon }[] = [
     { id: 'explorer', label: 'Explorer', icon: Files },

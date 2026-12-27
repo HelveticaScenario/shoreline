@@ -85,7 +85,8 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
         layoutKey: stacked ? 'stacked' : 'beside',
     });
 
-    // With no room for both side by side, the index sits above the cards.
+    // Side by side only where both have room; the stylesheet places the index
+    // above the cards at the same width, with no divider to drag.
     useLayoutEffect(() => {
         const group = groupRef.current;
         if (!group) return;
@@ -120,7 +121,7 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
 
     return (
         <Group
-            className={`reference-browser ${stacked ? 'stacked' : ''}`}
+            className="reference-browser"
             orientation="horizontal"
             {...SASH_GROUP_PROPS}
             elementRef={groupRef}

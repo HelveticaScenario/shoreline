@@ -16,6 +16,15 @@
     cursor: row-resize;
 }
 
+/* Held while the pointer outruns the sash during a drag. */
+body:has(.app-sash[data-separator='active'][aria-orientation='vertical']) * {
+    cursor: col-resize !important;
+}
+
+body:has(.app-sash[data-separator='active'][aria-orientation='horizontal']) * {
+    cursor: row-resize !important;
+}
+
 .app-sash.into-previous[aria-orientation='vertical'] {
     margin-left: -4px;
 }

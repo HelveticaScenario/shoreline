@@ -15,7 +15,6 @@ interface SashProps {
     label: string;
     /** The neighbour the sash sizes, which its grab strip reaches into. */
     into: 'previous' | 'next';
-    className?: string;
     /** Restores the panel's default size, on a double-click. */
     onReset: () => void;
 }
@@ -28,11 +27,11 @@ function preventFocus(element: HTMLDivElement | null) {
 }
 
 /** The drag handle between two panels of a group. */
-export function Sash({ label, into, className = '', onReset }: SashProps) {
+export function Sash({ label, into, onReset }: SashProps) {
     return (
         <Separator
             elementRef={preventFocus}
-            className={`app-sash into-${into} ${className}`}
+            className={`app-sash into-${into}`}
             aria-label={label}
             disableDoubleClick
             onDoubleClick={onReset}
