@@ -2,7 +2,7 @@ import { useId } from 'react';
 import { DiffEditor } from '@monaco-editor/react';
 
 import { fontFamilyWithFallback } from '../../shared/fonts';
-import { useSettings } from '../settings/SettingsContext';
+import { useSettings } from '../settings/useSettings';
 import { MONACO_THEME_ID } from './monaco/theme';
 import { PATCH_LANGUAGE } from './monaco/patchLanguage';
 import { Banner, Button, Dialog, IconButton } from './ui';

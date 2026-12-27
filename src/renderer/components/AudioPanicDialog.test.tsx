@@ -5,9 +5,11 @@
  * why a restart failed, and gives focus back to the editor when it closes.
  */
 
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { mount } from '../__tests__/mount';
+import { queryClient } from '../queries/client';
 import { AudioPanicDialog } from './AudioPanicDialog';
 
 const synthesizer = vi.hoisted(() => ({
@@ -25,10 +27,10 @@ const restartButton = () =>
 /** Shows an editor with focus, and the crash dialog that takes it. */
 async function crash(): Promise<HTMLElement> {
     const container = mount(
-        <>
+        <QueryClientProvider client={queryClient}>
             <textarea />
             <AudioPanicDialog />
-        </>,
+        </QueryClientProvider>,
     );
     const editor = container.querySelector('textarea')!;
     editor.focus();
@@ -39,6 +41,7 @@ async function crash(): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
+    queryClient.clear();
     synthesizer.isAudioThreadPanicked.mockReset().mockResolvedValue(true);
     synthesizer.panicLogDir.mockReset().mockResolvedValue('/logs');
     synthesizer.restartAudio.mockReset().mockResolvedValue();
