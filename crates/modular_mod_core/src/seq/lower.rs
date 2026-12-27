@@ -98,7 +98,7 @@ impl DegreeValue {
 }
 
 /// Whether `source` is a scale pattern, so it lowers to degrees.
-fn is_scaled(source: &SeqPatternSource) -> bool {
+pub(super) fn is_scaled(source: &SeqPatternSource) -> bool {
     match source {
         SeqPatternSource::Scale(_) => true,
         SeqPatternSource::Trans(p) => is_scaled(&p.pattern),
@@ -233,9 +233,7 @@ impl Domain for DegreeValue {
     /// Give every note of the inner pattern this scale, replacing any scale
     /// an inner `.scale(...)` gave it.
     fn scale(payload: ScalePatternPayload) -> Lowered<Self> {
-        let scale = ScaleSpec::parse(&payload.scale)
-            .map_err(|reason| format!("invalid scale \"{}\": {reason}", payload.scale))?;
-        let scale = Arc::new(scale);
+        let scale = Arc::new(parse_scale(&payload.scale)?);
         let (inner, per_source) = Self::lower(*payload.pattern)?;
         let scaled = inner.fmap(move |value| {
             let mut value = value.clone();
@@ -297,6 +295,10 @@ impl DegreeValue {
         }
         note
     }
+}
+
+pub(super) fn parse_scale(scale: &str) -> Result<ScaleSpec, String> {
+    ScaleSpec::parse(scale).map_err(|reason| format!("invalid scale \"{scale}\": {reason}"))
 }
 
 /// Lower `source` in domain `V`, recursing through `V::lower`.
@@ -420,7 +422,7 @@ fn lower_beat<V: Domain>(payload: BeatPatternPayload) -> Lowered<V> {
 /// Lower a `.glide(...)` wrapper: give each note the glide length at its
 /// onset, or zero where the length pattern is silent. Notes keep their own
 /// timing.
-fn lower_glide<V: Domain>(
+pub(super) fn lower_glide<V: Domain>(
     payload: GlidePatternPayload,
     with_glide: fn(&V, f64, GlideEase) -> V,
 ) -> Lowered<V> {

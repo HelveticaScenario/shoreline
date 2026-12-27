@@ -56,7 +56,7 @@ interface Pattern extends PatternModule {
    *
    * | Token | Meaning |
    * |-------|---------|
-   * | \`x\` (or any nonzero number) | Onset — sample this pattern here |
+   * | \`x\`, a note or any nonzero number | Onset — sample this pattern here |
    * | \`~\`, \`-\`, or \`0\` | Rest (silent slot) |
    *
    * The boolean pattern supports the full mini-notation grammar —
@@ -153,7 +153,7 @@ interface Pattern extends PatternModule {
   scale(scale: string): Pattern;
   /**
    * \`.trans(...)\` transposes this pattern by a pattern of whole numbers, as
-   * mini-notation or a pattern object (\`seq.trans($\`0 7\`.slow(2))\`).
+   * mini-notation or a pattern object (\`\` seq.trans($\`0 7\`.slow(2)) \`\`).
    *
    * With \`.scale(...)\` (whether \`.trans\` comes before or after \`.scale\`,
    * or on an \`$arrange\` whose sections are all scaled), it adds scale

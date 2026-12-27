@@ -269,10 +269,11 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    "Take the rhythm from a boolean pattern, or from another pattern's notes, sampling this pattern at each onset",
+                    "Take the rhythm from a boolean pattern, or from another pattern's notes or a kit's hits, sampling this pattern at each onset",
                 example: "$`c e`.struct('x ~ x x')",
                 name: 'struct',
-                signature: 'struct(boolPattern: string | Pattern): Pattern',
+                signature:
+                    'struct(boolPattern: string | Pattern | KitPattern): Pattern',
             },
             {
                 description:

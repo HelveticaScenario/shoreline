@@ -103,7 +103,8 @@ reads: on/off steps for `.struct`, numbers for `.fast`, `.slow`, `.beat` and
 `.glide`, offsets for `.trans` (`crates/modular_mod_core/src/seq/operand.rs`).
 The timing methods and `$arrange` work in all of them. Pitch methods make a
 pattern of notes: `.struct` reads each of its notes as a step, and a number
-argument refuses it, as it does note names.
+argument refuses it, as it does note names. Of the pitch methods, an
+offset takes only `.trans`, which adds to it.
 
 Scale and chord names are read by `crates/modular_dsp_common/src/scale.rs`, and
 the ways `.trans` lines up two patterns are in `src/sp_combine.rs`.
