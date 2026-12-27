@@ -79,6 +79,14 @@ export function EditorSettingsTab({
                 options={CURSOR_STYLES.map((s) => ({ label: s, value: s }))}
             />
 
+            <ToggleSetting
+                label="Show Playing Code Beside Edits"
+                checked={config.showPlayingCode ?? true}
+                onChange={(showPlayingCode) =>
+                    onConfigChange({ showPlayingCode })
+                }
+            />
+
             <RangeSetting
                 label="Code Backing Over Video"
                 min={0}

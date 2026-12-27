@@ -117,7 +117,10 @@ export function createDirtyMarks(
         shown = highlights;
         zones.show(
             shown
-                .filter(({ afterLine }) => afterLine !== null)
+                .filter(
+                    ({ afterLine, ghost }) =>
+                        afterLine !== null && ghost !== null,
+                )
                 .map((highlight) => ({
                     afterLine: highlight.afterLine,
                     className: ghostClass(highlight),

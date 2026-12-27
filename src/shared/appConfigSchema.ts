@@ -39,6 +39,8 @@ export const AppConfigSchema = z.object({
     lastSeenVersion: z.string().optional(),
     prettier: PrettierConfigSchema.optional(),
     skippedUpdateVersion: z.string().optional(),
+    /** Whether the editor shows the code that still plays beside each edit yet to be applied. Default true. */
+    showPlayingCode: z.boolean().optional(),
     /** Opacity of the dark backing behind each line of code while video shows behind the code. Default 0.6. */
     codeBackdropOpacity: z.number().min(0).max(1).optional(),
     /** Shape of the performance window: a fixed aspect ratio, or free. Default 'free'. */

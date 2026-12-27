@@ -15,6 +15,7 @@ import {
     land,
     moveSlider,
     PASS_MS,
+    setShowPlayingCode,
     share,
     SONG,
     songEditor,
@@ -96,6 +97,34 @@ describe('what plays', () => {
         );
         wait();
         expect(song.groups()).toEqual({ 5: 'self' });
+    });
+});
+
+describe('the setting that shows the code that plays', () => {
+    it('leaves only the outlines and their hovers while it is off', () => {
+        const song = songEditor(
+            'a: $saw(1).lpf(2)\nb: 1\nc: 2',
+            'a: $saw(5)\nc: 2',
+        );
+        const marked = song.shown();
+        expect(marked).toContain('[5 ← 1]');
+        expect(marked).toContain('{.lpf(2)}');
+        expect(marked).toContain('~ b: 1');
+
+        setShowPlayingCode(song, false);
+        wait();
+        expect(song.shown()).toBe('a: $saw([5])\nc: 2');
+        expect(song.leftovers()).toMatchObject({ zones: 0 });
+        const outlined = song
+            .options()
+            .find(({ className }) => className?.includes('dirty-span'));
+        expect(outlined?.hoverMessage).toMatchObject({
+            value: expect.stringContaining('Playing:'),
+        });
+
+        setShowPlayingCode(song, true);
+        wait();
+        expect(song.shown()).toBe(marked);
     });
 });
 
