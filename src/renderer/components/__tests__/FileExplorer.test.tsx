@@ -356,6 +356,35 @@ describe('workspace-tree names that change', () => {
         expect(document.activeElement).toBe(row('loops'));
     });
 
+    test('a name typed for one entry never shows for another', () => {
+        const field = () =>
+            container!.querySelector<HTMLInputElement>(
+                '.file-tree .rename-input',
+            );
+        const type = (name: string) =>
+            act(() => {
+                const input = field()!;
+                Object.getOwnPropertyDescriptor(
+                    HTMLInputElement.prototype,
+                    'value',
+                )!.set!.call(input, name);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        const renamingPath = `${WORKSPACE}/song.mjs`;
+        renderExplorer({ renamingPath });
+        type('typed.mjs');
+
+        // The row leaves the list and returns with the rename still running.
+        renderExplorer({ fileTree: [FILE_TREE[0]], renamingPath });
+        expect(field()).toBeNull();
+        renderExplorer({ renamingPath });
+        expect(field()!.value).toBe('typed.mjs');
+
+        renderExplorer({ fileTree: [FILE_TREE[0]], renamingPath });
+        renderExplorer({ renamingPath: `${WORKSPACE}/samples` });
+        expect(field()!.value).toBe('samples');
+    });
+
     test('a file open in both lists is renamed in the one asked', () => {
         const buffers = [
             {

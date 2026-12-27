@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isWithin } from './workspacePaths';
 
 const { promises: fsp } = fs;
 
@@ -42,28 +43,58 @@ async function assertFree(from: string, to: string): Promise<void> {
     }
 }
 
-/** Moves the link `from`, whose `target` is relative to its folder, so that it
- *  still points at the same place from `to`. */
-async function moveRelativeLink(
-    from: string,
-    to: string,
+/** Makes the link `link`, in the real folder `folder`, to what a link in
+ *  `oldFolder` with the relative `target` points at. */
+async function relink(
+    link: string,
+    folder: string,
+    oldFolder: string,
     target: string,
 ): Promise<void> {
-    const pointsAt = path.resolve(
-        await fsp.realpath(path.dirname(from)),
-        target,
-    );
-    const folder = await fsp.realpath(path.dirname(to));
-    const isFolder = await fsp.stat(from).then(
+    const pointsAt = path.resolve(oldFolder, target);
+    const isFolder = await fsp.stat(pointsAt).then(
         (stat) => stat.isDirectory(),
         () => false,
     );
     await fsp.symlink(
         path.relative(folder, pointsAt),
-        to,
+        link,
         isFolder ? 'dir' : 'file',
     );
-    await fsp.unlink(from);
+}
+
+/** Points the relative links inside `folder`, moved here from `oldFolder`, at
+ *  what they pointed at there. Both are real paths. One that cannot be changed
+ *  stays as it is, since the folder has moved. */
+async function relinkInside(folder: string, oldFolder: string): Promise<void> {
+    const read = async (dir: string): Promise<void> => {
+        const oldDir = path.join(oldFolder, path.relative(folder, dir));
+        for (const item of await fsp.readdir(dir, { withFileTypes: true })) {
+            const file = path.join(dir, item.name);
+            if (item.isDirectory()) {
+                await read(file);
+            } else if (item.isSymbolicLink()) {
+                const target = await fsp.readlink(file);
+                const pointsAt = path.resolve(oldDir, target);
+                if (path.isAbsolute(target) || isWithin(oldFolder, pointsAt)) {
+                    continue;
+                }
+                const partial = path.join(dir, `.moving-${randomUUID()}`);
+                try {
+                    await relink(partial, dir, oldDir, target);
+                    await fsp.rename(partial, file);
+                } catch (error) {
+                    await fsp.rm(partial, { force: true });
+                    console.error(`Failed to update the link ${file}:`, error);
+                }
+            }
+        }
+    };
+    try {
+        await read(folder);
+    } catch (error) {
+        console.error(`Failed to update the links in ${folder}:`, error);
+    }
 }
 
 /** Moves `from` to another drive. The copy takes its name once complete, so
@@ -87,6 +118,7 @@ async function moveAcrossDrives(from: string, to: string): Promise<void> {
 
 /**
  * Moves or renames a file, a folder or a link, creating the folder it goes to.
+ * Relative links, also those inside a folder, still point where they did.
  * It never replaces anything, not even a broken link: a taken name throws
  * `DestinationTakenError`.
  */
@@ -95,13 +127,18 @@ export async function moveEntry(from: string, to: string): Promise<void> {
     await fsp.mkdir(path.dirname(to), { recursive: true });
 
     const source = await fsp.lstat(from);
-    if (source.isSymbolicLink() && path.dirname(from) !== path.dirname(to)) {
+    const changesFolder = path.dirname(from) !== path.dirname(to);
+    if (source.isSymbolicLink() && changesFolder) {
         const target = await fsp.readlink(from);
         if (!path.isAbsolute(target)) {
-            await moveRelativeLink(from, to, target);
+            const oldFolder = await fsp.realpath(path.dirname(from));
+            const folder = await fsp.realpath(path.dirname(to));
+            await relink(to, folder, oldFolder, target);
+            await fsp.unlink(from);
             return;
         }
     }
+    const oldPath = source.isDirectory() ? await fsp.realpath(from) : from;
     try {
         await fsp.rename(from, to);
     } catch (error) {
@@ -111,5 +148,8 @@ export async function moveEntry(from: string, to: string): Promise<void> {
             throw error;
         }
         await moveAcrossDrives(from, to);
+    }
+    if (source.isDirectory() && changesFolder) {
+        await relinkInside(await fsp.realpath(to), oldPath);
     }
 }

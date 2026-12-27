@@ -235,6 +235,7 @@ export function TreeRow({
             {isRenaming ? (
                 <RenameInput
                     name={entry.name}
+                    path={absolutePath}
                     draftRef={ctx.draft}
                     onCommit={(newName) =>
                         actions.current.onRenameCommit(absolutePath, newName)

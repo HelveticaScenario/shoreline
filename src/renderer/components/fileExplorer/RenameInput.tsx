@@ -18,15 +18,19 @@ function focusStem(input: HTMLInputElement) {
     }
 }
 
-/** The name typed so far. */
+/** The name typed so far for the entry at an absolute path. */
 export interface RenameDraft {
+    path: string;
     name: string;
 }
 
 interface RenameInputProps {
+    /** Absolute path of the entry being renamed. */
+    path: string;
     name: string;
-    /** Keeps what is typed while the field is unmounted with the rename still
-     *  running, as when its row is scrolled out of a virtualized list. */
+    /** Keeps what is typed for the entry at `path` while the field is unmounted
+     *  with the rename still running, as when its row is scrolled out of a
+     *  virtualized list. */
     draftRef?: RefObject<RenameDraft | null>;
     onCommit: (newName: string) => void;
     onCancel: () => void;
@@ -39,6 +43,7 @@ interface RenameInputProps {
  * key the focus returns to the row, where it is a tree's.
  */
 export function RenameInput({
+    path,
     name,
     draftRef,
     onCommit,
@@ -49,12 +54,13 @@ export function RenameInput({
     const handleMount = useEffectEvent(() => {
         const input = inputRef.current;
         if (!input) return;
-        if (!draftRef?.current) {
-            if (draftRef) draftRef.current = { name };
+        const typed = draftRef?.current;
+        if (typed?.path !== path) {
+            if (draftRef) draftRef.current = { name, path };
             focusStem(input);
             return;
         }
-        input.value = draftRef.current.name;
+        input.value = typed.name;
         // Whatever took the focus meanwhile keeps it.
         if (document.activeElement === document.body) {
             input.focus({ preventScroll: true });
@@ -81,8 +87,12 @@ export function RenameInput({
             className="rename-input"
             defaultValue={name}
             onChange={(e) => {
-                if (draftRef)
-                    draftRef.current = { name: e.currentTarget.value };
+                if (draftRef) {
+                    draftRef.current = {
+                        name: e.currentTarget.value,
+                        path,
+                    };
+                }
             }}
             onKeyDown={handleKeyDown}
             onBlur={onCancel}

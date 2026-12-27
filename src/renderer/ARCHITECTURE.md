@@ -60,13 +60,15 @@ A rename or a move changes the path of every buffer in the entry
 (`app/bufferRename.ts`), and what is keyed by path follows through
 `app/remapPath.ts`: view states, the playing patch and its controls. A Monaco
 model cannot change its path, so the buffer gets a new model that takes over the
-undo history and the anchors
+undo history, the anchors and the history restores
 (`components/patchEditor/useMovedModels.ts`). In a session the host's rename
 message moves the buffers, for the peer that asked as well.
 
 The explorer's workspace tree (`components/fileExplorer/WorkspaceTree.tsx`) is a
 `react-arborist` tree of the listing main sends. Dropping an entry on a folder
-asks main to move it (`src/main/moveEntry.ts`), which never replaces a file. The
+asks main to move it (`src/main/moveEntry.ts`), which never replaces a file and keeps
+relative links pointing where they did. A save asked for during a move is written
+where the file ends up (`src/main/pathMoves.ts`). The
 tree rebuilds every row when a prop changes, so its handlers reach the rows
 through a ref.
 

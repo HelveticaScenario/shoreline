@@ -80,8 +80,14 @@ export type BufferAction =
           filePath: string;
           savedContent: string;
       }
-    /** A file buffer's `savedContent` reached disk. */
-    | { type: 'fileSaved'; filePath: string; savedContent: string }
+    /** A file buffer's `savedContent` reached disk. `sourceId`, its stable id,
+     *  finds it when its file moved during the save. */
+    | {
+          type: 'fileSaved';
+          filePath: string;
+          savedContent: string;
+          sourceId?: string;
+      }
     /** A file changed on disk outside the editor. */
     | { type: 'diskChanged'; filePath: string; content: string }
     /**
@@ -297,13 +303,17 @@ export const bufferReducer = (
                     action.savedContent,
                 ),
             };
-        case 'fileSaved':
+        case 'fileSaved': {
+            const saved = buffers.find((b) => b.id === action.sourceId);
+            const filePath =
+                saved?.kind === 'file' ? saved.filePath : action.filePath;
             return {
                 ...state,
-                buffers: updateFileBuffer(buffers, action.filePath, (b) =>
+                buffers: updateFileBuffer(buffers, filePath, (b) =>
                     withSavedContent(b, action.savedContent),
                 ),
             };
+        }
         case 'diskChanged':
             return {
                 ...state,

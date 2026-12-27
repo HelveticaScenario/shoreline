@@ -101,12 +101,8 @@ export function WorkspaceTree({
                 onMove(fromPath, toPath);
             },
             onOpenFile,
-            onRenameCancel: () => {
-                draft.current = null;
-                onRenameCancel();
-            },
+            onRenameCancel,
             onRenameCommit: (path, newName) => {
-                draft.current = null;
                 const newPath = renamedFilePath(path, newName);
                 if (newPath) {
                     const start = workspaceRoot.length + 1;
@@ -116,6 +112,13 @@ export function WorkspaceTree({
             },
         };
     });
+
+    // What was typed is dropped with the rename it was typed for.
+    useLayoutEffect(() => {
+        if (draft.current?.path !== renamingPath) {
+            draft.current = null;
+        }
+    }, [renamingPath]);
 
     // A focused row that is scrolled out leaves the page without a blur, so
     // the tree would take the focus back as the row returns.

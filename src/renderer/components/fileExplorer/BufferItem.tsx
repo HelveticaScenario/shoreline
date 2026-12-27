@@ -57,6 +57,7 @@ export function BufferItem({
         >
             {renamingFilePath !== null ? (
                 <RenameInput
+                    path={renamingFilePath}
                     name={label}
                     onCommit={(newName) =>
                         onRenameCommit(renamingFilePath, newName)

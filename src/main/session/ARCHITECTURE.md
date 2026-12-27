@@ -67,7 +67,8 @@ What you type before a file's shared text has arrived is carried over to it
 (`src/renderer/session/yjsRebase.ts`).
 
 The host tells everyone of a rename before it sends the new tab list, so each
-guest moves the open tab along rather than closing it and opening another.
+guest moves the open tab along rather than closing it and opening another. A save
+that arrives while the host renames its file waits, and is written at the new path.
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits.

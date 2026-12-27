@@ -1,39 +1,39 @@
-import type { editor } from 'monaco-editor';
+import type { editor, IDisposable } from 'monaco-editor';
 import { diffEdits } from '@shoreline/lang';
 import type { InvokeAPI } from '../../preload/invokeApi';
 import { rangeOfSpan } from '../components/monaco/positions';
 import { stopBufferUndoCapturing } from '../session/sessionBufferHooks';
 
-/** Restores a buffer's edits made, oldest first, of which the first `standing` are not undone. */
+type RestoreApi = Pick<InvokeAPI['history'], 'restore' | 'undoRestore'>;
+
+/** The restores that edited the buffer of `filePath`, oldest first, of which the first `standing` are not undone. */
 interface Restores {
-    made: { filePath: string; id: string; replaced: string; text: string }[];
+    api: RestoreApi;
+    filePath: string;
+    made: { id: string; replaced: string; text: string }[];
     standing: number;
+    /** Follows the text of the buffer's model. */
+    listener: IDisposable;
 }
 
 const restoresOf = new WeakMap<editor.ITextModel, Restores>();
 
-/** The restores of `model`, followed as its text goes back and forth over them. */
-function followRestores(
+/** Takes restores back and makes them again as `model`'s text goes back and forth over them. */
+function follow(
     model: editor.ITextModel,
-    api: Pick<InvokeAPI['history'], 'restore' | 'undoRestore'>,
+    { api, filePath, made, standing }: Omit<Restores, 'listener'>,
 ): Restores {
-    const held = restoresOf.get(model);
-    if (held) {
-        return held;
-    }
-    const restores: Restores = { made: [], standing: 0 };
-    restoresOf.set(model, restores);
-    model.onDidChangeContent(() => {
+    const listener = model.onDidChangeContent(() => {
         const text = model.getValue();
         const last = restores.made[restores.standing - 1];
         const next = restores.made[restores.standing];
         let followed: Promise<unknown>;
         if (text === last?.replaced) {
             restores.standing -= 1;
-            followed = api.undoRestore(last.filePath, last.id);
+            followed = api.undoRestore(filePath, last.id);
         } else if (text === next?.text) {
             restores.standing += 1;
-            followed = api.restore(next.filePath, next.id);
+            followed = api.restore(filePath, next.id);
         } else {
             return;
         }
@@ -41,7 +41,28 @@ function followRestores(
             console.error('Failed to follow the restore:', error);
         });
     });
+    const restores: Restores = { api, filePath, listener, made, standing };
+    restoresOf.set(model, restores);
     return restores;
+}
+
+/**
+ * Follows the restores of `from` in `to`, the model their buffer has once its
+ * path is `filePath`, in place of any followed there.
+ */
+export function carryRestores(
+    from: editor.ITextModel,
+    to: editor.ITextModel,
+    filePath: string,
+): void {
+    restoresOf.get(to)?.listener.dispose();
+    restoresOf.delete(to);
+    const restores = restoresOf.get(from);
+    if (restores) {
+        restores.listener.dispose();
+        restoresOf.delete(from);
+        follow(to, { ...restores, filePath });
+    }
 }
 
 /**
@@ -59,7 +80,7 @@ export async function restoreNode({
     model,
     isWanted,
 }: {
-    api: Pick<InvokeAPI['history'], 'restore' | 'undoRestore'>;
+    api: RestoreApi;
     filePath: string;
     id: string;
     /** The live buffer's model. */
@@ -76,9 +97,11 @@ export async function restoreNode({
     }
     const replaced = model.getValue();
     if (text !== replaced) {
-        const restores = followRestores(model, api);
+        const restores =
+            restoresOf.get(model) ??
+            follow(model, { api, filePath, made: [], standing: 0 });
         restores.made.splice(restores.standing);
-        restores.made.push({ filePath, id, replaced, text });
+        restores.made.push({ id, replaced, text });
         restores.standing += 1;
         // The buffer's undo runs through its CRDT, which groups edits by
         // time: closing its step on both sides keeps typing just before or

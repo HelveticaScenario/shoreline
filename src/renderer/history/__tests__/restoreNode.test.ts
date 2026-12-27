@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { realTextModel } from '../../app/__tests__/textModel';
 import { setBufferGestureHook } from '../../session/sessionBufferHooks';
-import { restoreNode } from '../restoreNode';
+import { carryRestores, restoreNode } from '../restoreNode';
 
 const FILE = '/ws/song.sl';
 const PLAYING = "bass: $saw('c2')\n";
@@ -111,6 +111,20 @@ describe('restoreNode', () => {
             'restore a',
             'restore b',
         ]);
+    });
+
+    test('takes the restore back under the new path once the buffer moved', async () => {
+        const api = history();
+        const { model } = realTextModel(PLAYING);
+        await restore({ api, id: 'n', model });
+        const moved = realTextModel(NODE);
+        carryRestores(model, moved.model, '/w/moved.sl');
+        moved.model.setValue(PLAYING);
+        expect(api.undoRestore.mock.calls).toEqual([['/w/moved.sl', 'n']]);
+        moved.model.setValue(NODE);
+        expect(api.restore.mock.calls.slice(1)).toEqual([['/w/moved.sl', 'n']]);
+        model.setValue(PLAYING);
+        expect(api.undoRestore).toHaveBeenCalledTimes(1);
     });
 
     test('forgets an undone restore once another is made', async () => {

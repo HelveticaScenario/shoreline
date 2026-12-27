@@ -134,6 +134,8 @@ import * as os from 'os';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import { DestinationTakenError, moveEntry } from './moveEntry';
+import { PathMoves } from './pathMoves';
+import { movedFile } from './history/historyRenames';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
 import { workspaceAssets } from './workspaceAssets';
@@ -1802,6 +1804,11 @@ registerIPCHandler('FS_WATCH_OPEN_FILES', (filePaths) => {
     openFileWatcher.setFiles([...watchedPathSpellings.keys()]);
 });
 
+/** The saves and moves of files no session shares. */
+const pathMoves = new PathMoves(
+    (file, from, to) => movedFile(file, from, to) ?? file,
+);
+
 /** Content this process last wrote to each file, as the editor sees it. */
 const lastWrittenContent = new Map<string, string>();
 
@@ -1894,74 +1901,89 @@ registerIPCHandler(
         if (sessionResult) {
             return sessionResult;
         }
-        const absolutePath = validatePathInWorkspace(relativePath);
-        if (!absolutePath) {
+        const validPath = validatePathInWorkspace(relativePath);
+        if (!validPath) {
             return {
                 error: 'Invalid file path or no workspace selected',
                 success: false,
             };
         }
 
-        // The check and the write run synchronously together, so no other write
-        // from this process can land between them. A missing file is not a
-        // conflict: saving recreates it. The file still holding this app's own
-        // last write is not a conflict either: a save sent while an earlier
-        // save of the same buffer was in flight expects the older content.
-        if (expectedDiskContent !== undefined && fs.existsSync(absolutePath)) {
-            try {
-                const onDisk = readEditorContent(absolutePath);
-                if (
-                    onDisk !== expectedDiskContent &&
-                    onDisk !== content &&
-                    onDisk !== lastWrittenContent.get(absolutePath)
-                ) {
-                    return { conflict: true, success: false };
+        return pathMoves.write(validPath, (absolutePath) => {
+            // The check and the write run synchronously together, so no other write
+            // from this process can land between them. A missing file is not a
+            // conflict: saving recreates it. The file still holding this app's own
+            // last write is not a conflict either: a save sent while an earlier
+            // save of the same buffer was in flight expects the older content.
+            if (
+                expectedDiskContent !== undefined &&
+                fs.existsSync(absolutePath)
+            ) {
+                try {
+                    const onDisk = readEditorContent(absolutePath);
+                    if (
+                        onDisk !== expectedDiskContent &&
+                        onDisk !== content &&
+                        onDisk !== lastWrittenContent.get(absolutePath)
+                    ) {
+                        return { conflict: true, success: false };
+                    }
+                } catch (error) {
+                    console.error('Error reading file before write:', error);
+                    return {
+                        error: `Failed to read file: ${relativePath}`,
+                        success: false,
+                    };
                 }
+            }
+
+            try {
+                // Ensure directory exists
+                const dir = path.dirname(absolutePath);
+                if (!fs.existsSync(dir)) {
+                    fs.mkdirSync(dir, { recursive: true });
+                }
+
+                // Record the app version that last wrote this patch, and the id of
+                // its history, as an invisible block at the top of the file
+                // (stripped again on read).
+                const toWrite = isPatchPath(absolutePath)
+                    ? stampPatchVersionSource(
+                          content,
+                          app.getVersion(),
+                          histories.headerId(
+                              absolutePath,
+                              untitledId !== undefined,
+                          ),
+                      )
+                    : content;
+
+                fs.writeFileSync(absolutePath, toWrite, 'utf-8');
+                lastWrittenContent.set(absolutePath, content);
+                if (untitledId !== undefined) {
+                    histories.recorder.noteUntitledSaved(
+                        untitledId,
+                        absolutePath,
+                    );
+                }
+                return { success: true };
             } catch (error) {
-                console.error('Error reading file before write:', error);
+                console.error('Error writing file:', error);
                 return {
-                    error: `Failed to read file: ${relativePath}`,
+                    error: `Failed to write file: ${relativePath}`,
                     success: false,
                 };
             }
-        }
-
-        try {
-            // Ensure directory exists
-            const dir = path.dirname(absolutePath);
-            if (!fs.existsSync(dir)) {
-                fs.mkdirSync(dir, { recursive: true });
-            }
-
-            // Record the app version that last wrote this patch, and the id of
-            // its history, as an invisible block at the top of the file
-            // (stripped again on read).
-            const toWrite = isPatchPath(absolutePath)
-                ? stampPatchVersionSource(
-                      content,
-                      app.getVersion(),
-                      histories.headerId(
-                          absolutePath,
-                          untitledId !== undefined,
-                      ),
-                  )
-                : content;
-
-            fs.writeFileSync(absolutePath, toWrite, 'utf-8');
-            lastWrittenContent.set(absolutePath, content);
-            if (untitledId !== undefined) {
-                histories.recorder.noteUntitledSaved(untitledId, absolutePath);
-            }
-            return { success: true };
-        } catch (error) {
-            console.error('Error writing file:', error);
-            return {
-                error: `Failed to write file: ${relativePath}`,
-                success: false,
-            };
-        }
+        });
     },
 );
+
+/** Moves an entry on disk, and its patches' histories with it. */
+const moveOnDisk = (from: string, to: string) =>
+    pathMoves.move(from, to, async () => {
+        await moveEntry(from, to);
+        histories.recorder.notePathMoved(from, to);
+    });
 
 /** What a rename or move that threw `error` answers the renderer. */
 function moveFailure(error: unknown, fallback: string) {
@@ -1998,8 +2020,7 @@ registerIPCHandler('FS_RENAME_FILE', async (oldPath, newPath) => {
     }
 
     try {
-        await moveEntry(oldAbsolutePath, newAbsolutePath);
-        histories.recorder.notePathMoved(oldAbsolutePath, newAbsolutePath);
+        await moveOnDisk(oldAbsolutePath, newAbsolutePath);
         return { success: true };
     } catch (error) {
         return moveFailure(error, `Failed to rename file: ${oldPath}`);
@@ -2062,8 +2083,7 @@ registerIPCHandler('FS_MOVE_FILE', async (sourcePath, destPath) => {
     }
 
     try {
-        await moveEntry(sourceAbsolutePath, destAbsolutePath);
-        histories.recorder.notePathMoved(sourceAbsolutePath, destAbsolutePath);
+        await moveOnDisk(sourceAbsolutePath, destAbsolutePath);
         return { success: true };
     } catch (error) {
         return moveFailure(error, `Failed to move file: ${sourcePath}`);

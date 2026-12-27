@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { isSessionUntitledPath, normalizeLf } from '../../shared/sessionPaths';
 import { moveEntry } from '../moveEntry';
+import { PathMoves } from '../pathMoves';
 import {
     deleteWorkspacePath,
     normalizeRelativePath,
@@ -9,6 +10,7 @@ import {
     resolveInsideWorkspace,
     writeDiskFromEditor,
 } from './hostWorkspaceFs';
+import { remapPath } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
@@ -43,6 +45,7 @@ export class HostFileStore {
         string,
         Promise<{ content: string; savedContent: string; state: Uint8Array }>
     >();
+    private readonly moves = new PathMoves(remapPath);
     private fsMutationGen = 0;
     private refreshInFlight: Promise<void> | null = null;
     private refreshDirty = false;
@@ -170,7 +173,14 @@ export class HostFileStore {
     }
 
     async saveFile(relativePath: string): Promise<{ savedContent: string }> {
-        const normalized = normalizeRelativePath(relativePath);
+        return this.moves.write(normalizeRelativePath(relativePath), (file) =>
+            this.saveDoc(file),
+        );
+    }
+
+    private async saveDoc(
+        normalized: string,
+    ): Promise<{ savedContent: string }> {
         const loaded = await this.loadFile(normalized);
         const content =
             this.hooks.docs.getContent(normalized) ?? loaded.content;
@@ -240,8 +250,16 @@ export class HostFileStore {
         rawContent: string,
         authorPeerId: string,
     ): Promise<{ path: string; savedContent: string }> {
-        const normalized = normalizeRelativePath(relativePath);
-        const content = normalizeLf(rawContent);
+        return this.moves.write(normalizeRelativePath(relativePath), (file) =>
+            this.writeContent(file, normalizeLf(rawContent), authorPeerId),
+        );
+    }
+
+    private async writeContent(
+        normalized: string,
+        content: string,
+        authorPeerId: string,
+    ): Promise<{ path: string; savedContent: string }> {
         const absPath = resolveInsideWorkspace(
             this.hooks.workspaceRoot,
             normalized,
@@ -288,13 +306,15 @@ export class HostFileStore {
             newNorm,
         );
         this.fsMutationGen++;
-        await moveEntry(absOld, absNew);
-        this.hooks.docs.rename(oldNorm, newNorm);
-        this.hooks.bridge.onPathRenamed?.({
-            newPath: newNorm,
-            oldPath: oldNorm,
+        await this.moves.move(oldNorm, newNorm, async () => {
+            await moveEntry(absOld, absNew);
+            this.hooks.docs.rename(oldNorm, newNorm);
+            this.hooks.bridge.onPathRenamed?.({
+                newPath: newNorm,
+                oldPath: oldNorm,
+            });
+            this.hooks.onPathRenamed(oldNorm, newNorm);
         });
-        this.hooks.onPathRenamed(oldNorm, newNorm);
         await this.refreshWorkspace();
         return { newPath: newNorm, oldPath: oldNorm };
     }

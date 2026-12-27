@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import type { editor } from 'monaco-editor';
 import { carryModelRanges } from '../../app/modelAnchors';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import { carryRestores } from '../../history/restoreNode';
 import { setSessionApplyingRemote } from '../../session/sessionBridge';
 import { renameSessionDoc } from '../../session/sessionEditorBinding';
 import { formatPath } from '../monaco/monacoHelpers';
@@ -26,8 +27,8 @@ function inMoveOrder(moves: readonly MovedBuffer[]): MovedBuffer[] {
     return ordered;
 }
 
-/** Gives the buffer at `to` a model with the text and tracked ranges of the
- *  one at `from`. */
+/** Gives the buffer at `to` a model with the text, tracked ranges and
+ *  history restores of the one at `from`. */
 function carryModel(monaco: Monaco, { from, to }: MovedBuffer): void {
     const modelOf = (path: string): editor.ITextModel | null =>
         monaco.editor.getModel(monaco.Uri.parse(formatPath(path)));
@@ -52,6 +53,7 @@ function carryModel(monaco: Monaco, { from, to }: MovedBuffer): void {
             );
         carryStepAnchors(old, model);
         carryModelRanges(old, model);
+        carryRestores(old, model, to);
     } finally {
         setSessionApplyingRemote(false);
     }

@@ -363,6 +363,17 @@ describe('disk content', () => {
         );
     });
 
+    test('a save finds a buffer whose file moved meanwhile', () => {
+        const from = state([file(B, { dirty: true, id: 'one' })], B);
+        const [saved] = run(from, {
+            filePath: A,
+            savedContent: from.buffers[0].content,
+            sourceId: 'one',
+            type: 'fileSaved',
+        }).buffers;
+        expect(saved).toMatchObject({ dirty: false, filePath: B });
+    });
+
     test('a clean buffer takes a disk change, a dirty one keeps its edits', () => {
         const dirty = file(B, { content: 'mine', dirty: true });
         const next = run(

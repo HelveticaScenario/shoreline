@@ -68,6 +68,21 @@ describe('moveEntry', () => {
         );
         expect(fs.readdirSync(root).sort()).toEqual(['a.sl', 'deep']);
     });
+
+    test('relative links inside a moved folder still point at their targets', async () => {
+        fs.mkdirSync(at('set', 'in'), { recursive: true });
+        fs.writeFileSync(at('set', 'x.sl'), 'x');
+        fs.symlinkSync('../../a.sl', at('set', 'in', 'out.sl'));
+        fs.symlinkSync('../x.sl', at('set', 'in', 'near.sl'));
+        await moveEntry(at('set'), at('lib', 'set'));
+        expect(read('lib', 'set', 'in', 'out.sl')).toBe('a');
+        expect(read('lib', 'set', 'in', 'near.sl')).toBe('x');
+        expect(fs.readlinkSync(at('lib/set/in/near.sl'))).toBe('../x.sl');
+        expect(fs.readdirSync(at('lib/set/in')).sort()).toEqual([
+            'near.sl',
+            'out.sl',
+        ]);
+    });
 });
 
 describe('moveEntry to another drive', () => {
@@ -90,8 +105,10 @@ describe('moveEntry to another drive', () => {
 
     test('copies the folder and removes the original', async () => {
         separateDrives();
+        fs.symlinkSync('../a.sl', at('set', 'link.sl'));
         await moveEntry(at('set'), at('drive', 'set'));
         expect(read('drive', 'set', 'x.sl')).toBe('x');
+        expect(read('drive', 'set', 'link.sl')).toBe('a');
         expect(fs.existsSync(at('set'))).toBe(false);
         expect(fs.readdirSync(at('drive'))).toEqual(['set']);
     });
