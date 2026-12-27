@@ -1,6 +1,6 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { diffEdits } from '../textDiff';
+import { diffEdits, layoutHunksOf } from '../textDiff';
 import { applyEdits } from '../textEdit';
 
 /** `before` with what each edit to it takes out in `[]` and puts in in `{}`. */
@@ -43,6 +43,41 @@ describe('diffEdits', () => {
                 text: 'd',
             },
         ]);
+    });
+
+    it.each([
+        [
+            'a line that moved up',
+            '\n\nb: $f(1,2)\nc: 1\n',
+            'b: $f(1, 2)\nc: 1\n',
+        ],
+        ['a chain on one line', 'a: $f()\n  .g()\n  .h()', 'a: $f().g().h()'],
+        [
+            'quotes and a comma',
+            'a: $f("x", { b: 1 })',
+            "a: $f('x', {\n  b: 1,\n})",
+        ],
+    ])('finds only layout between the words of %s', (_, before, after) => {
+        const hunks = layoutHunksOf(before, after);
+        const made = hunks.reduceRight(
+            (text, { a, b, from, to }) =>
+                text.slice(0, from) + after.slice(a, b) + text.slice(to),
+            before,
+        );
+        expect(made).toBe(after);
+        for (const { from, to } of hunks) {
+            expect(before.slice(from, to)).not.toMatch(/\w/);
+        }
+    });
+
+    it('finds the layout of a long patch whose every string changes', () => {
+        const lines = (quote: string, space: string) =>
+            Array.from(
+                { length: 3000 },
+                (_each, i) => `a${i}:${space}$f(${quote}x${quote},${space}1)`,
+            ).join('\n');
+        const [before, after] = [lines('"', ''), lines("'", ' ')];
+        expect(layoutHunksOf(before, after)).toHaveLength(3000 * 4);
     });
 
     it('makes the other text of any text, and no more than it must', () => {

@@ -87,7 +87,7 @@ export function createHistoryWiring(deps: HistoryWiringDeps) {
     const recorder = new HistoryRecorder({
         peerName: (peerId) => peerNameIn(snapshot(), peerId),
         playedRuns: deps.playedRuns,
-        resolveParamName: cachedFacetParamResolver(deps.schemas),
+        paramResolver: cachedFacetParamResolver(deps.schemas),
         transport: deps.transport,
     });
     const local = localHistory(recorder);

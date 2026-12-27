@@ -178,6 +178,54 @@ describe('an edit that someone else edits and then undoes', () => {
         },
     );
 
+    it.each([
+        ['right below another', '\n'],
+        ['below a blank line', '\n\n'],
+        ['below several', '\n\n\n'],
+    ])(
+        'is its performer’s again: a renamed last track %s, when Fred deletes it',
+        async (_, above) => {
+            const playing = `a: $saw('c2')${above}z: $noise()`;
+            sim = begin(playing);
+            await sim.run('host');
+            type('bob', ['z: $noise', 'hat: $noise']);
+            const text = sim.docText();
+            const line = 'hat: $noise()';
+            sim.editAt('fred', text.indexOf(line), line.length, '');
+            type('cy', ["'c2'", "'d2'"]);
+            const { source } = await sim.run('cy');
+            sim.peer('fred').undo.undo();
+            expect((await sim.run('fred')).source).toBe(source);
+            expect((await sim.run('bob')).source).toBe(sim.docText());
+        },
+    );
+
+    it.each<[string, Edit, Edit | null]>([
+        ['the line', ["\nbb: $sine('g4')", ''], null],
+        ['the line while Cy types', ["\nbb: $sine('g4')", ''], ['', '//\n']],
+        ['one of the two while Cy types', ['bb', 'c'], ['', '//\n']],
+        ['every line', [PATCH, ''], null],
+    ])(
+        'are their performers’ again: two on one line, when Fred replaces %s',
+        async (_, [from, to], elsewhere) => {
+            sim = begin();
+            await sim.run('host');
+            type('bob', ["'e4'", "'g4'"]);
+            type('cy', ['b: $sine', 'bb: $sine']);
+            const [owners, text] = [sim.claimOwners(), sim.docText()];
+            const at = Math.max(0, text.indexOf(from));
+            const length = from === PATCH ? text.length : from.length;
+            sim.editAt('fred', at, length, to);
+            if (elsewhere) {
+                type('cy', elsewhere);
+            }
+            sim.peer('fred').undo.undo();
+            expect(sim.docText()).toBe((elsewhere?.[1] ?? '') + text);
+            expect(sim.claimOwners()).toMatchObject(owners);
+            expect((await sim.run('fred')).source).toBe(PATCH);
+        },
+    );
+
     // What Fred leaves of the lines plays, and is no longer part of Bob's track.
     it.each([
         ['both lines', '\nz: $noise()', "\nc: $pulse('g3')"],

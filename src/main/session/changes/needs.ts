@@ -4,7 +4,14 @@ import {
     type SourceSpan,
     walkAst,
 } from '@shoreline/lang';
-import { type Change, growth, type State, textOf, updateOf } from './changes';
+import {
+    type Change,
+    growth,
+    NOBODY,
+    type State,
+    textOf,
+    updateOf,
+} from './changes';
 import { type Patch, readPatch } from './patches';
 import { type Place, placesOf } from './places';
 import { otherHalves } from './renaming';
@@ -29,7 +36,7 @@ export interface Update {
         readonly name: string | null;
     }[];
     readonly needs: readonly Need[];
-    /** The changes it plays, those it needs too. */
+    /** The changes it plays, those it needs too and those that are nobody's. */
     readonly plays: ReadonlySet<Change>;
 }
 
@@ -51,7 +58,10 @@ export function compose(state: State, author: string): Update {
     const needs = new Map<string, Need>();
     const bring = (change: Change, need = needOf(state, change)) => {
         plays.add(change);
-        needs.set(JSON.stringify(need), need);
+        // What is nobody's, as layout is, is no one's to be asked about.
+        if (change.owner !== NOBODY) {
+            needs.set(JSON.stringify(need), need);
+        }
     };
     otherHalves(state, plays).forEach((change) => bring(change));
     let faults = plays.size > 0 ? faultsOf(state, plays) : [];
@@ -102,9 +112,12 @@ function holdersOf(state: State, plays: ReadonlySet<Change>): Change[] {
     do {
         holder =
             left > 0
-                ? placesIn(state, new Set(state.changes))
-                      .map(({ change }) => change)
-                      .find((each) => !picked.has(each) && isBetterWith(each))
+                ? state.changes.find(
+                      (each) =>
+                          each.owner !== NOBODY &&
+                          !picked.has(each) &&
+                          isBetterWith(each),
+                  )
                 : undefined;
         holders.push(...(holder ? [holder] : []));
     } while (holder);
@@ -172,9 +185,11 @@ function faultsOf(state: State, plays: ReadonlySet<Change>): Fault[] {
     ];
 }
 
-const ownersOf = ({ changes }: State) => [
-    ...new Set(changes.map(({ owner }) => owner)),
-];
+/** Everyone who holds a change, after nobody if some are nobody's. */
+const ownersOf = ({ changes }: State) =>
+    [...new Set(changes.map(({ owner }) => owner))].sort(
+        (a, b) => Number(b === NOBODY) - Number(a === NOBODY),
+    );
 
 const declaredIn = ({ tree }: Patch) =>
     tree.slots.flatMap(({ declaredNames }) => declaredNames);

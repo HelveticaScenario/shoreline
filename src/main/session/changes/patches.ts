@@ -5,6 +5,7 @@ import {
     type PatchDocumentTree,
     type PatchSlotNode,
     readPatchTree,
+    sameProgram,
     type SourceSpan,
 } from '@shoreline/lang';
 import { isSeparator } from './telling';
@@ -21,6 +22,17 @@ export interface Patch {
 export function readPatch(source: string): Patch {
     const tree = readPatchTree(source);
     return { broken: tree.parsed.broken, source, tree };
+}
+
+/** Whether two texts are the same code, whatever their layout and quotes. */
+export function isSameCode(before: string, after: string): boolean {
+    const [was, is] = [readPatch(before), readPatch(after)];
+    // Code that does not parse can read as code that does.
+    return (
+        before === after ||
+        (was.broken.length === is.broken.length &&
+            sameProgram(was.tree.parsed, is.tree.parsed))
+    );
 }
 
 /**

@@ -2,7 +2,7 @@ import { outerRange, type Property, type ShorelineNode } from '../ast';
 import { unwrapAssertions } from '../nodeQueries';
 import type { CallStep } from './chain';
 import { jointOf, reportFacet, type DiffContext } from './context';
-import { formatFacetLabel } from './ids';
+import { nameWithin } from './ids';
 import {
     canonicalEqual,
     hasSpreadArg,
@@ -10,8 +10,6 @@ import {
     labelForArgNode,
     propertyKeyName,
 } from './syntax';
-
-const PLAIN_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 /** The option keys of a call whose only object argument is its options. */
 function singleObjectKeys(
@@ -68,20 +66,18 @@ export function diffCallArgs(
 
     // A positional parameter name never collides with an option key.
     const optionKeys = singleObjectKeys(cArgs, lArgs);
-    const argKey = (step: CallStep, index: number): string => {
-        const param = ctx.resolveParamName(
-            step.name,
-            step.kind === 'method',
-            index,
-        );
+    const argKey = ({ params }: CallStep, index: number): string => {
+        const param = params.at(index);
         return `${stepKey}.${
-            param && !optionKeys?.has(param) && PLAIN_NAME.test(param)
-                ? param
-                : String(index)
+            param && !optionKeys?.has(param) ? param : String(index)
         }`;
     };
-    const labelOf = (index: number, key: string) =>
-        labelForArgNode(lStep.name, lArgs, index, lArgs[index], key);
+    const nameOf = ({ name, params }: CallStep, index: number): string =>
+        params.at(index)
+            ? nameWithin(name, params[index])
+            : `${name.split('.').at(-1)} argument`;
+    const labelOf = (index: number) =>
+        labelForArgNode(lStep.name, lArgs, index, nameOf(lStep, index));
 
     const shared = Math.min(cArgs.length, lArgs.length);
     for (let i = 0; i < shared; i++) {
@@ -97,23 +93,21 @@ export function diffCallArgs(
             cArgs[i],
             lArgs[i],
             isOptions ? stepKey : isChain ? `${key}/` : key,
-            labelOf(i, key),
+            isOptions ? lStep.name : labelOf(i),
         );
     }
     for (let i = shared; i < lArgs.length; i++) {
-        const key = argKey(lStep, i);
         const added = outerRange(lArgs[i]);
-        reportFacet(ctx, key, 'added', labelOf(i, key), added, null);
+        reportFacet(ctx, argKey(lStep, i), 'added', labelOf(i), added, null);
     }
     const at =
         shared > 0 ? outerRange(lArgs[shared - 1]).end : lStep.node.end - 1;
     for (let i = shared; i < cArgs.length; i++) {
-        const key = argKey(cStep, i);
         reportFacet(
             ctx,
-            key,
+            argKey(cStep, i),
             'removed',
-            formatFacetLabel(key),
+            nameOf(cStep, i),
             { end: at, start: at },
             outerRange(cArgs[i]),
             jointOf(ctx, at, lArgs.length, shared > 0, i === 0),

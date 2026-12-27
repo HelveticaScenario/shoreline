@@ -34,6 +34,10 @@ for one to be worked out.
 A control does both `turn` and `move`, in either order: its value plays at once,
 and is written in the text when the control is let go.
 
+Formatting is nobody's edit. It does a `turn` for nobody and a `play` of what
+nobody then holds: the layout of someone's change stays in it, and the rest is
+laid out in what plays (`formatting.ts`).
+
 ## What is proved
 
 `proof/session.dfy` states it, for every text, every edit and any number of
@@ -62,6 +66,9 @@ steps:
 An edit that someone else takes from you, by deleting it or typing in it, is
 remembered (`taken`), and is yours again once they undo that, delete what they
 added in it, or have what they typed against it stand as code of its own.
+An undo that leaves the text as others' edits alone would have left it leaves
+everyone what they would hold then (`unwriting.ts`). Any other is matched with
+what was taken (`undoing.ts`).
 `recalling.ts` keeps each in every form it can be told in, since edits beside it
 can leave room for only one of them. Once an update plays the start or the end of
 one, such as the line break left of a deleted track, the rest is kept too. Only
@@ -99,6 +106,13 @@ divide edits badly but cannot break the rules above:
 - **What a control wrote.** Text is typed unless the editor it came from says that
   a control wrote it, as `src/main/session/ARCHITECTURE.md` describes. `turning.ts`
   picks the change that a value is part of, and writes only what is new.
+- **What formatting is.** The editor says that too. `formatting.ts` divides it at
+  the words that both layouts have, and writes each piece in the change it is in,
+  or as nobody's. What plays is laid out too as far as it, and every update, stays
+  the same program (`sameProgram` in `src/lang/`). Without a line break that two
+  performers' edits share, one of their updates can need the other's edit. What an
+  edit changes besides the layout is written as a control's value is, so it takes
+  no one's edit either.
 - **What a claim is.** A track or a module that has never played is one change, so
   whoever types in any of it takes all of it. So are the modules that someone put
   in another order, though not the rest of their chain. In code that plays, each
@@ -109,6 +123,8 @@ divide edits badly but cannot break the rules above:
   the other half of a rename (`renaming.ts`), or without which its code would be
   in another statement than it was written in (`straying.ts`).
   Nothing of anyone else's plays but what the sender was shown and agreed to.
+  Layout that nobody holds, such as a bracket that formatting added, comes along
+  unasked where the code does not parse without it.
 - **What is outlined.** `owners.ts` says who holds each part of a statement. It
   tells which statement is which with `pairSlots` (`src/lang/pairing.ts`), as the
   editor's outlines do, so both mean the same one by an ID. While a statement does
@@ -131,4 +147,6 @@ and `src/main/session/__tests__/lineFuzz.test.ts` that random ones play as whoev
 made them left them.
 `src/main/session/__tests__/undoneEdits.test.ts` checks that undoing an edit to
 someone else's gives it back, whatever else happened since.
-`src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9.
+`src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9, and
+`src/main/session/__tests__/formatFuzz.test.ts` that formatting changes nothing
+that anyone plays or holds, whatever controls move and updates land around it.

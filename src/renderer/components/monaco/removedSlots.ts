@@ -1,6 +1,6 @@
 import {
     makeFacetId,
-    slotKeyOf,
+    slotLabelOf,
     type DirtySlotFacet,
     type LineIndex,
     type PatchSlotNode,
@@ -34,12 +34,6 @@ interface LiveText {
 interface CodeLines {
     first: number;
     last: number;
-}
-
-function labelOf(slotId: string): string {
-    return slotId.startsWith('stmt:')
-        ? 'statement'
-        : slotKeyOf(slotId).slice(slotId.indexOf(':') + 1);
 }
 
 /** Where every line of `code` is commented out in `source`. */
@@ -141,7 +135,7 @@ export function removedSlots(
                 committedText,
                 facetId: makeFacetId(slotId, 'delete'),
                 kind: 'removed' as const,
-                label: labelOf(slotId),
+                label: slotLabelOf(slotId),
                 slotId,
                 span: comment ?? { end: offset, start: offset },
             },

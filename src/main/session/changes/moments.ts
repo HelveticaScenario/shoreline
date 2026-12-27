@@ -10,10 +10,12 @@ import {
 } from './changes';
 import { withWritten, type Written } from './backlog';
 import { clearOf } from './clearing';
+import { formatIn } from './formatting';
 import { remembered } from './recalling';
 import { turnIn } from './turning';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
+import { type Step, unwritten } from './unwriting';
 import { holderOf, movesIn } from './adding';
 import { compose } from './needs';
 import { settle } from './settle';
@@ -27,7 +29,22 @@ export class Moment {
     ) {}
 }
 
-const WAYS = { control: turnIn, typing: typeIn, undo: undoIn };
+const WAYS = {
+    control: turnIn,
+    // What it changes besides the layout takes no one's code either.
+    format: turnIn,
+    typing: typeIn,
+    undo: undoIn,
+};
+
+/** A state, and the latest edits that led to it since what plays changed. */
+interface Replayed {
+    readonly state: State;
+    readonly steps: readonly Step[];
+}
+
+/** How many edits back an undo is looked for whole. */
+const STEPS = 500;
 
 /** `state` with all of the text playing. */
 const whole = (state: State): State => ({
@@ -41,6 +58,7 @@ export class Timeline {
     private readonly open = new Set<Moment>();
     /** What was written since the first moment that is open. */
     private backlog: Written[] = [];
+    private steps: readonly Step[] = [];
 
     constructor(
         public state: State,
@@ -52,7 +70,7 @@ export class Timeline {
     }
 
     write(written: Written): void {
-        this.state = this.replay(this.state, [written]);
+        this.become(this.replay(this.state, [written], this.steps));
         if (this.hasOpen) {
             this.backlog = withWritten(
                 this.backlog,
@@ -78,7 +96,16 @@ export class Timeline {
 
     /** Takes `playing` as what plays, after a control moved. */
     playingIs(playing: string): void {
-        this.setAll((state) => playAs(state, playing, this.paramResolver()));
+        const was = this.state.playing;
+        if (playing === was) {
+            return;
+        }
+        // An update asked for before a format has the control in what it lands as.
+        this.setAll((state) =>
+            state.playing === was
+                ? playAs(state, playing, this.paramResolver())
+                : state,
+        );
     }
 
     /**
@@ -90,38 +117,89 @@ export class Timeline {
     }
 
     private setAll(change: (state: State) => State): void {
-        this.state = change(this.state);
+        this.become({ state: change(this.state), steps: [] });
         for (const moment of this.open) {
             moment.state = change(moment.state);
         }
     }
 
-    /** The update that `author` asked for at `moment` plays. */
-    land(moment: Moment, author: string, withNeeds: boolean): void {
-        const brought = withNeeds ? compose(moment.state, author).plays : null;
-        const base = play(
+    /**
+     * The update that `author` asked for at `moment` plays, as `playing` once
+     * the controls that moved since are in it.
+     */
+    land(
+        moment: Moment,
+        author: string,
+        withNeeds: boolean,
+        playing: string,
+    ): void {
+        const { plays } = compose(moment.state, author);
+        const landed = play(
             moment.state,
             (change) =>
-                change.owner === author || (brought?.has(change) ?? false),
+                plays.has(change) &&
+                (withNeeds || [author, NOBODY].includes(change.owner)),
         );
+        const base = playAs(landed, playing, this.paramResolver());
         const { at } = moment;
         const { backlog } = this;
         this.close(moment);
         for (const other of this.open) {
-            other.state = this.replay(base, backlog.slice(at, other.at));
+            other.state = this.replay(base, backlog.slice(at, other.at)).state;
             other.at = Math.max(at, other.at);
         }
-        this.state = this.replay(base, backlog.slice(at));
+        this.become(this.replay(base, backlog.slice(at)));
     }
 
-    private replay(base: State, edits: readonly Written[]): State {
-        return edits.reduce((before, written) => {
-            const { made, state } = clearOf(before, written);
-            return remembered(
-                WAYS[made.kind](state, made, this.paramResolver()),
-            );
-        }, remembered(base));
+    private become({ state, steps }: Replayed): void {
+        this.state = state;
+        this.steps = steps;
     }
+
+    /** `edits` made to `base`, to which `steps` led. */
+    private replay(
+        base: State,
+        edits: readonly Written[],
+        steps: readonly Step[] = [],
+    ): Replayed {
+        return edits.reduce(
+            (now, written) => {
+                const before = now.state;
+                const state = remembered(this.after(now, written));
+                const isPlaying = state.playing === before.playing;
+                return {
+                    state,
+                    steps: isPlaying
+                        ? [...now.steps, { before, written }].slice(-STEPS)
+                        : [],
+                };
+            },
+            { state: remembered(base), steps },
+        );
+    }
+
+    /** The state that `written` leaves. */
+    private after({ state, steps }: Replayed, written: Written): State {
+        if (written.kind === 'format') {
+            const { rest, state: laidOut } = formatIn(state, written);
+            return rest.reduceRight(this.edited, laidOut);
+        }
+        const undone =
+            written.kind === 'undo'
+                ? unwritten(
+                      state,
+                      written,
+                      steps,
+                      (...all) => this.replay(...all).state,
+                  )
+                : null;
+        return undone ?? this.edited(state, written);
+    }
+
+    private readonly edited = (state: State, written: Written): State => {
+        const { made, state: clear } = clearOf(state, written);
+        return WAYS[made.kind](clear, made, this.paramResolver());
+    };
 }
 
 /** `state` once `playing` plays, with the text everyone sees as it was. */

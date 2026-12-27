@@ -56,6 +56,27 @@ function joined(made: Written, next: Written): Written | null {
 }
 
 /**
+ * `later`, written in turn since `made`, as they are without it, or null if any
+ * is in or right beside what it wrote.
+ */
+export function without(
+    made: Written,
+    later: readonly Written[],
+): Written[] | null {
+    const left: Written[] = [];
+    let at = made;
+    for (const each of later) {
+        if (!isApart(at, each)) {
+            return null;
+        }
+        const isBefore = each.end < at.start;
+        left.push(isBefore ? each : moved(each, -growthOf(at)));
+        at = isBefore ? moved(at, growthOf(each)) : at;
+    }
+    return left;
+}
+
+/**
  * `backlog` with `next` written after it. What a performer goes on typing in
  * one place is one edit there, unless someone else writes there meanwhile, but
  * none of the edits before `from` changes.

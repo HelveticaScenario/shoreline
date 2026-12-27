@@ -1271,7 +1271,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
     );
 
     base(
-        'an update offers the edits it needs, and waits for no broken code',
+        'an update offers the edits it needs, waits for no broken code, and formatting takes no edits',
         async () => {
             const workspaces = ['host', 'guest'].map((tag) =>
                 fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
@@ -1282,6 +1282,7 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     'const level = 3',
                     "bass: $saw('c2').track({ gain: level })",
                     "lead: $saw('c3').track({ gain: 1 + 2 })",
+                    "hat:$noise('pink').track({gain:1})",
                     '',
                 ].join('\n'),
                 'utf8',
@@ -1352,10 +1353,34 @@ base.describe('Multiplayer 2-instance E2E', () => {
 
                 // What Guest typed is still there, and is theirs once it reads.
                 expect(await textOf(host)).toContain('gain: 1  2 }');
-                await guest.window.keyboard.type('*');
-                await expect(
-                    host.window.locator('.cdr.shoreline-dirty-span--other'),
-                ).toHaveCount(1);
+                await guest.window.keyboard.type('*3*');
+                const marks = ({ window }: Instance, whose: string) =>
+                    window.locator(`.cdr.shoreline-dirty-span--${whose}`);
+                await expect(marks(host, 'other')).toHaveCount(1);
+
+                // Formatting lays out Guest's edit too, and leaves it theirs.
+                const formatted = [
+                    /gain: 1 \* 3 \* 2/,
+                    /hat: \$noise\(.pink.\)\.track\(\{ gain: 1 \}\)/,
+                ];
+                const isFormatted = async (peer: Instance) => {
+                    const text = await textOf(peer);
+                    return formatted.map((code) => code.test(text));
+                };
+                await caretAtEndOfLine(host.window, 'hat:');
+                for (const [key, is] of [
+                    ['Shift+Alt+KeyF', true],
+                    ['ControlOrMeta+z', false],
+                ] as const) {
+                    await host.window.keyboard.press(key);
+                    await expect
+                        .poll(() => isFormatted(guest))
+                        .toEqual([is, is]);
+                    await expect(marks(guest, 'self')).toHaveCount(1);
+                    await expect(marks(host, 'other')).toHaveCount(1);
+                    await expect(marks(host, 'self')).toHaveCount(0);
+                    await expect(marks(guest, 'other')).toHaveCount(0);
+                }
             } finally {
                 await Promise.all([host.close(), guest.close()]);
                 for (const ws of workspaces) {

@@ -41,7 +41,7 @@ export function givenBack(before: State, now: State, made: Written): State {
         (made.kind === 'undo' ||
             ((was.text.trim() !== '' || isUncommented(was)) &&
                 !own.some((each) => isAlike(each, was))));
-    const back = [...before.taken, ...before.changes]
+    const back = [...wholeLast(before.taken), ...before.changes]
         .filter((was) => was.owner !== made.author && canBeBack(was))
         .reduceRight(
             (next, was) => withBack(next, was, made, before.changes, gone),
@@ -49,6 +49,21 @@ export function givenBack(before: State, now: State, made: Written): State {
         );
     return isBroken ? back : withDeletions(before, back, made);
 }
+
+/**
+ * Changes that were taken, each after what is only the start or the end of it.
+ * The later ones are given back first.
+ */
+const wholeLast = (taken: readonly Change[]): readonly Change[] =>
+    taken.reduce<readonly Change[]>((all, was) => {
+        const last = all.at(-1);
+        const isPart =
+            last?.owner === was.owner &&
+            last.from === was.from &&
+            last.to === was.to &&
+            (last.text.startsWith(was.text) || last.text.endsWith(was.text));
+        return all.toSpliced(isPart ? -1 : all.length, 0, was);
+    }, []);
 
 /**
  * `now` with each deletion of someone else's that an edit left as it was theirs

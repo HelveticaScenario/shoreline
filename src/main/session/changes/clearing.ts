@@ -117,7 +117,8 @@ function emptied(state: State, made: Written): State {
         start === end
             ? !/^\n|\n$/.test(text)
             : text === '' && live.slice(start, end) === '\n';
-    const k = placesOf(changes).findIndex(
+    const places = placesOf(changes);
+    const k = places.findIndex(
         ({ change, start: at }) =>
             (at === start || at === end) &&
             change.owner !== author &&
@@ -126,7 +127,14 @@ function emptied(state: State, made: Written): State {
             isLine(playing, change.from, change.to) &&
             isLine(live, at, at),
     );
-    if (!isOnLine || k === -1 || endsOwn(state, made)) {
+    // Code put on a line that its author left blank goes in what they wrote.
+    const isOnOwn = places.some(
+        ({ change, end: at }) =>
+            change.owner === author &&
+            change.text.endsWith('\n') &&
+            at === start,
+    );
+    if (!isOnLine || k === -1 || isOnOwn || endsOwn(state, made)) {
         return state;
     }
     const { from, owner, to } = changes[k];
@@ -144,7 +152,7 @@ function emptied(state: State, made: Written): State {
     // What is deleted beside it can hold the line break that this needs.
     const roomAt = (n: number, by: number) =>
         changes[n] ? slidWith(state, n, by) : state;
-    const isAbove = start < end && placesOf(changes)[k].start === end;
+    const isAbove = start < end && places[k].start === end;
     const sides: [number, number, State][] = [
         [from, to + 1, roomAt(k + 1, 1)],
         [from - 1, to, roomAt(k - 1, -1)],

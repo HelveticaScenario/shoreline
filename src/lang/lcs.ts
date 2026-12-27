@@ -103,6 +103,10 @@ function closePairs(m: number, n: number, eq: Matches): Pair[] {
     return [];
 }
 
+/** The matched pairs of the two, however long, as `lcsPairs` gives them. */
+export const matchedPairs = (m: number, n: number, eq: Matches): Pair[] =>
+    (m * n > MOST_COMPARISONS ? closePairs : lcsPairs)(m, n, eq);
+
 /**
  * Where the two differ: what each has, `c` and `l`, between matched pairs. Long
  * sequences with little in common differ in one place, all of both.
@@ -112,7 +116,7 @@ export function lcsGaps(
     n: number,
     eq: Matches,
 ): Array<{ c: SourceSpan; l: SourceSpan }> {
-    const pairs = (m * n > MOST_COMPARISONS ? closePairs : lcsPairs)(m, n, eq);
+    const pairs = matchedPairs(m, n, eq);
     const gaps: Array<{ c: SourceSpan; l: SourceSpan }> = [];
     let i = 0;
     let j = 0;

@@ -1,4 +1,4 @@
-import { CHALK_PALETTE } from '../../shared/palette';
+import { CHALK_PALETTE, SESSION_HUES } from '../../shared/palette';
 
 const primitives = {
     black: '#000000',
@@ -25,6 +25,8 @@ const primitives = {
     cyan300: '#5ce1e6',
     green400: '#52be8c',
     amber400: '#d4a855',
+    blue900: '#1b2c3f',
+    blue700: '#1f3f61',
     blue400: '#61afef',
     lavender400: '#a99cd9',
 
@@ -97,24 +99,24 @@ export const tokens = {
             transparent: '#00000000',
             foreground: primitives.gray200,
             lineHighlight: primitives.gray900,
-            selection: primitives.teal700,
-            inactiveSelection: primitives.teal900,
+            selection: primitives.blue700,
+            inactiveSelection: primitives.blue900,
             bracketMatchBg: '#2d6b5f44',
             bracketMatchBorder: CHALK_PALETTE.teal,
             buttonBg: primitives.teal700,
             buttonHover: primitives.teal600,
-            cursor: CHALK_PALETTE.teal,
+            cursor: SESSION_HUES.own,
             lineNumber: primitives.gray500,
             lineNumberActive: primitives.gray400,
             activeSeqStep: 'rgba(78, 201, 176, 0.25)',
         },
         session: {
             /** Your own unapplied edits in a multiplayer session. */
-            accent: CHALK_PALETTE.sky,
+            accent: SESSION_HUES.own,
             /** Another peer's unapplied edits. */
-            warning: CHALK_PALETTE.apricot,
+            warning: SESSION_HUES.others,
             /** Unapplied edits of a peer who left. */
-            orphaned: CHALK_PALETTE.mauve,
+            orphaned: SESSION_HUES.left,
             /**
              * The code that plays until an edit does, by whose edit it is:
              * fainter than live code, and readable on the tint of its edit.
@@ -126,7 +128,8 @@ export const tokens = {
                 unclaimed: '#8a8a8a',
             },
             ink: primitives.gray950,
-            fallbackPeer: CHALK_PALETTE.sky,
+            /** A peer whose own color is unknown. */
+            fallbackPeer: primitives.gray400,
         },
         viz: {
             /** Trigger threshold line and trigger-mode amber accent on oscilloscopes. */

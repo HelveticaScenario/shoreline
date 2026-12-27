@@ -86,28 +86,15 @@ export function facetCovers(claimId: string, targetFacetId: string): boolean {
     );
 }
 
-/** Formats a facet key for compact UI display (e.g. `tr808.kick.tone` -> `tone`). */
-export function formatFacetLabel(facetKey: string | null): string {
-    if (!facetKey) {
-        return 'track';
-    }
-    if (facetKey === 'state') {
-        return 'mute/solo';
-    }
-    if (facetKey === 'base') {
-        return 'source';
-    }
-    if (facetKey === 'tap') {
-        return 'output';
-    }
-    if (facetKey.endsWith('.order')) {
-        return `${formatFacetLabel(facetKey.slice(0, -'.order'.length))} order`;
-    }
-    const slashParts = facetKey.split('/');
-    const tail = slashParts[slashParts.length - 1] ?? facetKey;
-    const dotParts = tail.split('.');
-    if (dotParts.length >= 2) {
-        return dotParts.slice(-2).join('.');
-    }
-    return dotParts[0] ?? tail;
+/** Names the argument, option or property `name` of what `owner` labels. */
+export function nameWithin(owner: string, name: string): string {
+    const what = owner
+        .replace(/(^| )(argument|item)$/, '')
+        .split('.')
+        .at(-1);
+    return what ? `${what}.${name}` : name;
 }
+
+/** Names an item of the list that `list` labels. */
+export const itemOf = (list: string): string =>
+    /(^| )item$/.test(list) ? list : `${list} item`.trim();

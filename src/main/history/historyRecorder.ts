@@ -42,7 +42,7 @@ export class HistoryRecorder {
     constructor(private readonly deps: HistoryRecorderDeps) {
         this.moving = new MovingControl(
             (task) => this.enqueue(task),
-            deps.resolveParamName,
+            deps.paramResolver,
         );
         deps.playedRuns.watchPlayed((played, revised) => {
             const heard: Heard = {
@@ -348,7 +348,7 @@ export class HistoryRecorder {
                 withFacetSummary(
                     node,
                     head?.src ?? null,
-                    this.deps.resolveParamName,
+                    this.deps.paramResolver,
                 ),
             );
             this.starLanded(store, history, played, node, ts);

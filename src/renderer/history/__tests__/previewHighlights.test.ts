@@ -40,7 +40,7 @@ describe('previewHighlights', () => {
             },
         });
         expect(highlight.title).toBe(
-            'lpf.0 differs from the buffer\n\nIn the buffer:\n\n800',
+            'lpf argument differs from the buffer\n\nIn the buffer:\n\n800',
         );
     });
 

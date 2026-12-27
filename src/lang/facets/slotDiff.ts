@@ -5,7 +5,7 @@ import { labelParts } from '../trackLabels';
 import { reportFacet, type DiffContext } from './context';
 import { diffExpr, diffRoot } from './expressions';
 import type { DirtySlotFacet } from './ids';
-import { resolveBuiltinParamName, type FacetParamResolver } from './params';
+import { createFacetParamResolver, type FacetParamResolver } from './params';
 import { canonicalEqual, statementRootExpressions } from './syntax';
 
 /**
@@ -44,7 +44,11 @@ function diffTrack(
             ctx,
             'state',
             'modified',
-            solo ? 'solo' : mute ? 'mute' : 'mute/solo',
+            cParts.state.mute === mute
+                ? 'solo'
+                : cParts.state.solo === solo
+                  ? 'mute'
+                  : 'mute/solo',
             { end: lNameEnd, start: lLabel.start },
             { end: cNameEnd, start: cLabel.start },
         );
@@ -60,7 +64,7 @@ function diffTrack(
             isAdded ? null : { end: cLabel.end, start: cNameEnd },
         );
     }
-    diffRoot(cBody, lBody, 'body', ctx);
+    diffRoot(cBody, lBody, 'source', ctx);
 }
 
 /**
@@ -105,7 +109,7 @@ export function diffSlotFacets(
     liveSource: string,
     slotId: string,
     liveOffset = 0,
-    resolveParamName: FacetParamResolver = resolveBuiltinParamName,
+    paramsOf: FacetParamResolver = createFacetParamResolver(),
 ): readonly DirtySlotFacet[] {
     if (committedSource === liveSource) {
         return [];
@@ -117,7 +121,7 @@ export function diffSlotFacets(
         facets: [],
         liveOffset,
         liveSource,
-        resolveParamName,
+        paramsOf,
         slotId,
     };
     diffStatements(

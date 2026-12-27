@@ -33,9 +33,14 @@ export class SharedBuffer {
         return textOf(this.timeline.state);
     }
 
+    /** What plays, laid out as the text is. */
+    get playing(): string {
+        return this.timeline.state.playing;
+    }
+
     /**
      * Makes `edits`, each to the text that those before it left. Those that a
-     * control wrote take no one's code.
+     * control wrote and those that formatting made take no one's code.
      */
     edit(
         edits: readonly TextEdit[],
@@ -43,22 +48,35 @@ export class SharedBuffer {
         kind: EditKind = 'typing',
     ): void {
         const others = this.lately.filter((each) => each !== author);
-        if (kind !== 'control') {
+        if (kind !== 'control' && kind !== 'format') {
             this.lately = [...others, author];
         } else if (others.length === this.lately.length) {
             this.lately = [author, ...others];
         }
         for (const each of edits) {
-            this.timeline.write({ ...each, author, kind });
             this.held = movedParts(this.held, each);
+        }
+        for (const each of kind === 'format' ? this.asOne(edits) : edits) {
+            this.timeline.write({ ...each, author, kind });
         }
     }
 
-    /** Takes `text` as what `author` made of it. */
-    become(text: string, author: string): void {
+    /** What `edits` do in turn, as one edit. */
+    private asOne(edits: readonly TextEdit[]): TextEdit[] {
+        const after = edits.reduce(
+            (text, { end, start, text: added }) =>
+                text.slice(0, start) + added + text.slice(end),
+            this.text,
+        );
+        const made = diffEdit(this.text, after);
+        return made ? [made] : [];
+    }
+
+    /** Takes `text` as what `author` made of it, by an edit of `kind`. */
+    become(text: string, author: string, kind: EditKind): void {
         const made = diffEdit(this.text, text);
         if (made) {
-            this.edit([made], author);
+            this.edit([made], author, kind);
         }
     }
 
@@ -92,8 +110,7 @@ export class SharedBuffer {
         moment: Moment,
         playing: string,
     ): void {
-        this.timeline.land(moment, author, withNeeds);
-        this.playingIs(playing);
+        this.timeline.land(moment, author, withNeeds, playing);
     }
 
     /** Who holds each slot and facet that differs from what plays. */

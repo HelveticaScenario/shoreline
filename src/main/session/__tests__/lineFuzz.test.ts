@@ -198,7 +198,7 @@ class Buffer {
         if (needs.length > 0 || source === null) {
             return;
         }
-        this.timeline.land(this.timeline.mark(), peer, false);
+        this.timeline.land(this.timeline.mark(), peer, false, source);
         const own = this.lines.filter(({ editors }) => editors.has(peer));
         this.isUnknown = own.some(({ editors }) => editors.size > 1);
         for (const line of own) {
