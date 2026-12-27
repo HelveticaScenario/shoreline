@@ -5,18 +5,17 @@
  * Shared between main and renderer processes.
  */
 
+import type { AppConfig } from './appConfigSchema';
+import { HISTORY_CHANNELS, type HistoryIPCHandlers } from './historyIpc';
 import {
     SESSION_EDITING_CHANNELS,
     type SessionEditingIPCHandlers,
 } from './sessionEditingIpc';
-import type { SlotRunRequest, SlotRunResult } from './slotRunIpcTypes';
-import type { LiveControlAnchor } from './liveControlSlotSync';
+import type { LiveControlAnchor } from './playingControls';
 import type { ParamOp } from './paramOps';
 import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
-import type { CursorStyle } from './cursorStyle';
 import type { LanguageStatus } from './languageTooling';
-import type { MonospaceFont } from './fonts';
 import type { ReleaseNotes } from './releaseNotes';
 import type { RunActivity } from './runActivity';
 import type {
@@ -29,10 +28,12 @@ import type {
     SessionCursorEvent,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
+    SessionNeededEdit,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionSnapshot,
     SessionYjsUpdateEvent,
+    EditKind,
 } from './sessionTypes';
 import type {
     ApplyPatchError,
@@ -84,32 +85,9 @@ export type {
     QueuedTrigger,
 };
 
-export interface AudioConfig {
-    hostId?: string;
-    inputDeviceId?: string | null;
-    outputDeviceId?: string;
-    sampleRate?: number;
-    bufferSize?: number;
-}
+export type { AppConfig, PrettierConfig, QuoteStyle } from './appConfigSchema';
 
 export type { MonospaceFont, SystemFont } from './fonts';
-
-/** How Format Document quotes strings. `backtick` prints each string as a
- *  template literal wherever the syntax allows one. */
-export type QuoteStyle = 'single' | 'double' | 'backtick';
-
-export interface PrettierConfig {
-    quotes?: QuoteStyle;
-    trailingComma?: 'all' | 'es5' | 'none';
-    semi?: boolean;
-    tabWidth?: number;
-    printWidth?: number;
-    bracketSpacing?: boolean;
-    useTabs?: boolean;
-    /** Keep `.wet()` on the line of the effect it mixes. */
-    wetOnSameLine?: boolean;
-    [key: string]: unknown;
-}
 
 /**
  * One user-keybinding entry persisted in `<userData>/keybindings.json`.
@@ -124,51 +102,6 @@ export interface KeybindingOverride {
     command: string | null;
     when?: string;
     args?: unknown;
-}
-
-export interface AppConfig {
-    cursorStyle?: CursorStyle;
-    font?: MonospaceFont;
-    fontLigatures?: boolean;
-    fontSize?: number;
-    prettier?: PrettierConfig;
-    lastOpenedFolder?: string;
-    audioConfig?: AudioConfig;
-    skippedUpdateVersion?: string;
-    /** App version whose release notes were last shown; absent until the first launch records it. */
-    lastSeenVersion?: string;
-    /** Opacity (0..1) of the dark backing behind each line of code while video shows behind the code. Default 0.6. */
-    codeBackdropOpacity?: number;
-    /** Shape of the performance window: a fixed aspect ratio, or free. Default 'free'. */
-    performanceAspect?: 'free' | '16:9' | '4:3' | '1:1' | '9:16';
-    /** Fraction of the performance window's pixels the picture is drawn at (0.1..1). Default 1. */
-    performanceScale?: number;
-    /** Whether the performance window shows the code. Default true. */
-    performanceCodeVisible?: boolean;
-    /** Opacity (0..1) of the code in the performance window while it shows. Default 1. */
-    performanceCodeOpacity?: number;
-    /** Opacity (0..1) of the backing behind each line of code in the performance window. Default 0.6. */
-    performanceCodeBacking?: number;
-    /** Monospace font of the code in the performance window. Default 'Fira Code'. */
-    performanceFont?: MonospaceFont;
-    /** Font size (8–160) of the code in the performance window. Default 28. */
-    performanceFontSize?: number;
-    /** Line height (1–3) of the code in the performance window, as a multiple of its font size. Default 1.4. */
-    performanceLineHeight?: number;
-    /** Font ligatures in the performance window. Default true. */
-    performanceFontLigatures?: boolean;
-    /** Line numbers in the performance window. Default false. */
-    performanceLineNumbers?: boolean;
-    /** How quickly (0..1) the performance window's code scrolls to follow the editor; 1 jumps. Default 0.5. */
-    performanceScrollSpeed?: number;
-    /** Which side of the window the sidebar sits on. Default 'right'. */
-    sidebarSide?: 'left' | 'right';
-    /** Where the docs open: a panel under the editor or a sidebar tab. Default 'bottom'. */
-    docsLocation?: 'bottom' | 'sidebar';
-    /** The panel open under the editor; absent leaves it collapsed. */
-    bottomPanel?: 'mixer' | 'docs';
-    /** Height in px of the panel under the editor, at least 84. Default 200. */
-    bottomPanelHeight?: number;
 }
 
 /** Result of toggling the macOS Syphon window-output helper. */
@@ -231,9 +164,18 @@ export interface SourceLocationInfo extends PatchLocation {
     idIsExplicit: boolean;
 }
 
-export interface DslExecuteRequest extends SlotRunRequest {
+export interface DslExecuteRequest {
     source: string;
+    /**
+     * The text in the editor, when it differs from `source`: places in the
+     * result are where the same code is in it.
+     */
+    editorSource?: string;
     sourceId?: string;
+    /** The patch file of the buffer run, absolute; none for an untitled buffer. */
+    filePath?: string;
+    /** The id of the session peer who sent the run. */
+    senderId?: string;
     trigger?: QueuedTrigger;
     /** Target bar on the active multiplayer session clock, when synced. */
     atBar?: number;
@@ -276,7 +218,7 @@ export interface ScopeIpcUpdate {
     triggerSource?: ScopeBufferKey | null;
 }
 
-export interface DSLExecuteResult extends SlotRunResult {
+export interface DSLExecuteResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
     cancelled?: true;
@@ -296,6 +238,9 @@ export interface DSLExecuteResult extends SlotRunResult {
     updateId?: number;
     /** True when the engine holds this update until the next bar or beat. */
     queued?: boolean;
+    /** What it plays of the text sent, when a session had built its patch
+     *  ahead: that text, with each control moved since the patch was built. */
+    source?: string;
     /** Whether each mixer track of the update's patch is heard, by key, as
      *  the engine gates it from every track's mute and solo. */
     mixerGates?: Record<string, boolean>;
@@ -381,15 +326,21 @@ export interface EditorContextMenuOptions {
     type: 'editor';
     /** Items in display order; a `null` entry renders as a separator. */
     items: (ContextMenuItemDescriptor | null)[];
-    /** The editor the chosen item acts on. */
-    target: 'editor' | 'docsExample';
+    /** What the chosen item acts on. */
+    target: 'editor' | 'docsExample' | 'historyRow';
 }
 
 export type ContextMenuOptions =
     FileContextMenuOptions | EditorContextMenuOptions;
 
 export type ContextMenuCommand =
-    'save' | 'rename' | 'delete' | 'editor' | 'docsExample' | 'trace';
+    | 'save'
+    | 'rename'
+    | 'delete'
+    | 'editor'
+    | 'docsExample'
+    | 'historyRow'
+    | 'trace';
 
 export interface ContextMenuAction {
     command: ContextMenuCommand;
@@ -397,7 +348,7 @@ export interface ContextMenuAction {
     bufferId?: string;
     /** Whether the menu was opened on a row of the workspace tree. */
     isWorkspaceFile?: boolean;
-    /** Set for `editor` and `docsExample`: the id to dispatch in the renderer. */
+    /** Set for `editor`, `docsExample` and `historyRow`: the id to dispatch in the renderer. */
     commandId?: string;
 }
 
@@ -566,6 +517,7 @@ export const IPC_CHANNELS = {
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
     ...SESSION_EDITING_CHANNELS,
+    ...HISTORY_CHANNELS,
     SESSION_ON_STATE: 'modular:session:on-state',
     SESSION_ON_YJS_UPDATE: 'modular:session:on-yjs-update',
     SESSION_ON_CURSOR: 'modular:session:on-cursor',
@@ -597,7 +549,8 @@ export const MENU_CHANNELS = {
 /**
  * Type-safe request/response pairs for each IPC channel
  */
-export interface IPCHandlers extends SessionEditingIPCHandlers {
+export interface IPCHandlers
+    extends SessionEditingIPCHandlers, HistoryIPCHandlers {
     // Schema operations
     [IPC_CHANNELS.GET_SCHEMAS]: () => typeof schemas;
 
@@ -659,7 +612,10 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
 
     [IPC_CHANNELS.SYNTH_IS_STOPPED]: typeof Synthesizer.prototype.isStopped;
 
+    /** Edits a module of the patch of buffer `sourceId`, unless another
+     *  buffer's plays. */
     [IPC_CHANNELS.SYNTH_SET_MODULE_PARAM]: (
+        sourceId: string | null,
         moduleId: string,
         moduleType: string,
         ops: ParamOp[],
@@ -674,10 +630,13 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     ) => Record<string, boolean>;
 
     /** Records a control edit the engine applied live (a mute, a slider,
-     *  a `$toggleBtn`, a panel) as part of the patch it plays. `liveAnchor`
-     *  locates an EQ or keyframes call in the editor's buffer. */
+     *  a `$toggleBtn`, a panel) to the patch of buffer `sourceId` as part of
+     *  it. `madeAt` is when, as `Date.now()` has it. `liveAnchor` locates an
+     *  EQ or keyframes call in the editor's buffer. */
     [IPC_CHANNELS.SYNTH_COMMIT_LIVE_CONTROL]: (
+        sourceId: string | null,
         intent: SemanticControlIntent,
+        madeAt: number,
         liveAnchor?: LiveControlAnchor,
     ) => void;
 
@@ -721,6 +680,8 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
         filePath: string,
         content: string,
         expectedDiskContent?: string,
+        /** The untitled buffer this save turns into the file, if any. */
+        untitledId?: string,
     ) => FSWriteResult;
     /** Replace the set of files reported through FS_ON_FILE_CHANGED. */
     [IPC_CHANNELS.FS_WATCH_OPEN_FILES]: (filePaths: string[]) => void;
@@ -854,6 +815,7 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.SESSION_APPLY_YJS_UPDATE]: (
         relativePath: string,
         update: Uint8Array,
+        kind: EditKind,
     ) => void;
     [IPC_CHANNELS.SESSION_UPDATE_CURSOR]: (
         cursor: RemoteCursorState | null,
@@ -868,6 +830,7 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
     [IPC_CHANNELS.SESSION_PLAYBACK_RUN]: (
         bufferPath: string,
         trigger: QueuedTrigger,
+        accepted: readonly SessionNeededEdit[],
     ) => Promise<SessionPlaybackRunResult>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
     // Multiplayer session (push from main to renderer)
@@ -893,20 +856,6 @@ export interface IPCHandlers extends SessionEditingIPCHandlers {
         event: SessionPathDeletedEvent,
     ) => void;
 }
-
-/**
- * Type helper to extract request type for a channel
- */
-export type IPCRequest<T extends keyof IPCHandlers> = Parameters<
-    IPCHandlers[T]
->;
-
-/**
- * Type helper to extract response type for a channel
- */
-export type IPCResponse<T extends keyof IPCHandlers> = ReturnType<
-    Promisify<IPCHandlers[T]>
->;
 
 export type Promisify<T> = T extends (...args: any[]) => Promise<any>
     ? T

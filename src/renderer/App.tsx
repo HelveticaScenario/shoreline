@@ -51,6 +51,11 @@ import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
+import { HistoryPanel } from './history/HistoryPanel';
+import { HistoryPreview } from './history/HistoryPreview';
+import { historyTargetOf } from './history/historyTarget';
+import { StarNotice } from './history/StarNotice';
+import { starPatch } from './history/starPatch';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { Button } from './components/ui';
@@ -59,19 +64,20 @@ import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
 import { useBottomPanel } from './hooks/useBottomPanel';
-import { useEditableConfig } from './hooks/useEditableConfig';
 import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
 import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
+import { setPlayingModuleParam } from './app/playingModuleParam';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
     isInMultiplayerSession,
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
-import { useSettings } from './settings/SettingsContext';
+import { changeConfig, useConfig } from './queries/config';
+import { useSettings } from './settings/useSettings';
 import type { EditorBuffer } from './types/editor';
 
 const createEqController = () =>
@@ -92,7 +98,7 @@ const createKeyframesController = () =>
 const createMixer = () =>
     new MixerController({
         setMixerMuteSolo: electronAPI.synthesizer.setMixerMuteSolo,
-        setModuleParam: electronAPI.synthesizer.setModuleParam,
+        setModuleParam: setPlayingModuleParam,
     });
 
 const toggleLink = (enabled: boolean) => {
@@ -123,13 +129,8 @@ function App() {
     const [isModuleProfileOpen, setIsModuleProfileOpen] = useState(false);
     const [isPaletteOpen, setIsPaletteOpen] = useState(false);
 
-    const [appConfig, changeAppConfig, appConfigLoaded] =
-        useEditableConfig(true);
-    const bottomPanel = useBottomPanel(
-        appConfig,
-        changeAppConfig,
-        appConfigLoaded,
-    );
+    const { config, loaded: configLoaded } = useConfig();
+    const bottomPanel = useBottomPanel(config, changeConfig, configLoaded);
     const isMixerVisible = bottomPanel.tab === 'mixer';
 
     const errors = usePatchErrors();
@@ -206,7 +207,7 @@ function App() {
                 mixer,
                 patchUi,
                 setButtonValue: patch.setButtonValue,
-                setModuleParam: electronAPI.synthesizer.setModuleParam,
+                setModuleParam: setPlayingModuleParam,
                 setSliderValue: patch.setSliderValue,
                 shownBufferId: patch.shownBufferId,
             }),
@@ -270,6 +271,9 @@ function App() {
         return session.join(options);
     };
     const inSession = session.snapshot.status !== 'disconnected';
+    const isGuest =
+        session.snapshot.status === 'connected' &&
+        session.snapshot.role === 'guest';
     // `FS_SELECT_WORKSPACE` leaves any active session only after the user
     // actually chooses a new folder, so cancelling Cmd+O keeps the session alive.
     const switchWorkspace = async () => {
@@ -309,6 +313,7 @@ function App() {
     });
     const controlActions = useControlActions({
         codeStyle,
+        controlAnchors: patch.patchUi.controlAnchors,
         editorInstance,
         onUse: revealInPerformance,
         setButtonValue: patch.setButtonValue,
@@ -388,6 +393,11 @@ function App() {
         openWorkspace: () => void switchWorkspace(),
         save: () => void fileActions.save(),
         showCommandPalette: () => setIsPaletteOpen(true),
+        star: () => {
+            if (activeBufferId) {
+                void starPatch(activeBufferId, getCode());
+            }
+        },
         stop: () => void patch.stop(),
         submit: (trigger) => void patch.submit(trigger),
         toggleRecording: recording.toggle,
@@ -416,6 +426,7 @@ function App() {
         <div className="app">
             <header className="app-header">
                 <RunActivityStatus />
+                <StarNotice />
                 <TransportDisplay
                     linkDisabled={inSession}
                     onToggleLink={(enabled) => {
@@ -439,6 +450,7 @@ function App() {
                 onCancel={() => void electronAPI.session.cancelAssetSync()}
             />
             <ErrorDisplay
+                action={errors.action}
                 error={errors.error}
                 errors={errors.validationErrors}
                 onDismiss={errors.clear}
@@ -499,6 +511,13 @@ function App() {
                                 onRemoteBufferContent={files.applyRemoteContent}
                             />
                             <PerformancePreview />
+                            <HistoryPreview
+                                liveEditor={editorInstance}
+                                shared={session.snapshot.peers.some(
+                                    ({ id }) => id !== session.snapshot.selfId,
+                                )}
+                                guest={isGuest}
+                            />
                         </div>
                     )}
                     <BottomPanel
@@ -510,9 +529,9 @@ function App() {
                 </div>
                 <Sidebar
                     docs={bottomPanel.docs}
-                    config={appConfig}
-                    onConfigChange={changeAppConfig}
-                    configLoaded={appConfigLoaded}
+                    config={config}
+                    onConfigChange={changeConfig}
+                    configLoaded={configLoaded}
                     sessionPeerCount={
                         session.snapshot.status === 'connected'
                             ? session.snapshot.peers.length
@@ -554,6 +573,12 @@ function App() {
                             onRenameCancel={files.cancelRename}
                             onKeepBuffer={files.keepBuffer}
                             onMoveEntry={fileActions.move}
+                        />
+                    }
+                    historyContent={
+                        <HistoryPanel
+                            target={historyTargetOf(buffers, activeBufferId)}
+                            guest={isGuest}
                         />
                     }
                     performContent={<PerformancePanel />}

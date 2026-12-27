@@ -1,0 +1,99 @@
+import { type FacetParamResolver, hunksOf, pairSlots } from '@shoreline/lang';
+import { NOBODY, type State, type TextEdit, textOf, turn } from './changes';
+import type { Written } from './backlog';
+import { readPatch } from './patches';
+import type { Place } from './places';
+import { habitsIn, isWord, placesBeside } from './placing';
+import { settle } from './settle';
+
+/** The state after a control that `author` moved wrote its value. */
+export function turnIn(
+    state: State,
+    { author, end, start, text }: Written,
+    paramResolver: FacetParamResolver | undefined,
+): State {
+    const made = { end, start, text };
+    const write = (next: State, each: TextEdit, place = placeOf(next, each)) =>
+        turn(
+            next,
+            each,
+            author,
+            habitsIn(next, each, place ? [place.change] : []),
+            (plain) => settle(plain, author, paramResolver),
+        );
+    if (!heldBeside(state, made).some((place) => isWithin(place, made))) {
+        return write(state, made);
+    }
+    // Only what is new is written, so that nobody's code becomes another's.
+    const live = textOf(state);
+    const whole = { a: 0, b: text.length, from: start, to: end };
+    return hunksOf(live, whole, text).reduceRight(
+        (next, { a, b, from, to }) => {
+            const each = { end: to, start: from, text: text.slice(a, b) };
+            const place = placesBeside(next, each).find(
+                (one) => isWithin(one, made) && !isWithin(one, each),
+            );
+            return write(next, each, place);
+        },
+        state,
+    );
+}
+
+const heldBeside = (state: State, made: TextEdit) =>
+    placesBeside(state, made).filter(({ change }) => change.owner !== NOBODY);
+
+/** Whether any of a change is in code that an edit replaces. */
+const isWithin = ({ end, start }: Place, made: TextEdit) =>
+    start < made.end && made.start < end;
+
+/** Whether an edit and a change right beside it are parts of one word. */
+function isOneWord(
+    state: State,
+    { end, start, text }: TextEdit,
+    { change, ...place }: Place,
+): boolean {
+    const live = textOf(state);
+    const isIn = (one: string | undefined, other: string | undefined) =>
+        isWord(one) && isWord(other);
+    if (place.start === place.end) {
+        const was = state.playing.slice(change.from, change.to);
+        return (
+            (isIn(text[0], live[start - 1]) && isWord(was[0])) ||
+            (isIn(text.at(-1), live[end]) && isWord(was.at(-1)))
+        );
+    }
+    return place.end === start
+        ? isIn(live[start - 1], text[0] ?? live[end])
+        : isIn(live[end], text.at(-1) ?? live[start - 1]);
+}
+
+/**
+ * The change right beside a control's edit that the edit is part of: one that
+ * waits for it, one to the same word, or the statement that it adds code to if
+ * that has never played.
+ */
+function placeOf(state: State, made: TextEdit): Place | undefined {
+    const held = heldBeside(state, made);
+    if (held.some((place) => isWithin(place, made))) {
+        return undefined;
+    }
+    const word = held.find((place) => isOneWord(state, made, place));
+    if (made.start < made.end) {
+        return word;
+    }
+    const waiting = placesBeside(state, made).find(
+        ({ change }) => change.owner === NOBODY,
+    );
+    if (waiting || word) {
+        return waiting ?? word;
+    }
+    const { slots } = readPatch(textOf(state)).tree;
+    const pairs = pairSlots(readPatch(state.playing).tree.slots, slots);
+    const isNew = slots.some(
+        (slot) =>
+            !pairs.has(slot) &&
+            slot.span.start < made.start &&
+            made.start <= slot.span.start + slot.sourceText.trimEnd().length,
+    );
+    return isNew ? held.find(({ change }) => change.text !== '') : undefined;
+}

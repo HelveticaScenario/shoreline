@@ -2,6 +2,7 @@ import {
     Activity,
     BookOpen,
     Files,
+    History as HistoryIcon,
     type LucideIcon,
     Settings,
     SlidersHorizontal,
@@ -25,12 +26,19 @@ import {
 import './Sidebar.css';
 
 export type SidebarTab =
-    'explorer' | 'control' | 'perform' | 'session' | 'docs' | 'settings';
+    | 'explorer'
+    | 'history'
+    | 'control'
+    | 'perform'
+    | 'session'
+    | 'docs'
+    | 'settings';
 
 const OPEN_SETTINGS_COMMAND = 'shoreline.openSettings';
 
 const TABS: { id: SidebarTab; label: string; icon: LucideIcon }[] = [
     { id: 'explorer', label: 'Explorer', icon: Files },
+    { id: 'history', label: 'History', icon: HistoryIcon },
     { id: 'control', label: 'Control', icon: SlidersHorizontal },
     { id: 'perform', label: 'Perform', icon: Activity },
     { id: 'session', label: 'Session', icon: Users },
@@ -40,6 +48,8 @@ const TABS: { id: SidebarTab; label: string; icon: LucideIcon }[] = [
 
 interface SidebarProps {
     explorerContent: ReactNode;
+    /** Mounted only while shown, so it reads nothing while hidden. */
+    historyContent: ReactNode;
     controlContent: ReactNode;
     performContent: ReactNode;
     sessionContent: ReactNode;
@@ -58,6 +68,7 @@ interface SidebarProps {
 
 export function Sidebar({
     explorerContent,
+    historyContent,
     controlContent,
     performContent,
     sessionContent,
@@ -133,6 +144,7 @@ export function Sidebar({
                 </h2>
                 <div className="app-sidebar-content">
                     {activeTab !== 'docs' &&
+                        activeTab !== 'history' &&
                         activeTab !== 'settings' &&
                         activeTab !== 'session' &&
                         {
@@ -140,6 +152,7 @@ export function Sidebar({
                             explorer: explorerContent,
                             perform: performContent,
                         }[activeTab]}
+                    {shownTab === 'history' && historyContent}
                     {/* Stays mounted so pending connection state and form inputs survive tab switches. */}
                     <div
                         className="app-sidebar-pane"

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { withControlPlaying } from '../../shared/playingControls';
+import type { LiveControlAnchor } from '../../shared/playingControls';
+import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import '../app/__tests__/realTextModel';
 import { stubFrames } from '../app/__tests__/stubFrames';
 import {
@@ -18,14 +21,24 @@ import { changeSection } from './eqPanelOps';
 const BUFFER = '/workspace/song.sl';
 const CODE = `bass: $eq($saw('c2'), { sections: [{ type: 'peak', freq: '1000hz', gain: 3 }] })`;
 
-const commitLiveControl = vi.fn(async () => {});
+const commitLiveControl = vi.fn(
+    async (
+        _sourceId: string | null,
+        _intent: SemanticControlIntent,
+        _madeAt: number,
+        _liveAnchor?: LiveControlAnchor,
+    ) => {},
+);
 const solo = getSessionBridgeState().snapshot;
+
+/** Plays `source`, run from the buffer the tests edit. */
+const play = (source: string) =>
+    recordSlotRun(beginSlotRun({ bufferId: BUFFER, source, sourceId: 'song' }));
 
 let frames: ReturnType<typeof stubFrames>;
 beforeEach(() => {
     vi.useFakeTimers();
     frames = stubFrames();
-    commitLiveControl.mockClear();
     vi.stubGlobal('window', {
         electronAPI: {
             session: {
@@ -37,15 +50,8 @@ beforeEach(() => {
         },
     });
     clearSlotRunState();
-    recordSlotRun(beginSlotRun(BUFFER), {
-        diff: {
-            addedSlots: ['track:bass'],
-            removedSlots: [],
-            unchangedSlots: [],
-            updatedSlots: [],
-        },
-        source: CODE,
-    });
+    play(CODE);
+    commitLiveControl.mockClear();
 });
 
 afterEach(() => {
@@ -54,10 +60,13 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-/** Drag the section's gain through `steps` steps, then release it. */
-function drag(steps: number, codeOnly: boolean): void {
-    const { ctx, panel } = eqOn(
-        CODE,
+/**
+ * Drag the gain of the first EQ's section in `code` through `steps` steps, then
+ * release it. Returns the code after.
+ */
+function drag(steps: number, codeOnly: boolean, code = CODE): string {
+    const { ctx, model, panel } = eqOn(
+        code,
         { sections: [{ freq: '1000hz', gain: 3, type: 'peak' }] },
         `file://${BUFFER}.mts`,
     );
@@ -67,9 +76,10 @@ function drag(steps: number, codeOnly: boolean): void {
         vi.advanceTimersByTime(16);
     }
     changeSection(ctx, panel, 0, { gainDb: -steps / 10 }, 'commit', codeOnly);
+    return model.getValue();
 }
 
-const played = () => getSlotRunState().committedSources.get('track:bass');
+const played = () => getSlotRunState().source;
 
 describe('an EQ drag in what plays', () => {
     test.each([false, true])(
@@ -95,5 +105,94 @@ describe('an EQ drag in what plays', () => {
         drag(30, false);
         vi.runAllTimers();
         expect(commitLiveControl).toHaveBeenCalledTimes(1);
+    });
+
+    describe('whose neighbors were deleted', () => {
+        const eq = (note: string, gain: number) =>
+            `$eq($saw('${note}'), { sections: [{ type: 'peak', freq: '1000hz', gain: ${gain} }] })`;
+        const mix = (...eqs: string[]) => `m: $mix([${eqs.join(', ')}])`;
+        const [a, b, c] = [eq('c2', 1), eq('e2', 2), eq('g2', 3)];
+        const moved = eq('g2', -0.5);
+
+        /** What Main makes of `playing` by the moves it was told of. */
+        const inMain = (playing: string) =>
+            commitLiveControl.mock.calls.reduce(
+                (text, [, intent, , liveAnchor]) =>
+                    withControlPlaying(text, intent, { liveAnchor }) ?? text,
+                playing,
+            );
+
+        test('stays out of one whose place its own took', () => {
+            const playing = mix(a, b, c);
+            play(playing);
+
+            const live = drag(5, false, mix(c, b));
+            vi.runAllTimers();
+            drag(5, false, live);
+            vi.runAllTimers();
+
+            expect(played()).toBe(playing);
+            expect(inMain(playing)).toBe(playing);
+        });
+
+        test('is found again once its neighbor is back', () => {
+            const bufferId = '/workspace/twins.sl';
+            const playing = mix(c, c);
+            recordSlotRun(
+                beginSlotRun({ bufferId, source: playing, sourceId: 'twins' }),
+            );
+            const song = eqOn(
+                playing,
+                { sections: [{ freq: '1000hz', gain: 3, type: 'peak' }] },
+                `file://${bufferId}.mts`,
+            );
+            const move = (gainDb: number) => {
+                changeSection(
+                    song.ctx,
+                    song.panel,
+                    0,
+                    { gainDb },
+                    'move',
+                    false,
+                );
+                frames.next();
+                changeSection(
+                    song.ctx,
+                    song.panel,
+                    0,
+                    { gainDb },
+                    'commit',
+                    false,
+                );
+                vi.runAllTimers();
+            };
+            const twin = `, ${c}`;
+            const at = playing.lastIndexOf(twin);
+            song.type(at, '', at + twin.length);
+            move(-0.3);
+            expect(played()).toBe(playing);
+
+            song.type(song.text().lastIndexOf('])'), twin);
+            move(-0.5);
+            expect(song.text()).toBe(mix(moved, c));
+            expect(played()).toBe(song.text());
+            expect(inMain(playing)).toBe(song.text());
+        });
+
+        test.each([
+            ['alone', [a, b, c], [c], [a, b, moved]],
+            ['before a new one', [a, c], [c, eq('b2', 4)], [a, moved]],
+        ])(
+            'reaches its own call in Main when it is left %s',
+            (_case, playing, live, after) => {
+                play(mix(...playing));
+                drag(5, false, mix(...live));
+                vi.runAllTimers();
+
+                expect(played()).toBe(mix(...after));
+                expect(commitLiveControl).toHaveBeenCalledTimes(1);
+                expect(inMain(mix(...playing))).toBe(mix(...after));
+            },
+        );
     });
 });

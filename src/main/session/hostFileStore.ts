@@ -21,6 +21,8 @@ export interface HostFileStoreHooks {
     isDisposed: () => boolean;
     onFileSaved: (filePath: string, content: string) => void;
     onPathRenamed: (oldNorm: string, newNorm: string) => void;
+    /** After `authorPeerId` saves an untitled buffer as `normalized`. */
+    onOverwritten: (normalized: string, authorPeerId: string) => void;
     onPathDeleted: (normalized: string) => void;
     onWorkspaceRefreshed: (
         tree: import('../../shared/ipcTypes').FileTreeEntry[],
@@ -187,6 +189,7 @@ export class HostFileStore {
         untitledPath: string,
         filePath: string,
         rawContent: string,
+        authorPeerId: string,
     ): Promise<{ path: string; savedContent: string }> {
         const untitledNorm = normalizeRelativePath(untitledPath);
         const fileNorm = normalizeRelativePath(filePath);
@@ -209,7 +212,7 @@ export class HostFileStore {
             fileNorm,
         );
         const existedOnDisk = fs.existsSync(absPath);
-        await writeDiskFromEditor(absPath, content, this.hooks.bridge);
+        await writeDiskFromEditor(absPath, content, this.hooks.bridge, true);
         if (hasLiveDoc) {
             this.hooks.docs.rename(untitledNorm, fileNorm);
             this.hooks.docs.markSaved(fileNorm, content);
@@ -222,6 +225,7 @@ export class HostFileStore {
             oldPath: untitledNorm,
         });
         this.hooks.onPathRenamed(untitledNorm, fileNorm);
+        this.hooks.onOverwritten(fileNorm, authorPeerId);
         this.hooks.bridge.onFileSaved(fileNorm, content);
         this.hooks.onFileSaved(fileNorm, content);
         if (!existedOnDisk) {

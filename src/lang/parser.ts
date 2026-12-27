@@ -6,6 +6,7 @@ import type {
     SourceSpan,
     TrackStatement,
 } from './ast';
+import { keepingLast } from './keepingLast';
 import type { GrammarError } from './lenientPlugin';
 import { containsSpan } from './spans';
 import {
@@ -97,40 +98,12 @@ export interface ParseShorelineOptions {
     cache?: boolean;
 }
 
-const PARSE_CACHE_LIMIT = 8;
-const parseCache = new Map<string, ParseResult>();
-
-function cacheResult(key: string, result: ParseResult): void {
-    parseCache.set(key, result);
-    if (parseCache.size > PARSE_CACHE_LIMIT) {
-        const oldest = parseCache.keys().next().value;
-        if (oldest !== undefined) {
-            parseCache.delete(oldest);
-        }
-    }
-}
-
-/** Parses a Shoreline patch into Stage 1 AST (ESTree + TypeScript + Shoreline nodes). */
-export function parseShoreline(
-    source: string,
-    options?: ParseShorelineOptions,
-): ParseResult {
-    const recover = options?.recover ?? true;
-    const cache = recover && (options?.cache ?? true);
-    if (cache) {
-        const cached = parseCache.get(source);
-        if (cached) {
-            parseCache.delete(source);
-            parseCache.set(source, cached);
-            return cached;
-        }
-    }
-
+function parse(source: string, recover: boolean): ParseResult {
     const { broken, comments, grammarErrors, program } = recover
         ? parseRecovering(source)
         : parseStrictly(source);
     promoteTrackStatements(program, source);
-    const result: ParseResult = {
+    return {
         broken,
         comments,
         diagnostics: broken.map(({ diagnostic }) => diagnostic),
@@ -139,8 +112,14 @@ export function parseShoreline(
         recovered: broken.length > 0,
         source,
     };
-    if (cache) {
-        cacheResult(source, result);
-    }
-    return result;
+}
+
+const parseKept = keepingLast(8, (source) => parse(source, true));
+
+/** Parses a Shoreline patch into Stage 1 AST (ESTree + TypeScript + Shoreline nodes). */
+export function parseShoreline(
+    source: string,
+    { cache = true, recover = true }: ParseShorelineOptions = {},
+): ParseResult {
+    return recover && cache ? parseKept(source) : parse(source, recover);
 }

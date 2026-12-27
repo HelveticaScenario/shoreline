@@ -52,6 +52,11 @@ const Base = LooseParser as unknown as {
 
 /** acorn-loose, with `:=` and `$'...'`. */
 class LooseShorelineParser extends Base {
+    /** An error at the end of the text would have it read from past there. */
+    resetTo(pos: number): void {
+        super.resetTo(Math.min(pos, this.input.length));
+    }
+
     /** Reads on from the next line after an error that acorn-loose throws. */
     readToken(): Token {
         try {

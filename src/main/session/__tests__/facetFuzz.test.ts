@@ -27,11 +27,6 @@ const SEED_ENV = process.env.SHORELINE_FUZZ_SEED ?? '20261219';
 const SEED = SEED_ENV === 'random' ? undefined : Number(SEED_ENV);
 const PATH = process.env.SHORELINE_FUZZ_PATH;
 
-/** A run commits slot by slot, joining slots with `\n;\n`. */
-function slotsOf(source: string | null): string {
-    return (source ?? '').split('\n;\n').join('\n');
-}
-
 /**
  * After every step: every doc matches the model; the running source holds
  * exactly the units committed so far, so no run carries another peer's
@@ -40,26 +35,22 @@ function slotsOf(source: string | null): string {
  */
 function checkInvariants(driver: FuzzDriver): void {
     const { model, sim } = driver;
-    const context = () => `after:\n  ${driver.trace.join('\n  ')}`;
     const live = print(model, 'live');
-    expect(sim.docText(), `doc text ${context()}`).toBe(live);
+    expect(sim.docText(), 'doc text').toBe(live);
     for (const p of PEERS) {
         if (model.connected.has(p)) {
             expect(sim.peer(p).text.toJSON(), `${p} doc`).toBe(live);
         }
     }
-    expect(
-        slotsOf(sim.committedSource()),
-        `committed source ${context()}`,
-    ).toBe(print(model, 'committed'));
+    expect(sim.committedSource(), 'committed source').toBe(
+        print(model, 'committed'),
+    );
     expect(
         ownershipProblems(model, sim.claimOwners()),
-        `claims ${JSON.stringify(sim.claimOwners())} ${context()}`,
+        `claims ${JSON.stringify(sim.claimOwners())}`,
     ).toEqual([]);
     if (dirtyUnits(model).length === 0 && brokenTrackNames(model).size === 0) {
-        expect(slotsOf(sim.committedSource()), `converged ${context()}`).toBe(
-            sim.docText(),
-        );
+        expect(sim.committedSource(), 'converged').toBe(sim.docText());
     }
 }
 
@@ -79,7 +70,7 @@ async function drain(driver: FuzzDriver): Promise<void> {
         checkInvariants(driver);
     }
     expect(driver.sim.claimOwners(), 'claims after drain').toEqual({});
-    expect(slotsOf(driver.sim.committedSource()), 'converged after drain').toBe(
+    expect(driver.sim.committedSource(), 'converged after drain').toBe(
         driver.sim.docText(),
     );
 }
@@ -103,6 +94,12 @@ async function runScenario(ops: readonly Op[]): Promise<void> {
             }
         }
         await drain(driver);
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(
+            `${reason}\nafter:\n  ${driver.trace.join('\n  ')}\n${sim.docText()}`,
+            { cause: error },
+        );
     } finally {
         sim.dispose();
     }

@@ -1,10 +1,13 @@
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
-import type { LocalContentChange } from './yjsModelOps';
+import type { EditKind } from '../../shared/sessionTypes';
+import type { LocalEdit } from './yjsModelOps';
 import type { PreviewRegion } from './yjsPreviewRegions';
 
 export const CONTENT_KEY = 'content';
 export const LOCAL_ORIGIN = 'monaco-local';
+/** An edit that a control wrote, rather than typing. */
+export const CONTROL_ORIGIN = 'monaco-control';
 export const REMOTE_ORIGIN = 'session-remote';
 export const HYDRATE_ORIGIN = 'session-hydrate';
 const DEFAULT_UNDO_CAPTURE_MS = 500;
@@ -23,9 +26,18 @@ export interface RendererDocEntry {
     preHydrateText: string | null;
     /** The uncommitted previews the model shows over the doc. */
     previewRegions: readonly PreviewRegion[];
-    pendingLocal: Array<readonly LocalContentChange[]>;
+    pendingLocal: LocalEdit[];
     pendingRemote: Uint8Array[];
     disposed: boolean;
+}
+
+/** What made a change from `origin`: undoing a control's is a control's too. */
+function kindOf(undoManager: Y.UndoManager, origin: unknown): EditKind {
+    const isUndo = origin === undoManager;
+    const isControl = isUndo
+        ? undoManager.currStackItem?.meta.has(CONTROL_ORIGIN)
+        : origin === CONTROL_ORIGIN;
+    return isControl ? 'control' : isUndo ? 'undo' : 'typing';
 }
 
 /** A fresh `Y.Doc`, its content text, and an undo manager tracking only local edits. */
@@ -37,7 +49,18 @@ export function createDocParts(): Pick<
     const text = doc.getText(CONTENT_KEY);
     const undoManager = new Y.UndoManager(text, {
         captureTimeout: DEFAULT_UNDO_CAPTURE_MS,
-        trackedOrigins: new Set([LOCAL_ORIGIN]),
+        trackedOrigins: new Set([LOCAL_ORIGIN, CONTROL_ORIGIN]),
+    });
+    undoManager.on('stack-item-added', ({ origin, stackItem }) => {
+        if (kindOf(undoManager, origin) === 'control') {
+            stackItem.meta.set(CONTROL_ORIGIN, true);
+        }
+    });
+    undoManager.on('stack-item-updated', ({ origin, stackItem }) => {
+        // Undoing a step that has any typing in it is typing.
+        if (kindOf(undoManager, origin) !== 'control') {
+            stackItem.meta.delete(CONTROL_ORIGIN);
+        }
     });
     return { doc, text, undoManager };
 }
@@ -72,7 +95,7 @@ export function replaceDocParts(entry: RendererDocEntry): void {
 export interface EntryObservers {
     /** Whether a local update should go to the session. */
     shouldSend: () => boolean;
-    sendUpdate: (relPath: string, update: Uint8Array) => void;
+    sendUpdate: (relPath: string, update: Uint8Array, kind: EditKind) => void;
     onRemoteDelta: (
         relPath: string,
         delta: Y.YTextEvent['delta'],
@@ -87,15 +110,25 @@ export function wireEntryObservers(
     const { doc, text, undoManager } = entry;
     doc.on('update', (update: Uint8Array, origin: unknown) => {
         if (
-            (origin === LOCAL_ORIGIN || origin === undoManager) &&
+            (origin === LOCAL_ORIGIN ||
+                origin === CONTROL_ORIGIN ||
+                origin === undoManager) &&
             observers.shouldSend()
         ) {
-            observers.sendUpdate(entry.path, update);
+            observers.sendUpdate(
+                entry.path,
+                update,
+                kindOf(undoManager, origin),
+            );
         }
     });
 
     text.observe((yEvent, tx) => {
-        if (tx.origin === LOCAL_ORIGIN || tx.origin === HYDRATE_ORIGIN) {
+        if (
+            tx.origin === LOCAL_ORIGIN ||
+            tx.origin === CONTROL_ORIGIN ||
+            tx.origin === HYDRATE_ORIGIN
+        ) {
             return;
         }
         observers.onRemoteDelta(entry.path, yEvent.delta, text.toJSON());

@@ -32,7 +32,7 @@ const poll = (
     synth: ReturnType<typeof fakeSynth>,
     applied: AppliedPatchState,
     runs = new PatchRuns(() => null),
-) => pollAudioDevices(synth, applied, runs);
+) => pollAudioDevices(synth, () => applied.clear(), runs);
 
 /** A run that waits for its patch to compile, which `finish` ends. */
 function waitingRun() {
@@ -87,10 +87,7 @@ describe('pollAudioDevices', () => {
             false,
         );
 
-        expect(poll(synth, applied)).toMatchObject({
-            engineReset: false,
-            stoppedPlayback: false,
-        });
+        expect(poll(synth, applied)?.stoppedPlayback).toBe(false);
         expect(synth.stop).not.toHaveBeenCalled();
         expect(applied.baseline(1).patchGraph).not.toBeNull();
     });

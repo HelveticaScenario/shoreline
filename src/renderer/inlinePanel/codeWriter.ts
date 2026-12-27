@@ -236,6 +236,7 @@ export class PanelWriter<
             }
             return;
         }
+        const liveAnchor = this.previews.liveAnchor(ctx, panel);
         const writes = this.kind.pendingWrites(panel);
         panel.pendingCode.clear();
         const gesture = writes.length > 0 ? gestureOf(ctx, panel) : null;
@@ -260,7 +261,10 @@ export class PanelWriter<
             endGesture(panel);
         }
         if (this.heardPanels.delete(panel)) {
-            this.previews.syncSolo(ctx, panel, soloTarget, writes, end);
+            this.previews.syncSolo(ctx, panel, soloTarget, writes, {
+                end,
+                liveAnchor,
+            });
         }
     }
 
@@ -278,6 +282,7 @@ export class PanelWriter<
         const writes = this.kind.pendingWrites(panel);
         panel.pendingCode.clear();
         const heard = this.heardPanels.delete(panel);
+        const liveAnchor = this.previews.liveAnchor(ctx, panel);
         const { anchorMissing, intent, previewApplied } =
             this.previews.sessionCommit(ctx, panel, sessionBuf, writes);
         if (anchorMissing) {
@@ -301,7 +306,7 @@ export class PanelWriter<
                 soloTarget,
                 intent,
                 ctx.codeStyle ?? undefined,
-                this.previews.liveAnchor(ctx, panel),
+                liveAnchor,
             );
         }
         finishSessionControlDrag({
@@ -457,6 +462,7 @@ export class PanelWriter<
                       return anchor ? sessionIntent(anchor) : null;
                   })()
                 : null;
+        const liveAnchor = this.previews.liveAnchor(ctx, panel);
         if (!editable(ctx, panel) || this.applyEdit(ctx, panel, compute)) {
             apply();
             this.kind.restructured?.(ctx, panel);
@@ -466,7 +472,7 @@ export class PanelWriter<
                     soloTarget,
                     soloIntent,
                     ctx.codeStyle ?? undefined,
-                    this.previews.liveAnchor(ctx, panel),
+                    liveAnchor,
                 );
             }
         }

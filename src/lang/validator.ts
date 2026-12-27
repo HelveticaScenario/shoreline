@@ -29,6 +29,7 @@ import {
     type AnalyzedBinding,
     type HoistResolution,
 } from './hoistAnalysis';
+import { oncePer } from './oncePer';
 import type { ParseResult } from './parser';
 import {
     exportError,
@@ -389,39 +390,44 @@ function checkNodes(
 }
 
 /**
- * Finds what is wrong with a patch that its syntax and types do not show. Text
- * that does not parse has only its syntax error.
+ * Finds what is wrong with a patch that its syntax and types do not show, once
+ * per parse. Text that does not parse has only its syntax error.
  */
-export function validateShorelineAst({
-    diagnostics: initial,
-    program,
-    source,
-}: Pick<ParseResult, 'diagnostics' | 'program' | 'source'>): ValidationResult {
-    const diagnostics = [...initial];
-    const loose = program.body.filter((statement) => statement.loose);
-    const report: Report = (code, at, message) => {
-        if (!loose.some((s) => s.start <= at.start && at.start < s.end)) {
-            diagnostics.push(diagnostic(code, at, message));
-        }
-    };
-
-    const scopes = buildScopes(program);
-    const bindings = checkNodes(program, source, scopes, report);
-    for (const error of bindingUseErrors(program, bindings)) {
-        report('INLINE_BINDING', error, error.message);
-    }
-    const validTrackByName = readTopLevelTracks(
+export const validateShorelineAst = oncePer(
+    ({
+        diagnostics: initial,
         program,
-        declaredNames(scopes),
-        report,
-    );
-    checkGroups(validTrackByName, report);
-    diagnostics.sort((a, b) => a.start - b.start || a.end - b.end);
+        source,
+    }: Pick<
+        ParseResult,
+        'diagnostics' | 'program' | 'source'
+    >): ValidationResult => {
+        const diagnostics = [...initial];
+        const loose = program.body.filter((statement) => statement.loose);
+        const report: Report = (code, at, message) => {
+            if (!loose.some((s) => s.start <= at.start && at.start < s.end)) {
+                diagnostics.push(diagnostic(code, at, message));
+            }
+        };
 
-    return {
-        bindings,
-        diagnostics,
-        validTrackByName,
-        validTracks: [...validTrackByName.values()],
-    };
-}
+        const scopes = buildScopes(program);
+        const bindings = checkNodes(program, source, scopes, report);
+        for (const error of bindingUseErrors(program, bindings)) {
+            report('INLINE_BINDING', error, error.message);
+        }
+        const validTrackByName = readTopLevelTracks(
+            program,
+            declaredNames(scopes),
+            report,
+        );
+        checkGroups(validTrackByName, report);
+        diagnostics.sort((a, b) => a.start - b.start || a.end - b.end);
+
+        return {
+            bindings,
+            diagnostics,
+            validTrackByName,
+            validTracks: [...validTrackByName.values()],
+        };
+    },
+);

@@ -26,6 +26,8 @@ export * from './topLevelStatements';
 export * from './slotTree';
 export * from './semanticFacets';
 export { lcsPairs } from './lcs';
+export { pairSlots, slotKeyOf, surePairOf } from './pairing';
+export { diffEdits, type Hunk, hunksOf } from './textDiff';
 export * from './sourceMap';
 export * from './astLiterals';
 export * from './moduleNames';

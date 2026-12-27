@@ -1,23 +1,14 @@
 import { vi } from 'vitest';
-import { buildPatchDocumentTree, parseShoreline } from '@shoreline/lang';
-import type { SubmittedRun } from '../committedSlots';
-import { SlotRegistry } from '../dsl/slotRegistry';
+import type { SubmittedRun } from '../submittedRuns';
 
-/** A run of `source` the engine took, playing `execution`. */
-export function submittedRun(source: string, execution: object = {}) {
-    const tree = buildPatchDocumentTree(
-        parseShoreline(source, { recover: true }),
-    );
-    const plan = new SlotRegistry().planMerge(tree);
+/** A run the engine took, playing `execution`. */
+export function submittedRun(execution: object = {}) {
     return {
-        moduleIdRemap: {},
-        sub: {
-            diff: plan.diff,
+        executed: {
             execution: { sourceLocationMap: new Map(), ...execution },
-            plan,
             remapForEditor: vi.fn(),
             status: 'ok',
-            tree,
         },
+        moduleIdRemap: {},
     } as unknown as SubmittedRun;
 }

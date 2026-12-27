@@ -10,10 +10,6 @@ import {
 } from '../../shared/patchFiles';
 import { lastSeparatorIndex } from './remapPath';
 
-export const DEFAULT_PATCH = `// Simple 440 Hz sine wave
-keys: $sine('a3')
-`;
-
 const UNSAVED_STORAGE_KEY = 'modular_unsaved_buffers';
 
 export const readUnsavedBuffers = (): EditorBuffer[] => {

@@ -118,6 +118,76 @@ describe('YjsModelBinding', () => {
 
 const SLIDER = "bass: $saw('c2').lpf($slider('cut', 100, 0, 1000))";
 
+describe("edits made before the session's text arrives", () => {
+    const LOCAL = 'a: $saw(1)\nb: $sine(2)\n';
+    /** `LOCAL` open while the session's `shared` is on its way, until `arrive`. */
+    async function opening(shared: string) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        return {
+            ...(await inSession(LOCAL, { once: promise, shared })),
+            arrive: async () => {
+                resolve();
+                await flushMicrotasks();
+            },
+        };
+    }
+
+    it.each([
+        ['the same', LOCAL, LOCAL.replace('1', '74')],
+        [
+            'longer above and below them',
+            `// top\n${LOCAL}c: $tri(3)\n`,
+            `// top\n${LOCAL.replace('1', '74')}c: $tri(3)\n`,
+        ],
+        [
+            'different on their line',
+            LOCAL.replace('$saw', '$square'),
+            LOCAL.replace('$saw(1', '$square(74'),
+        ],
+        ['without their line', 'b: $sine(2)\n', '74b: $sine(2)\n'],
+    ])('stay when it is %s', async (_case, shared, merged) => {
+        const { arrive, binding, hostText, model, type } =
+            await opening(shared);
+        type(9, '3');
+        type(10, '4');
+        type(8, '7', 2);
+        await arrive();
+        expect(model.getValue()).toBe(merged);
+        expect(hostText()).toBe(merged);
+        binding.undo('main.sl');
+        expect(model.getValue()).toBe(shared);
+    });
+
+    it('leave the caret in the line being typed', async () => {
+        const { arrive, model, type } = await opening(`// top\n${LOCAL}`);
+        type(9, '3');
+        const applyEdits = vi.spyOn(model, 'applyEdits');
+        await arrive();
+        expect(applyEdits.mock.calls.flat(2)).toEqual([
+            {
+                forceMoveMarkers: false,
+                range: {
+                    endColumn: 1,
+                    endLineNumber: 1,
+                    startColumn: 1,
+                    startLineNumber: 1,
+                },
+                text: '// top\n',
+            },
+        ]);
+    });
+
+    it("are sent as what made them, a control's or typing", async () => {
+        const { arrive, binding, kinds, model, type } = await opening(LOCAL);
+        binding.runInGesture('main.sl', false, () => type(9, '3'));
+        type(10, '4');
+        await arrive();
+        expect(kinds).toEqual(['control', 'typing']);
+        binding.undo('main.sl');
+        expect(model.getValue()).toBe(LOCAL.replace('1', '13'));
+    });
+});
+
 describe('live previews', () => {
     it('stay out of the doc until released, then land as one undo step apart from typing', async () => {
         const onRemoteContent = vi.fn();
@@ -188,11 +258,13 @@ describe('live previews', () => {
     });
 
     it('land with a keystroke typed inside them', async () => {
-        const { hostText, model, preview, type } = await inSession('gain(0.5)');
+        const { hostText, kinds, model, preview, type } =
+            await inSession('gain(0.5)');
         preview('0.5', '0.83', 'slider:gain');
         type(8, '1');
         expect(model.getValue()).toBe('gain(0.813)');
         expect(hostText()).toBe('gain(0.813)');
+        expect(kinds).toEqual(['control', 'typing']);
     });
 
     it("give way to the peer's commit of a value they never showed", async () => {

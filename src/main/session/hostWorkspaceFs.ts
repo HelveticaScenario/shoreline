@@ -77,7 +77,11 @@ export function resolveInsideWorkspace(
 
 export interface HostFsHooks {
     readFileForEditor?: (absPath: string) => Promise<string>;
-    writeFileFromEditor?: (absPath: string, content: string) => Promise<void>;
+    writeFileFromEditor?: (
+        absPath: string,
+        content: string,
+        fresh: boolean,
+    ) => Promise<void>;
     trashPath?: (absPath: string) => Promise<void>;
 }
 
@@ -97,10 +101,11 @@ export async function writeDiskFromEditor(
     absPath: string,
     content: string,
     hooks: HostFsHooks,
+    fresh = false,
 ): Promise<void> {
     await fsp.mkdir(path.dirname(absPath), { recursive: true });
     if (hooks.writeFileFromEditor) {
-        await hooks.writeFileFromEditor(absPath, content);
+        await hooks.writeFileFromEditor(absPath, content, fresh);
     } else {
         await fsp.writeFile(absPath, content, 'utf8');
     }

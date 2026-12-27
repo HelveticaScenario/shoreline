@@ -11,6 +11,9 @@ import { CASTS } from './nodeQueries';
 import type { ScopeIndex } from './scope';
 import { walkAst } from './walk';
 
+/** The name `acorn-loose` gives a name it cannot read. */
+export const MISSING_NAME = '✖';
+
 /** What kind of thing a name must mean where it is written. */
 export type NameMeaning = 'value' | 'type' | 'namespace';
 
