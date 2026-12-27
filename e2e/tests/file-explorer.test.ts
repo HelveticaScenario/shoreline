@@ -78,11 +78,8 @@ const treeNames = (window: Page) =>
     window.locator('.workspace-tree .tree-name').allTextContents();
 
 /**
- * Drags `source` onto the middle of `target` in small steps, as a hand would.
- * A browser repeats dragover while the pointer rests, and the tree accepts a
- * spot only on a later dragover than the one that reached it; an emulated
- * drag sends none of those repeats, so the pointer nudges until `target`
- * shows it will receive the drop, then releases.
+ * Drags `source` onto the middle of `target` in small steps and releases at
+ * once, as a quick hand would.
  */
 async function dragOnto(window: Page, source: Locator, target: Locator) {
     const from = (await source.boundingBox())!;
@@ -94,14 +91,6 @@ async function dragOnto(window: Page, source: Locator, target: Locator) {
         steps: 3,
     });
     await window.mouse.move(to.x + 40, y, { steps: 10 });
-    let nudge = 0;
-    await expect
-        .poll(async () => {
-            await window.mouse.move(to.x + 40 + (nudge++ % 2), y);
-            return target.getAttribute('class');
-        })
-        .toMatch(/\bdrop-target\b/);
-    await window.mouse.move(to.x + 42, y);
     await window.mouse.up();
 }
 
@@ -206,6 +195,29 @@ test.describe('workspace tree', () => {
         await expect
             .poll(() => fs.existsSync(path.join(root, 'songs', 'loose.js')))
             .toBe(true);
+    });
+
+    test('a folder highlights under a drag, and the space below the rows takes a drop', async ({
+        electronApp,
+        window,
+    }) => {
+        const root = await workspaceDir(electronApp);
+        await row(window, 'songs').click();
+        const from = (await row(window, 'intro.js').boundingBox())!;
+        const folder = (await row(window, 'samples').boundingBox())!;
+        const last = (await row(window, 'loose.js').boundingBox())!;
+        const x = from.x + 40;
+        await window.mouse.move(x, from.y + from.height / 2);
+        await window.mouse.down();
+        await window.mouse.move(x, folder.y + folder.height / 2, { steps: 8 });
+        await expect(row(window, 'samples')).toHaveClass(/\bdrop-target\b/);
+
+        await window.mouse.move(x, last.y + last.height * 3, { steps: 8 });
+        await window.mouse.up();
+        await expect
+            .poll(() => fs.existsSync(path.join(root, 'intro.js')))
+            .toBe(true);
+        expect(fs.existsSync(path.join(root, 'songs', 'intro.js'))).toBe(false);
     });
 
     test('a move never overwrites a file of the same name', async ({

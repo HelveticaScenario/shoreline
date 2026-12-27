@@ -136,9 +136,13 @@ export function WorkspaceTree({
         return () => document.removeEventListener('focusin', onFocusIn);
     }, [container]);
 
+    // react-dnd's hover comes a frame late and from the row the pointer was on
+    // when that frame began. Rows aim on every dragover as well, before
+    // react-dnd rules on it, so a release right after crossing onto a row
+    // lands there.
     const aimDrop = (folderId: string) => {
         const api = tree.current;
-        if (api) {
+        if (api?.dragNodes.length) {
             api.hover({ index: null, parentId: folderId }, null);
             setDropsAtRoot(folderId === api.root.id && api.canDrop());
         }

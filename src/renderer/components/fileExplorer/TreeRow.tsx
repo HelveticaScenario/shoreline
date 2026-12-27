@@ -86,9 +86,7 @@ export function TreeRows({
     const [, dropRef] = useDrop(
         () => ({
             accept: ROW_DRAG_TYPE,
-            canDrop: (_item, monitor) =>
-                monitor.isOver({ shallow: true }) &&
-                tree.current?.canDrop() === true,
+            canDrop: () => tree.current?.canDrop() === true,
             drop: (_item, monitor) => {
                 if (monitor.isOver({ shallow: true })) {
                     tree.current?.drop();
@@ -109,6 +107,11 @@ export function TreeRows({
                 dropRef(el);
             }}
             style={{ ...style, minHeight: '100%' }}
+            onDragOverCapture={(e) => {
+                if (e.target === e.currentTarget && tree.current) {
+                    aimDrop(tree.current.root.id);
+                }
+            }}
         />
     );
 }
@@ -167,16 +170,15 @@ export function TreeRow({
     // file there. The frame around this element is a drop target of the
     // tree's own, which takes the drop; this one is inside it, so it has the
     // last word on where the drop goes.
+    const folderId = ((node.isInternal ? node : node.parent) ?? node.tree.root)
+        .id;
     const [, dropRef] = useDrop(
         () => ({
             accept: ROW_DRAG_TYPE,
             canDrop: () => false,
-            hover: () => {
-                const folder = node.isInternal ? node : node.parent;
-                aimDrop((folder ?? node.tree.root).id);
-            },
+            hover: () => aimDrop(folderId),
         }),
-        [node, aimDrop],
+        [folderId, aimDrop],
     );
 
     const destination = tree.dragDestinationParent;
@@ -230,6 +232,7 @@ export function TreeRow({
                 node.isLeaf ? () => openNode(node, ctx, false) : undefined
             }
             onDragStart={handleDragStart}
+            onDragOverCapture={() => aimDrop(folderId)}
         >
             <EntryIcon node={node} />
             {isRenaming ? (
