@@ -1,17 +1,22 @@
 import type { Written } from './backlog';
+import { withBreaks } from './crossing';
 import { retell, type State, type TextEdit, textOf } from './changes';
 import { readPatch } from './patches';
 import { type Place, placesOf } from './places';
+import { afterPlaying, beforePlaying, marksApart, withComma } from './parting';
 import { deletedOff, slidApart, slidWith } from './sliding';
-import { isSeparator } from './telling';
+import { isSeparator, startsLine } from './telling';
 
 /**
  * An edit, and the buffer it is to, told so that the edit is beside what others
  * added and not in it, wherever only separators are in the way. The text it
  * leaves is the same.
  */
-export function clearOf(state: State, written: Written): Cleared {
+export function clearOf(before: State, written: Written): Cleared {
     const { end, start, text } = written;
+    const typed = beforePlaying(withBreaks(before), written);
+    const told = afterPlaying(typed, written);
+    const state = withComma(told, written);
     const live = textOf(state);
     const isLine = text === '' && live.slice(start, end).includes('\n');
     // A line deleted with the end of the one above, or with its own.
@@ -26,14 +31,15 @@ export function clearOf(state: State, written: Written): Cleared {
     ].map((way) => {
         // What is clear of the edit can make room for what is not.
         const once = slidApart(emptied(parted(state, way), way), way);
-        const apart = joinable(slidApart(once, way), way);
+        const apart = joinable(once, way);
         return { made: slidOff(apart, way), state: apart };
     });
     const blank = endsOwn(state, written) ? undefined : ways.find(isBlank);
-    return blank ?? ways.find(isWhole) ?? ways[0];
+    return blank ?? ways.find(isWhole) ?? marksApart(ways[0]);
 }
 
-interface Cleared {
+/** An edit, and the buffer it is to. */
+export interface Cleared {
     readonly made: Written;
     readonly state: State;
 }
@@ -113,10 +119,12 @@ function emptied(state: State, made: Written): State {
     const { changes, playing } = state;
     const { author, end, start, text } = made;
     const live = textOf(state);
+    const gone = live.slice(start, end);
     const isOnLine =
-        start === end
-            ? !/^\n|\n$/.test(text)
-            : text === '' && live.slice(start, end) === '\n';
+        text.trim() === ''
+            ? (gone === '' && !text.includes('\n')) ||
+              (gone === '\n' && text === '')
+            : gone === '' || gone.startsWith('\n') !== gone.endsWith('\n');
     const places = placesOf(changes);
     const k = places.findIndex(
         ({ change, start: at }) =>
@@ -129,10 +137,8 @@ function emptied(state: State, made: Written): State {
     );
     // Code put on a line that its author left blank goes in what they wrote.
     const isOnOwn = places.some(
-        ({ change, end: at }) =>
-            change.owner === author &&
-            change.text.endsWith('\n') &&
-            at === start,
+        ({ change, end: at }, i) =>
+            change.owner === author && at === start && startsLine(state, i),
     );
     if (!isOnLine || k === -1 || isOnOwn || endsOwn(state, made)) {
         return state;

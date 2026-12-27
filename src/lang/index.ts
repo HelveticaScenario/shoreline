@@ -32,6 +32,7 @@ export {
     slotKeyOf,
     slotLabelOf,
     surePairOf,
+    surePairs,
 } from './pairing';
 export { sameProgram } from './sameProgram';
 export { diffEdits, type Hunk, hunksOf, layoutHunksOf } from './textDiff';

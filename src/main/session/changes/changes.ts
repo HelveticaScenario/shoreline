@@ -6,7 +6,8 @@
  * text, whether or not it parses.
  *
  * `type`, `turn`, `play`, `move`, `retell` and `recall` are the only ways to a
- * new state. What they guarantee is proved in `proof/session.dfy`, about functions
+ * new state, and `isUnasked` and `marked` say what an update has besides its
+ * sender's changes. What they guarantee is proved in `proof/session.dfy`, about functions
  * that do the same: change the two together, and run `pnpm prove`.
  */
 
@@ -27,7 +28,7 @@ export interface State {
     readonly changes: readonly Change[];
     /**
      * As they were, those that someone else's edits took, the latest last,
-     * until anyone makes the same change.
+     * until whoever held them does again.
      */
     readonly taken: readonly Change[];
 }
@@ -191,6 +192,29 @@ export function edit(
     };
 }
 
+/** A text without the space, commas and braces around its code. */
+const codeOf = (text: string): string => text.replace(/[ \t\r\n,{}]+/g, '');
+
+/** Whether a change only adds, takes out or replaces such marks. */
+export const isMark = (playing: string, { from, text, to }: Change): boolean =>
+    codeOf(text) === '' && codeOf(playing.slice(from, to)) === '';
+
+/**
+ * Whether someone else's update can play a change without asking: what nobody
+ * holds, as layout is, and marks.
+ */
+export const isUnasked = ({ playing }: State, change: Change): boolean =>
+    change.owner === NOBODY || isMark(playing, change);
+
+/**
+ * `source`, if only its marks differ from what plays with the changes `pick`
+ * picks made, and that otherwise.
+ */
+export function marked(state: State, pick: Pick, source: string): string {
+    const plain = updateOf(state, pick);
+    return codeOf(source) === codeOf(plain) ? source : plain;
+}
+
 /** Whether both make the same change, whoever holds them. */
 export const isAlike = (one: Change, other: Change): boolean =>
     one.from === other.from && one.to === other.to && one.text === other.text;
@@ -285,7 +309,7 @@ export function type(
             ...state.taken,
             ...state.changes.filter(({ owner }) => owner !== author),
         ]
-            .filter((change) => !changes.some((each) => isAlike(each, change)))
+            .filter((change) => !has(changes, change))
             .slice(-REMEMBERED),
     };
 }
@@ -351,27 +375,36 @@ export function retell(
     return isRetold ? { ...state, changes: [...left, ...cs, ...right] } : state;
 }
 
-/** Whether both change what plays into the same, by the same one. */
+/** What plays with only one change made, without marks. */
+const codeWith = (playing: string, change: Change): string =>
+    codeOf(read(playing, [change], 0, playing.length));
+
+/** Whether both change what plays into the same but for marks, by the same one. */
 function isAsGood(playing: string, one: Change, other: Change): boolean {
     const { length } = playing;
+    const grown = ({ from, text, to }: Change) =>
+        codeOf(text).length - codeOf(playing.slice(from, to)).length;
     return (
         one.owner === other.owner &&
-        growth([one]) === growth([other]) &&
         fits([one], 0, length) &&
         fits([other], 0, length) &&
-        read(playing, [one], 0, length) === read(playing, [other], 0, length)
+        grown(one) === grown(other) &&
+        codeWith(playing, one) === codeWith(playing, other)
     );
 }
 
 /**
  * What is remembered of others' edits, told as `cs`. Left as it is unless each
- * of them does what one that is remembered does.
+ * of them does what one that is remembered does, but for marks, or changes no
+ * more than those.
  */
 export function recall(state: State, cs: readonly Change[]): State {
     const { playing, taken } = state;
     const isTold = cs.every(
         (change) =>
             has(taken, change) ||
+            (fits([change], 0, playing.length) &&
+                codeWith(playing, change) === codeOf(playing)) ||
             taken.some((was) => isAsGood(playing, was, change)),
     );
     return isTold ? { ...state, taken: cs } : state;

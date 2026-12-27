@@ -5,6 +5,7 @@ import type { HostAssetStore } from '../hostAssetStore';
 import type { HostControlCommitQueue } from '../hostControlQueue';
 import type { HostFileStore } from '../hostFileStore';
 import type { HostPeerRegistry } from '../hostPeers';
+import { compose, type Update } from '../changes/needs';
 import { HostPlaybackController } from '../hostPlayback';
 import { HostPlaybackRunner } from '../hostPlaybackRunner';
 import { HostSlotClaims } from '../hostSlotClaims';
@@ -136,6 +137,13 @@ export function createSessionSim(options: {
         ) =>
             docs.applyHostAtomicEdits(filePath, [{ end, start, text }], peerId),
         peer: peerDocs.peer,
+        /** What an update would be if this peer asked for one now. */
+        preview: (peerId: string): Update => {
+            const text = docs.getContent(filePath) ?? '';
+            const moment = claims.momentOf(filePath, text);
+            claims.forgetMoment(moment);
+            return compose(moment.state, peerId);
+        },
         /** Rejoins as the same peer, as the host recognises its guest key. */
         reconnect: peerDocs.reconnect,
         run,

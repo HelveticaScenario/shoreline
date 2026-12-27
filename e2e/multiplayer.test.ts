@@ -1389,4 +1389,93 @@ base.describe('Multiplayer 2-instance E2E', () => {
             }
         },
     );
+
+    base(
+        'options that two performers write in one object are each their own',
+        async () => {
+            const workspaces = ['host', 'guest'].map((tag) =>
+                fs.mkdtempSync(path.join(os.tmpdir(), `modular-mp-${tag}-ws-`)),
+            );
+            fs.writeFileSync(
+                path.join(workspaces[0], 'song.sl'),
+                "lead: $saw('c3')\nhat: $noise('pink')\n",
+                'utf8',
+            );
+            const [host, guest] = await Promise.all([
+                launchInstance('host', workspaces[0]),
+                launchInstance('guest', workspaces[1]),
+            ]);
+            const both = [host, guest];
+            const expectText = async (text: string) => {
+                for (const { window } of both) {
+                    await expect
+                        .poll(() =>
+                            window.evaluate(() =>
+                                window.__TEST_API__!.getEditorValue(),
+                            ),
+                        )
+                        .toContain(text);
+                }
+            };
+            const expectMarks = async (
+                peer: Instance,
+                marks: { other: number; self: number },
+            ) => {
+                for (const [whose, count] of Object.entries(marks)) {
+                    await expect(
+                        peer.window.locator(
+                            `.cdr.shoreline-dirty-span--${whose}`,
+                        ),
+                    ).toHaveCount(count);
+                }
+            };
+            const update = ({ window }: Instance) =>
+                window.evaluate(() => window.__TEST_API__!.executePatch());
+            const played = ({ window }: Instance) =>
+                window.evaluate(() =>
+                    JSON.stringify(window.__TEST_API__!.getLastPatchResult()),
+                );
+            try {
+                await connect(host, guest);
+                await update(host);
+
+                // Host gives the module options, and Guest adds one to them.
+                await caretAtEndOfLine(host.window, "lead: $saw('c3'");
+                await host.window.keyboard.press('ArrowLeft');
+                await host.window.keyboard.type(', { fm: 0.1 ', { delay: 10 });
+                await expectText("$saw('c3', { fm: 0.1 })");
+                await caretAtEndOfLine(guest.window, "lead: $saw('c3'");
+                for (let i = 0; i < ' })'.length; i += 1) {
+                    await guest.window.keyboard.press('ArrowLeft');
+                }
+                await guest.window.keyboard.type(', sync: 0', { delay: 10 });
+                await expectText("$saw('c3', { fm: 0.1, sync: 0 })");
+                await expectMarks(host, { other: 1, self: 1 });
+                await expectMarks(guest, { other: 1, self: 1 });
+
+                // What Host added goes, less the braces around Guest's option.
+                await host.window.keyboard.press('ControlOrMeta+z');
+                await expectText("$saw('c3', { sync: 0 })");
+                await host.window.keyboard.press('ControlOrMeta+Shift+z');
+                await expectText("$saw('c3', { fm: 0.1, sync: 0 })");
+
+                // Each plays their own.
+                await update(guest);
+                await expect.poll(() => played(guest)).toContain('"sync"');
+                expect(await played(guest)).not.toContain('"fm"');
+                await expectMarks(guest, { other: 1, self: 0 });
+                await expectMarks(host, { other: 0, self: 1 });
+                await update(host);
+                await expect.poll(() => played(host)).toContain('"fm"');
+                for (const peer of both) {
+                    await expectMarks(peer, { other: 0, self: 0 });
+                }
+            } finally {
+                await Promise.all([host.close(), guest.close()]);
+                for (const ws of workspaces) {
+                    fs.rmSync(ws, { force: true, recursive: true });
+                }
+            }
+        },
+    );
 });

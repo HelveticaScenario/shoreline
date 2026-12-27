@@ -33,7 +33,7 @@ export class SharedBuffer {
         return textOf(this.timeline.state);
     }
 
-    /** What plays, laid out as the text is. */
+    /** What plays, laid out and with its options in order as the text is. */
     get playing(): string {
         return this.timeline.state.playing;
     }
@@ -53,11 +53,15 @@ export class SharedBuffer {
         } else if (others.length === this.lately.length) {
             this.lately = [author, ...others];
         }
-        for (const each of edits) {
+        const isLayout = kind === 'format';
+        const written = (isLayout ? this.asOne(edits) : edits).map((each) => ({
+            ...each,
+            author,
+            kind,
+        }));
+        const made = this.timeline.writeAll(written);
+        for (const each of isLayout ? edits : made) {
             this.held = movedParts(this.held, each);
-        }
-        for (const each of kind === 'format' ? this.asOne(edits) : edits) {
-            this.timeline.write({ ...each, author, kind });
         }
     }
 

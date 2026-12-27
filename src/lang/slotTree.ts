@@ -1,7 +1,7 @@
 import { keepingLast } from './keepingLast';
 import { oncePer } from './oncePer';
 import { parseShoreline, type ParseResult } from './parser';
-import { patchSlots } from './slots/shapes';
+import { patchSlots, type SlotPiece, slotPieces } from './slots/shapes';
 import type { PatchDocumentTree } from './slots/types';
 
 export * from './slots/types';
@@ -21,9 +21,17 @@ export const buildPatchDocumentTree = oncePer(
 );
 
 /**
- * The top-level slots of `source`, whatever in it does not parse. Texts read
- * lately are kept apart from the parse cache, which holds the open patches.
+ * Texts read lately, which are kept apart from the parse cache: that holds the
+ * open patches.
  */
-export const readPatchTree = keepingLast(16, (source) =>
-    buildPatchDocumentTree(parseShoreline(source, { cache: false })),
+const parsedLately = keepingLast(16, (source) =>
+    parseShoreline(source, { cache: false }),
 );
+
+/** The top-level slots of `source`, whatever in it does not parse. */
+export const readPatchTree = (source: string): PatchDocumentTree =>
+    buildPatchDocumentTree(parsedLately(source));
+
+/** Where those are, which takes no more than parsing it. */
+export const readPieces = (source: string): readonly SlotPiece[] =>
+    slotPieces(parsedLately(source));

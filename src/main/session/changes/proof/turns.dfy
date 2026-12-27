@@ -6,9 +6,6 @@ module Turns {
   import opened Texts
   import opened Edits
 
-  /** Holds what plays differently from the text because a control moved. */
-  const Nobody: string := ""
-
   /** Whether one of the changes is somebody's, rather than waiting for a control's value. */
   predicate IsHeld(cs: seq<Change>) { exists c <- cs :: c.owner != Nobody }
 

@@ -4,6 +4,7 @@ include "turns.dfy"
 include "landings.dfy"
 include "controls.dfy"
 include "tellings.dfy"
+include "marks.dfy"
 
 /**
  * What holds in a session, for any text and any steps, whether or not anything
@@ -16,6 +17,7 @@ module Session {
   import opened Landings
   import opened Controls
   import opened Tellings
+  import opened Marks
 
   /** Everything that happens to a buffer that plays. */
   datatype Step =
@@ -344,36 +346,71 @@ module Session {
     }
   }
 
-  // 6. An update that was asked for at `s` and lands once `since` was typed
-  // plays what it was asked to, and leaves the text as it is by then: `again`
-  // is the same typing, done to what was left of `s`.
-  lemma LandingLater(s: State, pick: Change -> bool, since: seq<Step>, again: seq<Step>)
+  // Typing the same again leaves the same text, whatever it is typed over.
+  lemma SameTypingDoesTheSame(s: State, since: seq<Step>, again: seq<Step>)
     requires Valid(s) && CanAll(s, since) && IsSameTyping(since, again)
-    ensures var left := Next(s, Landing(pick));
-      && CanAll(left, again)
-      && After(left, again).playing == Update(s, pick)
-      && Text(After(left, again)) == Text(After(s, since))
+    ensures DoesTheSame(s, since, again)
   {
-    var left := Next(s, Landing(pick));
-    PlayKeepsText(s, pick);
     OnlyWritesMatter(Text(s), since);
     OnlyWritesMatter(Text(s), again);
     SameWrites(Text(s), Writes(since), Writes(again));
     CanWriteIsCan(s, since);
+  }
+
+  /** Whether `again` can be typed where `since` was, and leaves the same text. */
+  ghost predicate DoesTheSame(s: State, since: seq<Step>, again: seq<Step>) requires Valid(s) {
+    && (forall step <- again :: IsOfWriting(step))
+    && CanWrite(Text(s), again)
+    && Typed(Text(s), again) == Typed(Text(s), since)
+  }
+
+  // 6. An update that was asked for at `s` and lands once `since` was typed
+  // plays what it was asked to, but for what `moves` set, and leaves the text as
+  // it is by then: `again` does to what was left of `s` what `since` did, in as
+  // many edits or in fewer.
+  lemma LandingLater(s: State, pick: Change -> bool, moves: seq<Step>, since: seq<Step>, again: seq<Step>)
+    requires Valid(s) && CanAll(s, since) && DoesTheSame(s, since, again)
+    requires (forall step <- moves :: step.Control?) && CanAll(Next(s, Landing(pick)), moves)
+    ensures var left := After(Next(s, Landing(pick)), moves);
+      && (moves == [] ==> left.playing == Update(s, pick))
+      && CanAll(left, again)
+      && After(left, again).playing == left.playing
+      && Text(After(left, again)) == Text(After(s, since))
+  {
+    var left := After(Next(s, Landing(pick)), moves);
+    PlayKeepsText(s, pick);
+    MovesKeepText(Next(s, Landing(pick)), moves);
     CanWriteIsCan(left, again);
     NothingIsLost(s, since);
     NothingIsLost(left, again);
     TypingNeverPlays(left, again);
   }
 
-  /** Whether a change is one of yours, or does to what plays just what one does. */
+  lemma MovesKeepText(s: State, moves: seq<Step>)
+    requires Valid(s) && CanAll(s, moves) && forall step <- moves :: step.Control?
+    ensures Text(After(s, moves)) == Text(s)
+    decreases |moves|
+  {
+    if moves != [] {
+      assert moves[0] in moves;
+      StepWrites(s, moves[0]);
+      MovesKeepText(Next(s, moves[0]), moves[1..]);
+    }
+  }
+
+  /**
+   * Whether a change is one of yours, or does to the code that plays just what
+   * one does, or nothing.
+   */
   predicate IsYours(s: State, c: Change) {
-    c in s.changes + s.taken || exists d <- s.changes + s.taken :: IsAsGood(s.playing, d, c)
+    || c in s.changes + s.taken
+    || IsNoCode(s.playing, c)
+    || exists d <- s.changes + s.taken :: IsAsGood(s.playing, d, c)
   }
 
   // 7. Nobody can put code in your update: whatever others type, even in your
   // edits, every change you hold, or that is remembered as yours, you made, or
-  // does to what plays just what one that you made does.
+  // does to the code that plays just what one that you made does, or nothing.
   lemma NobodyGivesYouCode(s: State, steps: seq<Step>, you: string, c: Change)
     requires Valid(s) && CanAll(s, steps) && c.owner == you
     requires forall step <- steps :: step.Recalling? || (step.Typing? && step.author != you)
@@ -387,6 +424,7 @@ module Session {
       var t := Next(s, step);
       WritingKeepsPlaying(s, step);
       NobodyGivesYouCode(t, steps[1..], you, c);
+      if IsNoCode(s.playing, c) { return; }
       var d :| d in t.changes + t.taken && (d == c || IsAsGood(s.playing, d, c));
       if d != c { assert IsAsGood(s.playing, d, c); }
       assert d.owner == you;
@@ -394,6 +432,10 @@ module Session {
         TypeGivesNothing(s, step.start, step.end, step.text, step.author, step.habits, step.told, d);
         assert d in s.changes + s.taken;
       } else if d !in s.changes + s.taken {
+        if IsNoCode(s.playing, d) {
+          if d != c { AsGoodAsNoCode(s.playing, d, c); }
+          return;
+        }
         var e :| e in s.taken && IsAsGood(s.playing, e, d);
         assert e in s.changes + s.taken;
         if d != c { AsGoodJoin(s.playing, e, d, c); }
@@ -451,6 +493,21 @@ module Session {
     RetellKeepsUpdates(s, i, j, first, last, cs, who);
     OfOne(s, who, you);
     OfOne(Next(s, step), who, you);
+  }
+
+  // 11. Nothing but space, commas and braces of others' is in your update unless
+  // you agreed to it: without those, it plays what is playing with your changes
+  // made, those that are nobody's and those you agreed to.
+  lemma OnlyMarksGoUnasked(
+    s: State, pick: Change -> bool, source: string, agreed: Change -> bool, you: string
+  )
+    requires Valid(s)
+    requires forall c <- s.changes :: pick(c) ==> c.owner == you || agreed(c) || IsUnasked(s, c)
+    ensures var known := (c: Change) => pick(c) && (c.owner == you || agreed(c) || c.owner == Nobody);
+      Code(Marked(s, pick, source)) == Code(Update(s, known))
+  {
+    var known := (c: Change) => pick(c) && (c.owner == you || agreed(c) || c.owner == Nobody);
+    MarksAreNoCode(s.playing, s.changes, pick, known, 0, |s.playing|);
   }
 
   lemma OfOne(s: State, who: string -> bool, you: string)

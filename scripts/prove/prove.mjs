@@ -24,6 +24,7 @@ const FILES = [
     'landings',
     'controls',
     'tellings',
+    'marks',
     'session',
 ].map((name) => path.join(PROOF, `${name}.dfy`));
 // A `char` is what one is in JavaScript, half of a surrogate pair included.

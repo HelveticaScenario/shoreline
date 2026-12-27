@@ -1,6 +1,7 @@
 import type { ModuleSchema } from '@modular/core';
 import schemasJson from '../../../../crates/modular/schemas.json';
-import type { State, TextEdit } from '../changes/changes';
+import type { TextEdit } from '../changes/changes';
+import type { Tracked } from '../changes/items';
 import { Timeline } from '../changes/moments';
 import { cachedFacetParamResolver } from '../facetParamResolver';
 
@@ -31,12 +32,40 @@ export function keysOf(edit: TextEdit, isTyped: boolean): TextEdit[] {
           }));
 }
 
+/**
+ * The edits in turn that move lines past the one below them or above: the editor
+ * writes that line on their other side and deletes it where it was.
+ */
+export function linesMoved(
+    source: string,
+    lines: string,
+    by: 1 | -1,
+): TextEdit[] {
+    const start = source.indexOf(lines);
+    const end = start + lines.length;
+    if (by === 1) {
+        const past = source.slice(end + 1, source.indexOf('\n', end + 1) + 1);
+        const { length } = past;
+        return [
+            { end: start, start, text: past },
+            { end: end + 2 * length, start: end + length, text: '' },
+        ];
+    }
+    const from = source.lastIndexOf('\n', start - 2) + 1;
+    const past = `\n${source.slice(from, start - 1)}`;
+    const at = end - (start - from);
+    return [
+        { end: start, start: from, text: '' },
+        { end: at, start: at, text: past },
+    ];
+}
+
 /** What edits to `playing` leave, each where it is in the text by then. */
 export function written(
     playing: string,
     edits: readonly AuthoredEdit[],
     isTyped: boolean,
-): State {
+): Tracked {
     const buffer = new Timeline(
         { changes: [], playing, taken: [] },
         paramResolver,

@@ -154,28 +154,35 @@ export function pairSlots(
 }
 
 /**
- * The item of `from` that `item` of `to` is, or undefined where it could be
+ * Tells which item of `from` one of `to` is, or undefined where it could be
  * another. An edited one is looked for between the items around it that are
  * the same: pairing from either end must give the same one, none there may be
  * gone, and neither may be more like another.
  */
-export function surePairOf<T extends Item>(
+export function surePairs<T extends Item>(
+    from: readonly T[],
+    to: readonly T[],
+): (item: T) => T | undefined {
+    const [ahead, back] = [
+        [from, to] as const,
+        [from.toReversed(), to.toReversed()] as const,
+    ].map((all) => split(all, isSameButLayout));
+    return (item) => {
+        const [found, other] = [ahead, back].map((stretches) => {
+            const stretch = stretches.find(([, now]) => now.includes(item));
+            if (!stretch || stretch[0].length > stretch[1].length) {
+                return undefined;
+            }
+            const pair = pairsIn(stretch).find(([, now]) => now === item);
+            return pair && mostAlike(stretch)(...pair) ? pair[0] : undefined;
+        });
+        return found === other ? found : undefined;
+    };
+}
+
+/** The item of `from` that `item` of `to` is. */
+export const surePairOf = <T extends Item>(
     from: readonly T[],
     to: readonly T[],
     item: T,
-): T | undefined {
-    const find = (olds: readonly T[], news: readonly T[]): T | undefined => {
-        const stretch = split([olds, news], isSameButLayout).find(([, now]) =>
-            now.includes(item),
-        );
-        if (!stretch || stretch[0].length > stretch[1].length) {
-            return undefined;
-        }
-        const pair = pairsIn(stretch).find(([, now]) => now === item);
-        return pair && mostAlike(stretch)(...pair) ? pair[0] : undefined;
-    };
-    const found = find(from, to);
-    return found === find(from.toReversed(), to.toReversed())
-        ? found
-        : undefined;
-}
+): T | undefined => surePairs(from, to)(item);

@@ -1,4 +1,5 @@
 export * from './callEdits';
+export { entriesIn, type Entry } from './entries';
 export * from './eqLaneEdit';
 export * from './eqSourceEdit';
 export type { EqListTarget } from './eqSourceLocate';

@@ -179,3 +179,37 @@ describe.each([
         },
     );
 });
+
+it('what someone takes out of a comment is asked for without what else they changed', () => {
+    const playing = "lead: $sine('e4')\n// bass: $saw('c2').lpf(800)\n";
+    const [note, at] = [playing.indexOf('4'), playing.indexOf('// ')];
+    const cutoff = playing.indexOf('800') - 3;
+    const state = written(
+        playing,
+        [
+            { author: 'ben', end: note + 1, start: note, text: '5' },
+            { author: 'ben', end: at + 3, start: at, text: '' },
+            { author: 'ana', end: cutoff + 3, start: cutoff, text: '900' },
+        ],
+        false,
+    );
+    expect(compose(state, 'ana').needs).toMatchObject([
+        { author: 'ben', what: 'bass' },
+    ]);
+});
+
+// Deleted a key at a time, each takes some of what the other did.
+it('options that are deleted at once are none of the entry someone else deleted', () => {
+    const playing = "x: $saw('c', { fm: 1, sync: 2 })\n";
+    const gone = (text: string, code: string, author: string) => {
+        const start = text.indexOf(code);
+        return { author, end: start + code.length, start, text: '' };
+    };
+    const entry = gone(playing, ', sync: 2', 'ben');
+    const options = gone(made(playing, entry), ', { fm: 1 }', 'ana');
+    const state = written(playing, [entry, options], false);
+    expect(compose(state, 'ana')).toMatchObject({
+        needs: [],
+        source: "x: $saw('c')\n",
+    });
+});

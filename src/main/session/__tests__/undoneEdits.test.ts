@@ -124,18 +124,22 @@ function type(peer: string, [from, to]: Edit): void {
 }
 
 function undoAll(peer: string): void {
-    const { undo } = sim.peer(peer);
+    const { undo, undoStep } = sim.peer(peer);
     while (undo.undoStack.length > 0) {
-        undo.undo();
+        undoStep();
     }
 }
 
-function begin(initialSource = PATCH): SessionSim {
+function begin(
+    initialSource = PATCH,
+    whileValidating?: () => void,
+): SessionSim {
     return createSessionSim({
         guestPeerIds: ['bob', 'fred', 'cy'],
         hostPeerId: 'host',
         initialSource,
         schemas,
+        whileValidating,
     });
 }
 
@@ -259,75 +263,77 @@ describe('an edit that someone else edits and then undoes', () => {
     );
 });
 
-describe('an edit that someone else took', () => {
-    const add = (peer: string, code: string) =>
-        sim.editAt(peer, sim.docText().length, 0, code);
-
-    it('is its performer’s again when undone beside a line that is not finished', async () => {
-        sim = begin();
+describe('a deleted track that is put back', () => {
+    it('is another’s to change, if it was undone while that update was on its way', async () => {
+        const [track, next] = PATCH.split(/\n/);
+        let isUndone = true;
+        sim = begin(PATCH, () => {
+            if (!isUndone) {
+                isUndone = true;
+                sim.peer('bob').undo.undo();
+            }
+        });
         await sim.run('host');
-        type('bob', ["'e4'", "'g4'"]);
-        type('fred', ["$saw('c2').lpf(800, 1)", '$saw(']);
-        sim.peer('fred').undo.stopCapturing();
-        const text = sim.docText();
-        const line = "b: $sine('g4')";
-        sim.editAt('fred', text.indexOf(line), line.length, '');
-        sim.peer('fred').undo.undo();
-        expect(sim.docText()).toBe(text);
-        expect((await sim.run('bob')).source).toBe(
-            PATCH.replace("'e4'", "'g4'"),
-        );
+        sim.editAt('fred', track.length, next.length + 1, '');
+        sim.editAt('bob', 0, track.length, '');
+        isUndone = false;
+        await sim.run('bob');
+        expect(sim.docText()).toBe(PATCH.replace(`\n${next}`, ''));
+        type('cy', ["'c2'", "'d2'"]);
+        const { source } = await sim.run('cy');
+        expect(source).toContain(track.replace("'c2'", "'d2'"));
+        expect(source).toContain(next);
     });
 
-    it('stays theirs if they typed the same again, whatever they edit next', async () => {
-        sim = begin();
+    it('has the value that someone else gave it, once others are added below it', async () => {
+        sim = begin("a: $saw('c2')\nb: $sine('c2')");
         await sim.run('host');
-        add('bob', "c: $pulse('g3')\n");
-        type('cy', ["'g3'", "'a3'"]);
-        type('fred', ["'a3'", "'g3'"]);
-        add('fred', "d: $saw('c2')\n");
+        const edit = (who: string, prior: string, gone: string, text = '') =>
+            sim.editAt(
+                who,
+                sim.docText().indexOf(prior + gone) + prior.length,
+                gone.length,
+                text,
+            );
+        edit('bob', "b: $sine('c2')", '', '\nc: $noise()');
+        edit('fred', 'b: $sine(', "'c2'", "'e2'");
+        edit('bob', "a: $saw('c2')", "\nb: $sine('e2')");
+        edit('fred', 'c: $noise()', '', "\nd: $pulse('g2')");
+        sim.peer('bob').undoStep();
+        expect(sim.docText()).toBe(
+            "a: $saw('c2')\nb: $sine('e2')\nc: $noise()\nd: $pulse('g2')",
+        );
         expect(sim.claimOwners()).toEqual({
-            'track:c': 'fred',
+            'track:b::sine.freq': 'fred',
+            'track:c': 'bob',
             'track:d': 'fred',
         });
     });
-
-    it('takes the line break between two tracks with it', async () => {
-        sim = begin();
-        await sim.run('host');
-        add('bob', "\nc: $pulse('g3')");
-        add('bob', "\nd: $saw('a3')");
-        type('fred', ["'g3'", "'c3'"]);
-        type('fred', ["'a3'", "'d3'"]);
-        const { source } = await sim.run('fred');
-        expect(source).toBe(sim.docText());
-    });
 });
 
-describe('an edit that someone else replaced, and played', () => {
-    it.each([
-        ['delete the line above', ['z: $noise()\n', '']],
-        ['add a line below', ["'e3')", "'e3')\ny: $noise()"]],
-    ] as const)(
-        'is not found again in what they change it to, when they %s',
-        async (_, elsewhere) => {
-            sim = begin();
-            await sim.run('host');
-            type('bob', ['z: $noise()\n', "z: $noise()\nc: $pulse('e3')\n"]);
-            type('fred', ["'e3'", "'c2'"]);
-            await sim.run('fred');
-            sim.editAt('fred', sim.docText().indexOf("'c2')\n"), 4, "'e3'");
-            const { undo } = sim.peer('fred');
-            undo.undo();
-            undo.redo();
-            expect(sim.claimOwners()).toEqual({
-                'track:c::pulse.freq': 'fred',
+describe('an option that someone moved and someone else deleted', () => {
+    const [before, after] = ['{ gain: 1, pan: 2 }', '{ pan: 2, gain: 1 }'];
+    const replace = (peer: string, from: string, to: string) =>
+        sim.editAt(peer, sim.docText().indexOf(from), from.length, to);
+
+    it.each<[string, () => void]>([
+        ['undoes that', () => sim.peer('fred').undo.undo()],
+        ['types it back', () => replace('fred', '{ pan', '{ gain: 1, pan')],
+    ])('is nobody’s once the one who moved it %s', async (_, putBack) => {
+        const playing = `x: $saw('c2').track(${before})\n`;
+        sim = begin(playing);
+        await sim.run('host');
+        replace('fred', before, after);
+        sim.peer('fred').undo.stopCapturing();
+        replace('bob', ', gain: 1', '');
+        putBack();
+        expect(sim.docText()).toBe(playing);
+        expect(sim.claimOwners()).toEqual({});
+        for (const who of ['bob', 'fred']) {
+            expect(sim.preview(who)).toMatchObject({
+                needs: [],
+                source: expect.stringContaining('gain: 1'),
             });
-            const [from, to] = elsewhere;
-            sim.editAt('fred', sim.docText().indexOf(from), from.length, to);
-            expect(sim.claimOwners()).toMatchObject({
-                'track:c::pulse.freq': 'fred',
-            });
-        },
-    );
+        }
+    });
 });

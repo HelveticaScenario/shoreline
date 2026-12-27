@@ -110,7 +110,7 @@ function keeperOf(state: State): (next: State) => boolean {
     const owners = new Set(state.changes.map(({ owner }) => owner));
     owners.delete(NOBODY);
     const updatesOf = (each: State) =>
-        [...owners].map((owner) => compose(each, owner));
+        [...owners].map((owner) => compose({ ...each, followed: [] }, owner));
     const before = updatesOf(state);
     return (next) =>
         isSameCode(state.playing, next.playing) &&

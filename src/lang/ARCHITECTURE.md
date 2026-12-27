@@ -415,7 +415,8 @@ place of code that the step before deleted, once others wrote right beside it:
 their code needs the older one then (`madeWithOlder` in `edits/inPlace.ts`).
 
 Only step 6 parses the text: `codePieces.ts` divides any text into words,
-strings and brackets, and `edits/listParts.ts` those into lists and entries. As
+strings and brackets, and `edits/listParts.ts` those into lists and entries,
+which `edits/entries.ts` finds the names of for a session to tell what moved. As
 in recovery, a track label or a declaration in column 0 starts a statement,
 whatever the line before leaves open (`statementStart.ts`). So does any name there
 after a bracket that nothing closes.

@@ -1,13 +1,18 @@
 import {
     type DirtySlotFacet,
-    diffSlotFacets,
+    diffSlot,
     type FacetParamResolver,
+    type Hunk,
+    oncePer,
+    pairSlots,
     type PatchDocumentTree,
     type PatchSlotNode,
     readPatchTree,
     sameProgram,
     type SourceSpan,
+    surePairs,
 } from '@shoreline/lang';
+import { type State, textOf } from './changes';
 import { isSeparator } from './telling';
 
 /** A text read as a patch. */
@@ -24,16 +29,31 @@ export function readPatch(source: string): Patch {
     return { broken: tree.parsed.broken, source, tree };
 }
 
+/** The statement that plays of each one that everyone sees, also a renamed one. */
+export const playedOf = oncePer(
+    (state: State): ReadonlyMap<PatchSlotNode, PatchSlotNode> => {
+        const live = readPatch(textOf(state)).tree.slots;
+        const played = readPatch(state.playing).tree.slots;
+        const was = pairSlots(live, played);
+        const surePair = surePairs(played, live);
+        return new Map(
+            live.flatMap((slot) => {
+                const pair = was.get(slot) ?? surePair(slot);
+                return pair ? [[slot, pair]] : [];
+            }),
+        );
+    },
+);
+
 /** Whether two texts are the same code, whatever their layout and quotes. */
-export function isSameCode(before: string, after: string): boolean {
-    const [was, is] = [readPatch(before), readPatch(after)];
+export const isSameCode = (before: string, after: string): boolean =>
+    before === after || isSamePatch(readPatch(before), readPatch(after));
+
+export const isSamePatch = (was: Patch, is: Patch): boolean =>
+    was.source === is.source ||
     // Code that does not parse can read as code that does.
-    return (
-        before === after ||
-        (was.broken.length === is.broken.length &&
-            sameProgram(was.tree.parsed, is.tree.parsed))
-    );
-}
+    (was.broken.length === is.broken.length &&
+        sameProgram(was.tree.parsed, is.tree.parsed));
 
 /**
  * Something that differs in a statement, where it plays and where it is. An
@@ -45,6 +65,20 @@ export interface Difference {
     readonly kind: DirtySlotFacet['kind'];
     readonly now: SourceSpan | null;
     readonly played: SourceSpan | null;
+    /** For an entry of an options object that is new too, where that is. */
+    readonly options?: SourceSpan;
+    /** Whether it is an entry put in an object, or taken out of one. */
+    readonly isEntry: boolean;
+}
+
+export interface Differences {
+    readonly differences: readonly Difference[];
+    /**
+     * The entries that it has still, of the objects where something differs:
+     * those that are in the same order, and those that are not.
+     */
+    readonly kept: readonly Hunk[];
+    readonly moved: readonly Hunk[];
 }
 
 /** What differs in a statement that played as `was`, by the text it is in. */
@@ -52,38 +86,55 @@ export function differencesIn(
     was: PatchSlotNode,
     slot: PatchSlotNode,
     paramResolver: FacetParamResolver | undefined,
-): Difference[] {
-    const facets = diffSlotFacets(
+): Differences {
+    const diff = diffSlot(
         was.sourceText,
         slot.sourceText,
         slot.id,
         slot.span.start,
         paramResolver,
-    ).map(({ committedSpan, facetId, kind, span }) => ({
-        facetIds: [facetId],
-        kind,
-        now: kind === 'removed' ? null : span,
-        played: committedSpan && {
-            end: committedSpan.end + was.span.start,
-            start: committedSpan.start + was.span.start,
-        },
-    }));
+    );
+    const [kept, moved] = [false, true].map((isMoved) =>
+        diff.shared
+            .filter((each) => each.isMoved === isMoved)
+            .map(({ committedSpan, span }) => ({
+                a: span.start,
+                b: span.end,
+                from: committedSpan.start + was.span.start,
+                to: committedSpan.end + was.span.start,
+            })),
+    );
+    const facets = diff.facets.map(
+        ({ committedSpan, facetId, isEntry, kind, options, span }) => ({
+            facetIds: [facetId],
+            isEntry: isEntry === true,
+            kind,
+            now: kind === 'removed' ? null : span,
+            options,
+            played: committedSpan && {
+                end: committedSpan.end + was.span.start,
+                start: committedSpan.start + was.span.start,
+            },
+        }),
+    );
     const codeIn = { now: partOf(slot), played: partOf(was) };
     const out: Difference[] = [];
     for (let i = 0; i < facets.length; i += out.at(-1)!.facetIds.length) {
         const rest = facets.slice(i);
         const added = rest.slice(0, movedIn(rest, 'played', 'now', codeIn));
         const gone = rest.slice(0, movedIn(rest, 'now', 'played', codeIn));
-        const moved = added.length > gone.length ? added : gone;
-        const { kind, now, played } = moved.at(-1)!;
+        const same = added.length > gone.length ? added : gone;
+        const { isEntry, kind, now, options, played } = same.at(-1)!;
         out.push({
-            facetIds: moved.flatMap(({ facetIds }) => facetIds),
+            facetIds: same.flatMap(({ facetIds }) => facetIds),
+            isEntry,
             kind,
-            now: now && moved[0].now,
-            played: played && moved[0].played,
+            now: now && same[0].now,
+            options,
+            played: played && same[0].played,
         });
     }
-    return out;
+    return { differences: out, kept, moved };
 }
 
 /** The code of a statement at a place in the text it is in. */

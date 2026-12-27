@@ -199,7 +199,10 @@ export class HostPlaybackController {
         return true;
     }
 
-    /** Takes `source` as what plays of `normalizedPath`: the same code, laid out anew. */
+    /**
+     * Takes `source` as what plays of `normalizedPath`: the same program, laid out
+     * or with its options in another order.
+     */
     layOut(normalizedPath: string, source: string): void {
         const playing = this.playingSource(normalizedPath);
         if (

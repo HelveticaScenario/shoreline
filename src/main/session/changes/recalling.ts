@@ -1,24 +1,36 @@
-import { type Change, has, isAlike, recall, type State } from './changes';
+import { type Change, has, recall, type State } from './changes';
 import { isSeparator } from './telling';
 
 /**
  * `state`, with every way to tell each change that was taken remembered, such
- * as with the line break before a line or the one after it. Once code beside it
- * is edited, only some of them are left.
+ * as with the line break before a line or the one after it, and an entry without
+ * the comma or the space beside it. Once code beside it is edited, only some of
+ * them are left.
  */
 export function remembered(state: State): State {
     const { changes, playing, taken } = state;
     const all: Change[] = [];
+    const isMade = (way: Change) => has(changes, way);
     for (const change of taken) {
-        const ways = waysOf(playing, change);
-        const isMade = ways.some((way) =>
-            changes.some((each) => isAlike(each, way)),
-        );
-        all.push(...(isMade ? [] : ways.filter((way) => !has(all, way))));
+        const same = waysOf(playing, change);
+        // Only the entry is left while the comma is what someone deletes first.
+        const ways = same.some(isMade)
+            ? []
+            : [...bare(change).filter((way) => !isMade(way)), ...same];
+        all.push(...ways.filter((way) => !has(all, way)));
     }
     const isSame =
         all.length === taken.length && all.every((way) => has(taken, way));
     return isSame ? state : recall(state, all);
+}
+
+/** An entry that was added with a comma or a space beside it, as only the entry. */
+function bare(change: Change): Change[] {
+    const text = change.text.replace(/^[\s,]+|[\s,]+$/g, '');
+    const isBeside = /^(?: |\s*,)|(?:,\s*| )$/.test(change.text);
+    return change.from === change.to && isBeside && text !== ''
+        ? [{ ...change, text }]
+        : [];
 }
 
 /**
