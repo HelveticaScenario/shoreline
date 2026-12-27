@@ -1,8 +1,10 @@
 include "texts.dfy"
+include "marks.dfy"
 
 /** Changes, those that are remembered too, told another way. */
 module Tellings {
   import opened Texts
+  import opened Marks
 
   /** Whether `cs` say from `from` to `to` what changes `i` up to `j` do, by the same one. */
   predicate IsRetold(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>)
@@ -83,11 +85,11 @@ module Tellings {
     }
   }
 
-  /** Whether both change what plays into the same, by the same one. */
+  /** Whether both change what plays into the same but for marks, by the same one. */
   predicate IsAsGood(p: string, c: Change, d: Change) {
     && c.owner == d.owner
     && Fits([c], 0, |p|) && Fits([d], 0, |p|)
-    && Read(p, [c], 0, |p|) == Read(p, [d], 0, |p|)
+    && Code(Read(p, [c], 0, |p|)) == Code(Read(p, [d], 0, |p|))
   }
 
   lemma AsGoodJoin(p: string, c: Change, d: Change, e: Change)
@@ -95,9 +97,23 @@ module Tellings {
     ensures IsAsGood(p, c, e)
   {}
 
-  /** Whether each of `cs` does what a change that is remembered does. */
+  /** Whether a change leaves the code that plays as it is, whatever it does to the marks. */
+  predicate IsNoCode(p: string, c: Change) {
+    Fits([c], 0, |p|) && Code(Read(p, [c], 0, |p|)) == Code(p)
+  }
+
+  lemma AsGoodAsNoCode(p: string, c: Change, d: Change)
+    requires IsAsGood(p, c, d) && IsNoCode(p, c)
+    ensures IsNoCode(p, d)
+  {}
+
+  /**
+   * Whether each of `cs` does what a change that is remembered does, or changes
+   * no code.
+   */
   predicate IsRecalled(s: State, cs: seq<Change>) {
-    forall c <- cs :: c in s.taken || exists d <- s.taken :: IsAsGood(s.playing, d, c)
+    forall c <- cs ::
+      c in s.taken || IsNoCode(s.playing, c) || exists d <- s.taken :: IsAsGood(s.playing, d, c)
   }
 
   /** What is remembered of others' edits told as `cs`. */

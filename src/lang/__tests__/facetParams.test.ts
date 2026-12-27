@@ -3,8 +3,10 @@ import { expect, test } from 'vitest';
 import { buildDeclarations } from '../../main/dsl/typescriptLibGen';
 import {
     type CallReceiver,
+    canLeaveOut,
     createFacetParamResolver,
     MODULE_GROUPS,
+    takesOptions,
 } from '../facets/params';
 import { parseShoreline } from '../index';
 import { walkAst } from '../walk';
@@ -15,9 +17,11 @@ interface Node {
     id?: Node;
     key?: Node;
     name?: string;
+    optional?: boolean;
     parameters?: Node[];
     params?: Node[];
     typeAnnotation?: Node;
+    typeName?: Node;
     value?: Node;
 }
 
@@ -29,12 +33,22 @@ const JAVASCRIPT = new Set(['Console']);
  * each less a rest parameter, by what it is called on and its name.
  */
 function declaredParams(): Map<string, Set<string>> {
+    const found = new Map<string, Set<string>>();
+    for (const { at, params } of declarations()) {
+        const names = params.map(({ name }) => name).join(', ');
+        found.set(at, (found.get(at) ?? new Set()).add(names));
+    }
+    return found;
+}
+
+/** Every function and method that the library declares, and its parameters. */
+function declarations(): { at: string; params: Node[] }[] {
     const { libSource } = buildDeclarations(schemas as never);
     const { program } = parseShoreline(libSource, {
         cache: false,
         recover: false,
     });
-    const found = new Map<string, Set<string>>();
+    const found: { at: string; params: Node[] }[] = [];
     walkAst(program, (node, _parent, _key, path) => {
         const { id, key, params, parameters, type, typeAnnotation, value } =
             node as unknown as Node;
@@ -58,10 +72,10 @@ function declaredParams(): Map<string, Set<string>> {
         if (!list || !own || owners.some((name) => JAVASCRIPT.has(name!))) {
             return;
         }
-        const names = list
-            .filter((param) => param.type !== 'RestElement')
-            .map(({ name }) => name)
-            .filter((name) => name !== 'this');
+        const named = list.filter(
+            ({ name: param, type: kind }) =>
+                kind !== 'RestElement' && param !== 'this',
+        );
         // `$mi` has functions and classes, and `ModuleChainMi` the methods of
         // `sig.mi`.
         const owner = owners.at(-1) ?? '';
@@ -80,7 +94,7 @@ function declaredParams(): Map<string, Set<string>> {
         const prefix = isGlobal ? owners : chained ? [chained] : [];
         const name = [...prefix, own].join('.');
         const at = `${on} ${name.replace(/^\$/, '') || '$'}`;
-        found.set(at, (found.get(at) ?? new Set()).add(names.join(', ')));
+        found.push({ at, params: named });
         return false;
     });
     return found;
@@ -112,4 +126,35 @@ test('knows every group of modules', () => {
         .filter(({ name }) => name.includes('.'))
         .map(({ name }) => name.slice(1).split('.')[0]);
     expect(MODULE_GROUPS).toEqual(new Set(groups));
+});
+
+test('knows every parameter that takes options by its name', () => {
+    const isOptions = ({ typeAnnotation }: Node) => {
+        const declared = typeAnnotation?.typeAnnotation;
+        return (
+            declared?.type === 'TSTypeLiteral' ||
+            /(Config|Options|Params)$/.test(declared?.typeName?.name ?? '')
+        );
+    };
+    const names = declarations().flatMap(({ params }) =>
+        params.filter(isOptions).map(({ name }) => name!),
+    );
+    const others = names.filter((name) => !takesOptions([name], 0));
+    // A groove's template is nothing without its `timing`.
+    expect(new Set(others)).toEqual(new Set(['template']));
+    expect(names).toContain('params');
+});
+
+test('knows which calls need some of their options', () => {
+    const calls = Map.groupBy(declarations(), ({ at }) => at);
+    const isOptions = ({ name }: Node) => takesOptions([name!], 0);
+    const needing = [...calls].flatMap(([at, all]) => {
+        const lists = all.filter(({ params }) => params.some(isOptions));
+        const isNeeded = lists.every(({ params }) =>
+            params.some((param) => isOptions(param) && !param.optional),
+        );
+        return lists.length > 0 && isNeeded ? [at.split(/[ .]/).at(-1)!] : [];
+    });
+    expect(needing).toEqual(['midiCC']);
+    expect(['midiCC', 'saw'].map(canLeaveOut)).toEqual([false, true]);
 });

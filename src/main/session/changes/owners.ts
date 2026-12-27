@@ -58,7 +58,8 @@ export function heldParts(
             }
             continue;
         }
-        for (const each of differencesIn(was, slot, paramResolver)) {
+        for (const each of differencesIn(was, slot, paramResolver)
+            .differences) {
             own(
                 { ids: each.facetIds, slotId, span: each.now },
                 holder(each.now, each.played),

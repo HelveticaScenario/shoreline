@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { vi } from 'vitest';
 import * as Y from 'yjs';
+import { rememberOthers } from '../../../renderer/session/yjsUndoMemory';
+import { takeStep } from '../../../renderer/session/yjsUndoSteps';
+import { replaceInText } from '../../../shared/yText';
 import type { DocTextMutation } from '../docTextMutation';
 import type { SessionHostBridge } from '../sessionTypesInternal';
 import { WorkspaceDocStore } from '../workspaceDoc';
@@ -52,6 +55,9 @@ export interface SimPeer {
     readonly doc: Y.Doc;
     readonly text: Y.Text;
     readonly undo: Y.UndoManager;
+    /** Undoes their last step, as their editor does. */
+    readonly undoStep: () => void;
+    readonly redoStep: () => void;
 }
 
 /**
@@ -105,6 +111,7 @@ export function createPeerDocs(options: {
             captureTimeout: options.undoCaptureTimeout ?? 0,
             trackedOrigins: new Set(['local']),
         });
+        rememberOthers(undo, text);
         doc.on('update', (update: Uint8Array, origin: unknown) => {
             if (origin !== 'local' && origin !== undo) {
                 return;
@@ -120,7 +127,14 @@ export function createPeerDocs(options: {
                 docs.handleSyncMessage(filePath, message, peerId, kind);
             }
         });
-        const peer = { doc, id: peerId, text, undo };
+        const peer = {
+            doc,
+            id: peerId,
+            text,
+            undo,
+            redoStep: () => takeStep(undo, text, 'redo'),
+            undoStep: () => takeStep(undo, text, 'undo'),
+        };
         peers.set(peerId, peer);
         return peer;
     };
@@ -147,12 +161,7 @@ export function createPeerDocs(options: {
     ) => {
         const p = peer(peerId);
         p.doc.transact(() => {
-            if (deleteCount > 0) {
-                p.text.delete(index, deleteCount);
-            }
-            if (insert.length > 0) {
-                p.text.insert(index, insert);
-            }
+            replaceInText(p.text, index, deleteCount, insert);
         }, 'local');
     };
 

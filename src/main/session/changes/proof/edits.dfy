@@ -305,11 +305,6 @@ module Edits {
 
   function IsNotBy(who: string): Change -> bool { (c: Change) => c.owner != who }
 
-  /** Whether one of `cs`, whoever holds it, makes the same change as `c`. */
-  predicate IsMadeIn(c: Change, cs: seq<Change>) {
-    exists d <- cs :: d.from == c.from && d.to == c.to && d.text == c.text
-  }
-
   /** How many changes that others took are remembered. */
   const Remembered: nat := 256
 
@@ -333,7 +328,7 @@ module Edits {
     var changes := if IsFair(s, start, end, author, h, plain, told) then told.changes else plain.changes;
     State(s.playing, changes, Latest(Pick(
       s.taken + Pick(s.changes, IsNotBy(author)),
-      (c: Change) => !IsMadeIn(c, changes)
+      (c: Change) => c !in changes
     )))
   }
 
@@ -358,7 +353,7 @@ module Edits {
     ChangesInOrder(s.changes, 0, |s.playing|);
     PickIn(s.changes, IsNotBy(author));
     var changes := Type(s, start, end, text, author, h, told).changes;
-    PickIn(s.taken + Pick(s.changes, IsNotBy(author)), (c: Change) => !IsMadeIn(c, changes));
+    PickIn(s.taken + Pick(s.changes, IsNotBy(author)), (c: Change) => c !in changes);
   }
 
   lemma ApartHas(cs: seq<Change>, shift: int, start: int, end: int, you: string)
@@ -467,7 +462,7 @@ module Edits {
     var (plain, others) := (Edit(s, start, end, text, author, h), IsNotBy(author));
     var t := Type(s, start, end, text, author, h, told);
     if c !in t.changes {
-      PickIn(s.taken + Pick(s.changes, others), (d: Change) => !IsMadeIn(d, t.changes));
+      PickIn(s.taken + Pick(s.changes, others), (d: Change) => d !in t.changes);
       PickIn(s.changes, others);
     } else if IsFair(s, start, end, author, h, plain, told) {
       PickIn(told.changes, others);

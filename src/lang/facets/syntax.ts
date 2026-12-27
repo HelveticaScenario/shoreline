@@ -4,6 +4,7 @@ import {
     type ObjectExpression,
     type Property,
     type ShorelineNode,
+    type SourceSpan,
     type Statement,
 } from '../ast';
 import { isPatternTag, stringLiteral } from '../astLiterals';
@@ -103,29 +104,31 @@ export function skipTrivia(
     return i;
 }
 
+/** Whether every entry of an object is a value with a name. */
+export function hasNamedEntries(
+    node: ShorelineNode,
+): node is ObjectExpression & { properties: Property[] } {
+    return (
+        node.type === 'ObjectExpression' &&
+        node.properties.every(
+            (prop) =>
+                prop.type === 'Property' &&
+                !prop.method &&
+                prop.kind === 'init' &&
+                !!propertyKeyName(prop),
+        )
+    );
+}
+
+/** Whether every entry of an object is a value with a name of its own. */
 export function isSimpleObject(
     node: ShorelineNode,
 ): node is ObjectExpression & { properties: Property[] } {
-    if (node.type !== 'ObjectExpression') {
-        return false;
-    }
-    const seen = new Set<string>();
-    for (const prop of node.properties) {
-        if (
-            prop.type !== 'Property' ||
-            prop.computed ||
-            prop.method ||
-            prop.kind !== 'init'
-        ) {
-            return false;
-        }
-        const key = propertyKeyName(prop);
-        if (!key || seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-    }
-    return true;
+    return (
+        hasNamedEntries(node) &&
+        new Set(node.properties.map(propertyKeyName)).size ===
+            node.properties.length
+    );
 }
 
 export function propertyKeyName(prop: Property): string | null {
@@ -139,21 +142,24 @@ export function propertyKeyName(prop: Property): string | null {
     return lit ?? null;
 }
 
-export function isSimpleArray(node: ShorelineNode): node is ShorelineNode & {
-    type: 'ArrayExpression';
-    elements: (ShorelineNode | null)[];
-} {
-    if (node.type !== 'ArrayExpression') {
-        return false;
-    }
-    const arr = node as ShorelineNode & {
-        type: 'ArrayExpression';
-        elements: (ShorelineNode | null)[];
-    };
-    return arr.elements.every(
-        (el) => el !== null && el.type !== 'SpreadElement',
-    );
+/** Entries in brackets, with null for each that is not there before its comma. */
+export interface EntryList extends SourceSpan {
+    readonly elements: readonly (ShorelineNode | null)[];
 }
+
+export type ListNode = ShorelineNode &
+    EntryList & { readonly type: 'ArrayExpression' };
+
+/** Whether `node` is a list whose entries can be told by where they are. */
+export const isPlainList = (node: ShorelineNode): node is ListNode =>
+    node.type === 'ArrayExpression' &&
+    (node as ListNode).elements.every((el) => el?.type !== 'SpreadElement');
+
+/** Whether `node` is such a list, with every entry there. */
+export const isSimpleArray = (
+    node: ShorelineNode,
+): node is ListNode & { elements: ShorelineNode[] } =>
+    isPlainList(node) && !node.elements.includes(null);
 
 export function hasSpreadArg(args: readonly ShorelineNode[]): boolean {
     return args.some((a) => a.type === 'SpreadElement');

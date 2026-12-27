@@ -35,6 +35,10 @@ export interface DirtySlotFacet {
     readonly committedSpan: SourceSpan | null;
     /** For an item taken out of a list, what would join it to those left. */
     readonly joint?: ItemJoint;
+    /** For an entry of an options object that is new too, where that is. */
+    readonly options?: SourceSpan;
+    /** Whether it is an entry put in an object, or taken out of one. */
+    readonly isEntry?: boolean;
 }
 
 /** Splits a claim ID into its top-level slot ID and optional sub-slot facet key. */

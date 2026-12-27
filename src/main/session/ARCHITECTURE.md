@@ -67,7 +67,23 @@ What you type before a file's shared text has arrived is carried over to it
 (`src/renderer/session/yjsRebase.ts`).
 
 The editor uses a Yjs document outside a session too, so undo works the same
-alone and together: it takes back only your own edits.
+alone and together: it takes back only your own edits. Where someone else has
+changed the text since, `src/renderer/session/yjsUndoSteps.ts` works out from the
+document who wrote and deleted each character since the step, and leaves what
+`undone` in `src/lang/` says: their code stays, whole, with the braces and commas
+it needs, and what they deleted stays gone. Of what would break code, only the
+least waits: the word, the entry or the method, and the rest of the step is undone
+in its turn. It is undone along with the step before it, once that leaves code that
+can play. Code that was broken before the step comes back as it was where nobody
+else has written in its statement since. A step that has nothing left to take back
+is skipped. Redoing gives back just the text there was. Only the statements around
+what a step did are looked at, so undo is quick in a long patch too.
+
+Every edit goes into a document through `replaceInText` (`src/shared/yText.ts`),
+which puts it right after the character it was typed after, before anything others
+deleted there. If they undo that, it comes back on the side it was on. What is put
+in front of code, such as a comment mark, a call or the start of a word, goes right
+before that code.
 
 ## Whose edit is whose
 
@@ -94,15 +110,16 @@ is changed by someone else. Leaving the session does not end it.
 
 Someone is always halfway through a line, so shared text rarely parses as a
 whole. It stays as it was typed, and stops only the updates of whoever wrote it:
-an update is what plays with its sender's own changes made, so what anyone else
-has typed since is not in it, even in the same line.
+an update is what plays with its sender's own changes made, so no code that anyone
+else has typed since is in it, even in the same line. Only the braces around the
+sender's entries and the commas between them can be someone else's.
 
 ## An update
 
 Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
 
 1. **Compose.** Take the text as it was at the press, and from it all of the
-   sender's claims and nothing of anyone else's (`hostUpdate.ts`). The update is
+   sender's claims and no code of anyone else's (`hostUpdate.ts`). The update is
    refused if the sender's own edits are unfinished. If they need code someone
    else has not played, such as a new `const`, the sender is asked first. If
    they agree, that code plays as it was at the press, and its owner keeps

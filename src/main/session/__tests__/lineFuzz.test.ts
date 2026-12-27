@@ -1,6 +1,7 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { type State, type TextEdit, textOf } from '../changes/changes';
+import { type TextEdit, textOf } from '../changes/changes';
+import type { Tracked } from '../changes/items';
 import { Timeline } from '../changes/moments';
 import { compose } from '../changes/needs';
 import { keysOf, paramResolver } from './writtenEdits';
@@ -81,7 +82,7 @@ class Buffer {
         );
     }
 
-    private get state(): State {
+    private get state(): Tracked {
         return this.timeline.state;
     }
 

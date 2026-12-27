@@ -32,13 +32,16 @@ export {
     slotKeyOf,
     slotLabelOf,
     surePairOf,
+    surePairs,
 } from './pairing';
 export { sameProgram } from './sameProgram';
 export { diffEdits, type Hunk, hunksOf, layoutHunksOf } from './textDiff';
 export * from './sourceMap';
 export * from './astLiterals';
+export * from './misfits';
 export * from './moduleNames';
 export * from './nodeQueries';
+export * from './codePieces';
 export { oncePer } from './oncePer';
 export * from './quoteText';
 export * from './spans';

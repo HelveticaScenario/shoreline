@@ -3,6 +3,7 @@ import schemas from '@modular/core/schemas.json';
 import { describe, expect, it } from 'vitest';
 import {
     createFacetParamResolver,
+    diffSlot,
     diffSlotFacets,
     facetCovers,
     type FacetParamResolver,
@@ -30,6 +31,43 @@ function changesOf(
 }
 
 describe('semanticFacets', () => {
+    it('tells which entries of an object are still there, and moved', () => {
+        const [was, is] = [
+            "x: $saw('c', { fm: 1, pw: 2, sync: 3 })",
+            "x: $saw('c', { pw: 2, sync: 4, fm: 1, gate: 5 })",
+        ];
+        const { facets, shared } = diffSlot(was, is, 'track:x', 0, resolver);
+        const told = shared.map(({ committedSpan, isMoved, span }) => [
+            was.slice(committedSpan.start, committedSpan.end),
+            is.slice(span.start, span.end),
+            isMoved,
+        ]);
+        expect(told).toEqual([
+            ['pw: 2', 'pw: 2', false],
+            ['sync: 3', 'sync: 4', false],
+            ['fm: 1', 'fm: 1', true],
+        ]);
+        expect(
+            facets.map(({ facetKey, isEntry }) => [facetKey, isEntry]),
+        ).toEqual([
+            ['saw.sync', undefined],
+            ['saw.gate', true],
+        ]);
+    });
+
+    it('tells an entry that moved in a list on its own, or as one new order', () => {
+        const [was, is] = ['x: $mix([a, b, c])', 'x: $mix([b, c, a])'];
+        const labelsIn = (facets: ReturnType<typeof diffSlotFacets>) =>
+            facets.map(({ kind, label }) => [kind, label]);
+        expect(labelsIn(diffSlot(was, is, 'track:x').facets)).toEqual([
+            ['removed', 'mix item'],
+            ['added', 'mix item'],
+        ]);
+        expect(labelsIn(diffSlotFacets(was, is, 'track:x'))).toEqual([
+            ['modified', 'mix item order'],
+        ]);
+    });
+
     it('tells which facets a claim covers', () => {
         // Parent covers children
         expect(facetCovers('track:kick', 'track:kick::state')).toBe(true);
@@ -907,6 +945,38 @@ describe('every change is a facet', () => {
         expect(facetsOf('x: $mix([a, b, c])', 'x: $mix([b, c, d])')).toEqual([
             ['track:x::mix.0.-0', 'a', ''],
             ['track:x::mix.0.2', null, 'd'],
+        ]);
+    });
+
+    it.each([
+        ['x: $mix([, b, c])', [['track:x::mix.0.-0', 'a', '']]],
+        ['x: $mix([a, , c])', [['track:x::mix.0.-1', 'b', '']]],
+        [
+            'x: $mix([, , c])',
+            [
+                ['track:x::mix.0.-0', 'a', ''],
+                ['track:x::mix.0.-1', 'b', ''],
+            ],
+        ],
+        [
+            'x: $mix([a, , d])',
+            [
+                ['track:x::mix.0.-1', 'b', ''],
+                ['track:x::mix.0.2', 'c', 'd'],
+            ],
+        ],
+    ])(
+        'finds an element removed where only its comma is left: %s',
+        (to, changes) => {
+            expect(facetsOf('x: $mix([a, b, c])', to)).toEqual(changes);
+        },
+    );
+
+    it('tells a comma that nothing is before yet as an element that is added', () => {
+        expect(facetsOf('x: $mix([a, b])', 'x: $mix([a, d, , c])')).toEqual([
+            ['track:x::mix.0.1', 'b', 'd'],
+            ['track:x::mix.0.2', null, ','],
+            ['track:x::mix.0.3', null, 'c'],
         ]);
     });
 

@@ -2,7 +2,7 @@ import { isTrackStatement, type Statement, type TrackStatement } from '../ast';
 import { keepingLast } from '../keepingLast';
 import { parseShoreline } from '../parser';
 import { labelParts } from '../trackLabels';
-import { reportFacet, type DiffContext } from './context';
+import { reportFacet, type DiffContext, type SharedEntry } from './context';
 import { diffExpr, diffRoot } from './expressions';
 import type { DirtySlotFacet } from './ids';
 import { createFacetParamResolver, type FacetParamResolver } from './params';
@@ -103,31 +103,65 @@ function diffStatements(
     });
 }
 
-/** What of a slot's live source differs from its committed running source. */
-export function diffSlotFacets(
+/** Two texts of a slot, and where the live one starts in its document. */
+type SlotTexts = [
     committedSource: string,
     liveSource: string,
     slotId: string,
-    liveOffset = 0,
-    paramsOf: FacetParamResolver = createFacetParamResolver(),
-): readonly DirtySlotFacet[] {
-    if (committedSource === liveSource) {
-        return [];
-    }
+    liveOffset?: number,
+    paramsOf?: FacetParamResolver,
+];
+
+/** What differs in a slot, and the entries of objects there that both have. */
+interface SlotDiff {
+    readonly facets: readonly DirtySlotFacet[];
+    readonly shared: readonly SharedEntry[];
+}
+
+function diffTexts(
+    tellsMoves: boolean,
+    ...[
+        committedSource,
+        liveSource,
+        slotId,
+        liveOffset = 0,
+        paramsOf = createFacetParamResolver(),
+    ]: SlotTexts
+): SlotDiff {
     const ctx: DiffContext = {
         committedSource,
         diffExpr: (cNode, lNode, prefix, label) =>
             diffExpr(cNode, lNode, prefix, label, ctx),
         facets: [],
+        shared: [],
         liveOffset,
         liveSource,
         paramsOf,
         slotId,
+        tellsMoves,
     };
-    diffStatements(
-        parseSingleStatement(committedSource),
-        parseSingleStatement(liveSource),
-        ctx,
-    );
-    return ctx.facets;
+    if (committedSource !== liveSource) {
+        diffStatements(
+            parseSingleStatement(committedSource),
+            parseSingleStatement(liveSource),
+            ctx,
+        );
+    }
+    return ctx;
 }
+
+/**
+ * What of a slot's live source differs from its committed running source. A list
+ * that is only in another order is one facet.
+ */
+export const diffSlotFacets = (
+    ...texts: SlotTexts
+): readonly DirtySlotFacet[] => diffTexts(false, ...texts).facets;
+
+/**
+ * What of a slot's live source differs from its committed running source, with
+ * each entry that moved in a list told on its own, and the entries that both
+ * have of the objects where something does.
+ */
+export const diffSlot = (...texts: SlotTexts): SlotDiff =>
+    diffTexts(true, ...texts);

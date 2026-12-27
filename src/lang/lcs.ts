@@ -3,6 +3,9 @@ import type { SourceSpan } from './ast';
 /** Whether elements `i` and `j` of two sequences match. */
 type Matches = (i: number, j: number) => boolean;
 
+/** How well elements `i` and `j` of two sequences match: 0 if they do not. */
+type Matching = (i: number, j: number) => number;
+
 /** Elements `ci` and `li` of two sequences that match. */
 interface Pair {
     ci: number;
@@ -19,7 +22,11 @@ const MOST_DIFFERENCES = 2_000;
  * where `eq(i, j)` says whether their elements `i` and `j` match, as matched
  * `(ci, li)` index pairs in ascending order.
  */
-export function lcsPairs(m: number, n: number, eq: Matches): Pair[] {
+export const lcsPairs = (m: number, n: number, eq: Matches): Pair[] =>
+    bestPairs(m, n, (i, j) => Number(eq(i, j)));
+
+/** The common subsequence that matches best in all, as `lcsPairs` gives one. */
+export function bestPairs(m: number, n: number, matching: Matching): Pair[] {
     const dp: Int32Array[] = Array.from(
         { length: m + 1 },
         () => new Int32Array(n + 1),
@@ -28,16 +35,20 @@ export function lcsPairs(m: number, n: number, eq: Matches): Pair[] {
         const row = dp[i];
         const nextRow = dp[i + 1];
         for (let j = n - 1; j >= 0; j--) {
-            row[j] = eq(i, j)
-                ? nextRow[j + 1] + 1
-                : Math.max(nextRow[j], row[j + 1]);
+            const match = matching(i, j);
+            row[j] = Math.max(
+                nextRow[j],
+                row[j + 1],
+                match && nextRow[j + 1] + match,
+            );
         }
     }
     const pairs: Pair[] = [];
     let i = 0;
     let j = 0;
     while (i < m && j < n) {
-        if (eq(i, j)) {
+        const match = matching(i, j);
+        if (match && dp[i][j] === dp[i + 1][j + 1] + match) {
             pairs.push({ ci: i, li: j });
             i += 1;
             j += 1;

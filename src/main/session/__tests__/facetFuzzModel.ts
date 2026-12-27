@@ -88,6 +88,8 @@ export interface TrackModel {
     liveOrder: string[];
     /** The modules last retyped in another order, which are one edit. */
     swapped: readonly string[];
+    /** The last module that was broken, and who fixed it, until something plays. */
+    fixed: { by: string; mod: string } | null;
     broken: {
         mod: string;
         style: 'unclosed' | 'dangling';
@@ -108,11 +110,28 @@ export interface TrackModel {
     } | null;
 }
 
+/** What somebody typed in a unit since anyone else did, as one edit. */
+interface Typed {
+    by: string;
+    /** Values that it had before, and who held those. */
+    from: { holder: string | null; value: string | null }[];
+    /** Whether they turned it too, so that only all as it was gives it back. */
+    isTurned: boolean;
+    /** What somebody else had typed there until then. */
+    before?: Typed;
+}
+
 export interface Model {
     constVal: Pair<string>;
     tracks: TrackModel[];
     /** The last editor of each dirty unit, who may have left. */
     owners: Map<string, string>;
+    /** What the last to type in each unit goes on from, until something plays. */
+    typed: Map<string, Typed>;
+    /** Who was the last to edit anything, and how often that has changed. */
+    editor: { peer: string | null; turns: number };
+    /** Who held each unit before each edit, by the text, until something plays. */
+    moments: Map<string, Map<string, string | null>>;
     connected: Set<string>;
     /** Bumped on every live change of a unit, so an undo only reverts its own edit. */
     versions: Map<string, number>;
@@ -121,6 +140,8 @@ export interface Model {
 export function createModel(): Model {
     return {
         connected: new Set(PEERS),
+        editor: { peer: null, turns: 0 },
+        moments: new Map(),
         constVal: { committed: CONST_POOL[0], live: CONST_POOL[0] },
         owners: new Map(),
         tracks: TRACK_SPECS.map((spec) => ({
@@ -134,11 +155,13 @@ export function createModel(): Model {
                 ]),
             ),
             bareBy: null,
+            fixed: null,
             prefix: { committed: '', live: '' },
             spec,
             src: { committed: spec.srcPool[0], live: spec.srcPool[0] },
             swapped: [],
         })),
+        typed: new Map(),
         versions: new Map(),
     };
 }
@@ -301,6 +324,8 @@ export function holding(model: Model, key: string) {
     return {
         holder: isOwnEdit ? (model.owners.get(key) ?? null) : null,
         played: t ? unitValue(t, key, 'committed') : model.constVal.committed,
+        typed: model.typed.get(key),
+        value: t ? unitValue(t, key) : model.constVal.live,
     };
 }
 
@@ -309,9 +334,11 @@ export function holding(model: Model, key: string) {
  * when the track broke keeps its owner from then; the rest, and one typed
  * again, go to whoever edited them last.
  */
-export function settleFixedTrack(model: Model, t: TrackModel): void {
-    const { before } = t.broken!;
-    t.broken = null;
+export function settleFixedTrack(
+    model: Model,
+    t: TrackModel,
+    { before }: NonNullable<TrackModel['broken']>,
+): void {
     for (const u of dirtyUnits(model)) {
         const then = before.get(u.key);
         if (
@@ -322,8 +349,18 @@ export function settleFixedTrack(model: Model, t: TrackModel): void {
         ) {
             model.owners.set(u.key, then.owner);
         }
+        // So is one that whoever fixed it goes on typing until it is that.
+        if (then && !then.isDeleted) {
+            model.typed
+                .get(u.key)
+                ?.from.push({ holder: then.owner, value: then.value });
+        }
     }
 }
+
+/** What a module's value reads as, with what is broken in it. */
+export const typedValue = (t: TrackModel, name: string) =>
+    `${t.mods.get(name)!.live}${t.broken?.mod === name ? ` ${t.broken.style}` : ''}`;
 
 /** The track whose syntax error `peer`'s own edit made, if any. */
 export function brokenBy(model: Model, peer: string): TrackModel | null {
@@ -352,31 +389,107 @@ export function brokenTrackNames(model: Model): Set<string> {
     );
 }
 
+/** A unit, and all that it is one edit with. */
+function together(model: Model, key: string): string[] {
+    const orders = model.tracks
+        .filter(isReordered)
+        .map((t) => [
+            unitKey.order(t),
+            ...t.swapped.map((name) => unitKey.mod(t, name)),
+        ]);
+    return orders.find((order) => order.includes(key)) ?? [key];
+}
+
 /** Records `peer` as the editor of a unit, and of all it is one edit with. */
 export function touch(model: Model, key: string, peer: string): void {
     model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
-    model.owners.set(key, peer);
-    for (const t of model.tracks) {
-        const order = [
-            unitKey.order(t),
-            ...t.swapped.map((name) => unitKey.mod(t, name)),
-        ];
-        if (isReordered(t) && order.includes(key)) {
-            for (const each of order) {
-                model.owners.set(each, peer);
-            }
+    model.typed.delete(key);
+    for (const each of together(model, key)) {
+        model.owners.set(each, peer);
+    }
+}
+
+/** What `peer` typed in a unit since anyone else did, or starts to type there. */
+function typedBy(
+    model: Model,
+    key: string,
+    peer: string,
+    value: () => string | null,
+): Typed {
+    const units = [...model.owners.keys()];
+    const holders = new Map(units.map((each) => [each, holderOf(model, each)]));
+    model.moments.set(allOf(model, peer), holders);
+    const last = model.typed.get(key);
+    if (last?.by === peer) {
+        return last;
+    }
+    const from = [{ holder: holderOf(model, key), value: value() }];
+    return { before: last, by: peer, from, isTurned: false };
+}
+
+/** Who holds an edit to a unit, or null if there is none. */
+function holderOf(model: Model, key: string): string | null {
+    const isHeld =
+        together(model, key).length > 1 ||
+        dirtyUnits(model).some((unit) => unit.key === key);
+    return isHeld ? (model.owners.get(key) ?? null) : null;
+}
+
+/** The whole text, and how often others than `peer` had begun to edit it. */
+function allOf(model: Model, peer: string): string {
+    const { editor } = model;
+    const turns = editor.turns + (editor.peer === peer ? 0 : 1);
+    return `${turns} ${print(model, 'live')}`;
+}
+
+/** Records that `peer` edits something. */
+export function edits(model: Model, peer: string): void {
+    const { editor } = model;
+    editor.turns += editor.peer === peer ? 0 : 1;
+    editor.peer = peer;
+}
+
+/**
+ * Records that `peer` typed in a unit, which `write` does. What they go on
+ * typing there is one edit, so once it has the value that it had before they
+ * began, whoever held that holds it still.
+ */
+export function touchByTyping(
+    model: Model,
+    key: string,
+    peer: string,
+    value: () => string | null,
+    write: () => void,
+): void {
+    const typed = typedBy(model, key, peer, value);
+    write();
+    touch(model, key, peer);
+    model.typed.set(key, typed);
+    const holder = typed.isTurned
+        ? model.moments.get(allOf(model, peer))?.get(key)
+        : typed.from.find(({ value: was }) => was === value())?.holder;
+    if (holder) {
+        for (const each of together(model, key)) {
+            model.owners.set(each, holder);
         }
+    }
+    const { before, from, isTurned } = typed;
+    if (before && !isTurned && from[0].value === value()) {
+        // They typed nothing, so whoever did before them goes on from that.
+        model.typed.set(key, before);
     }
 }
 
 /**
  * Records that a control `peer` moved wrote a unit, which `write` does. It stays
- * with whoever holds it, and is an edit of `peer`'s only where nobody does.
+ * with whoever holds it, also once `peer` has all as it was before, unless it
+ * was what plays meanwhile. It is an edit of `peer`'s only where nobody does.
  */
 export function touchByControl(
     model: Model,
     key: string,
     peer: string,
+    value: () => string | null,
     write: () => void,
 ): void {
     const isHeld =
@@ -386,9 +499,17 @@ export function touchByControl(
                 (name) => isSwapped(t, name) && unitKey.mod(t, name) === key,
             ),
         );
+    const typed = typedBy(model, key, peer, value);
     write();
     if (isHeld) {
         model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
+        model.typed.set(key, { ...typed, isTurned: true });
+        if (holderOf(model, key) === null) {
+            // Nobody holds what plays, so nobody is given it back.
+            for (const holders of model.moments.values()) {
+                holders.set(key, null);
+            }
+        }
     } else {
         touch(model, key, peer);
     }
@@ -450,6 +571,13 @@ export function commitRun(model: Model, peer: string): void {
         }
     }
     leave();
+    if (selected.length > 0) {
+        model.moments.clear();
+        model.typed.clear();
+    }
+    for (const t of model.tracks) {
+        t.fixed = null;
+    }
 }
 
 export interface Segment {

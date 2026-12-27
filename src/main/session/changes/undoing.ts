@@ -12,7 +12,7 @@ import {
 import type { Written } from './backlog';
 import { habitsIn, placesBeside } from './placing';
 import { givenBack } from './returning';
-import { give, swap, withoutNone } from './telling';
+import { give, isOpenTo, swap, withoutNone } from './telling';
 import { isSameCode } from './patches';
 import { placesOf } from './places';
 import { habitsOf, tidy } from './typing';
@@ -46,7 +46,10 @@ export function undoIn(
         return now;
     };
     const undone = type(state, made, author, habits, (plain) =>
-        withoutNone(giveBack(tidy(giveBack(plain), made, paramResolver))),
+        withoutNone(
+            giveBack(tidy(giveBack(plain), made, paramResolver)),
+            isOpenTo(state, made),
+        ),
     );
     return undone.changes
         .filter((each) => each.owner === author && !has(state.changes, each))

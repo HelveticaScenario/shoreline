@@ -1,5 +1,6 @@
 import type { SourceEdit } from '@shoreline/lang';
 import { normalizeLf } from '../../shared/sessionPaths';
+import { replaceInText } from '../../shared/yText';
 import { rangeOfSpan } from '../components/monaco/positions';
 import { CONTROL_ORIGIN, type RendererDocEntry } from './yjsDocEntry';
 import {
@@ -49,11 +50,12 @@ function landRegions(
         for (const r of [...landing].reverse()) {
             const diff = textDiff(docText.slice(r.docStart, r.docEnd), r.text);
             if (diff) {
-                entry.text.delete(
+                replaceInText(
+                    entry.text,
                     r.docStart + diff.start,
                     diff.end - diff.start,
+                    diff.text,
                 );
-                entry.text.insert(r.docStart + diff.start, diff.text);
             }
         }
     }, CONTROL_ORIGIN);

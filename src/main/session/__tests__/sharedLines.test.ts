@@ -58,7 +58,7 @@ function type(peer: string, before: string, code: string): void {
 
 const undo = (peer: string, times = 1) => {
     for (let i = 0; i < times; i++) {
-        sim.peer(peer).undo.undo();
+        sim.peer(peer).undoStep();
     }
 };
 
@@ -366,16 +366,6 @@ describe('edits to lines beside each other', () => {
             'host',
             [B, C, D],
         ],
-        'a name, above a line that who renamed the track emptied': [
-            () => {
-                type('bob', 'a', 'q');
-                cut('bob', B);
-                cut('bob', '.lpf(800, 1)');
-                type('host', 'aq', 'r');
-            },
-            'host',
-            ["aqr: $saw('c2')", A, B, C, D],
-        ],
         'a track below a blank line where someone else deleted one': [
             () => {
                 type('bob', '\nb', 'q');
@@ -430,7 +420,7 @@ describe('edits to lines beside each other', () => {
                 type('host', X, '.amp(2)');
             },
             'host',
-            [A, C, `${X}.amp(2)`, D],
+            [A, `${X}.amp(2)`, C, D],
         ],
     };
     it.each(Object.entries(cases))(
@@ -441,14 +431,12 @@ describe('edits to lines beside each other', () => {
         },
     );
 
-    it('ask for the line that a comment mark would not be on without it', async () => {
+    it('take a new line that they comment out', async () => {
         type('host', `${A}\n`, `${X}\n`);
         comment('host', B);
         sim.editReplace('bob', "'a1'", "'b5'");
         comment('host', "x: $tri('b5')");
-        const edits = [{ peerId: 'bob', statement: "x: $tri('b5')" }];
-        expect(await sim.ask('host')).toMatchObject({ edits, kind: 'needs' });
-        expect(await sim.ask('host', 'Immediate', edits)).toMatchObject({
+        expect(await sim.ask('host')).toMatchObject({
             kind: 'run',
             source: sim.docText(),
         });

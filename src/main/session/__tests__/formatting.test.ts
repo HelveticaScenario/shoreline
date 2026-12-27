@@ -235,6 +235,23 @@ describe('formatting', () => {
         },
     );
 
+    it('beside a line that someone emptied leaves it theirs when a track is added', async () => {
+        const { edit, format, run, text, type } = await session(
+            "a: $saw('c2')",
+            '',
+            "b: $sine('e3')",
+            '',
+            'c: $noise()',
+            '',
+        );
+        type(BEN, 'c: $noise()', '');
+        await format(ANA);
+        const end = text().indexOf("'e3')") + "'e3')".length;
+        edit(ANA, PATH, (doc) => doc.insert(end, "\nt: $tri('a1')"));
+        expect(await run(ANA)).toContain('c: $noise()');
+        expect(await run(BEN)).not.toContain('$noise');
+    });
+
     it('before a control moves leaves nothing of it with who moved it', async () => {
         const { format, hold, host, land, owners, run, text, type } =
             await session('a: $saw("c2").lpf($slider("x",1,0,5))');

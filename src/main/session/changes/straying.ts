@@ -1,21 +1,29 @@
 import {
-    pairSlots,
-    surePairOf,
+    offsetAfter,
     type PatchSlotNode,
     type SourceSpan,
 } from '@shoreline/lang';
-import { type Change, type State, textOf, updateOf } from './changes';
+import { type Change, textOf } from './changes';
+import { wasOf } from './halves';
+import type { Tracked } from './items';
+import { mend } from './marks';
 import { type Patch, readPatch } from './patches';
 import { isSeparator } from './telling';
 
 /** The statement or comment that a piece of code is in, unless it is broken. */
 type Home = PatchSlotNode | SourceSpan | null;
 
+const isComment = (home: Home) => home !== null && !('span' in home);
+
 /** Code of an update, with where it is there and in the texts that have it. */
 interface Piece {
     readonly home: Home;
+    /** Whether it is a comment, or part of one that was written with its words. */
+    readonly isRemark: boolean;
     readonly played: Home;
     readonly live: Home;
+    /** Whether it is new and in a comment, and in none in what everyone sees. */
+    readonly isMuted: boolean;
 }
 
 /** Tells the home of each place of a text, asked for in order. */
@@ -49,26 +57,20 @@ function homesIn(
     };
 }
 
-/** The live text's homes, where a statement is the one that plays of it. */
-function liveHomes(state: State): (slot: PatchSlotNode) => PatchSlotNode {
-    const live = readPatch(textOf(state)).tree.slots;
-    const played = readPatch(state.playing).tree.slots;
-    const was = pairSlots(live, played);
-    // A home is asked for at each place of a statement, and pairing is slow.
-    const homes = new Map(
-        live.map((slot) => [
-            slot,
-            was.get(slot) ?? surePairOf(played, live, slot) ?? slot,
-        ]),
-    );
-    return (slot) => homes.get(slot)!;
-}
-
 /** The code of the update that `picked` make, in order. */
-function piecesOf(state: State, picked: (change: Change) => boolean): Piece[] {
+function piecesOf(state: Tracked, picked: ReadonlySet<Change>): Piece[] {
     const { changes, playing } = state;
-    const homeIn = homesIn(readPatch(updateOf(state, picked)));
-    const homeInLive = homesIn(readPatch(textOf(state)), liveHomes(state));
+    const { edits, source } = mend(state, picked);
+    const homeOf = homesIn(readPatch(source));
+    // A comma that the update does not have is nowhere in it.
+    const homeIn = (at: number): Home => {
+        const place = offsetAfter(edits, at);
+        return place === null ? null : homeOf(place);
+    };
+    const homeInLive = homesIn(
+        readPatch(textOf(state)),
+        (slot) => wasOf(state).get(slot) ?? slot,
+    );
     const homeInPlayed = homesIn(readPatch(playing));
     const pieces: Piece[] = [];
     let at = 0;
@@ -80,15 +82,26 @@ function piecesOf(state: State, picked: (change: Change) => boolean): Piece[] {
         from: number | null,
     ) => {
         const length = isPicked ? text.length : 0;
+        const hasRemark = from === null && /\/[/*]\s*\w/.test(text);
         for (let i = 0; i < length; i++) {
             const last = pieces.at(-1);
+            const home = homeIn(at + i);
+            const live = isLive ? homeInLive(liveAt + i) : null;
             const piece = {
-                home: homeIn(at + i),
-                live: isLive ? homeInLive(liveAt + i) : null,
+                home,
+                isMuted:
+                    from === null &&
+                    isComment(home) &&
+                    live !== null &&
+                    !isComment(live),
+                isRemark: hasRemark && isComment(home) && isComment(live),
+                live,
                 played: from === null ? null : homeInPlayed(from + i),
             };
             const isSame =
                 last?.home === piece.home &&
+                last.isMuted === piece.isMuted &&
+                last.isRemark === piece.isRemark &&
                 last.live === piece.live &&
                 last.played === piece.played;
             if (!isSeparator(text[i]) && !isSame) {
@@ -101,7 +114,7 @@ function piecesOf(state: State, picked: (change: Change) => boolean): Piece[] {
     let last = 0;
     for (const change of changes) {
         const { from, text, to } = change;
-        const isPicked = picked(change);
+        const isPicked = picked.has(change);
         add(playing.slice(last, from), true, true, last);
         add(playing.slice(from, to), !isPicked, false, from);
         add(text, isPicked, true, null);
@@ -139,12 +152,12 @@ function areTogether(pieces: readonly Piece[]): boolean {
  * together neither in what plays nor in the text everyone sees: someone else's
  * change, which the update leaves out, keeps it apart.
  */
-export function straysIn(
-    state: State,
-    picked: (change: Change) => boolean,
-): number {
+export function straysIn(state: Tracked, picked: ReadonlySet<Change>): number {
     const places = Map.groupBy(piecesOf(state, picked), ({ home }) => home);
     return [...places].filter(
-        ([home, pieces]) => home !== null && !areTogether(pieces),
+        ([home, pieces]) =>
+            home !== null &&
+            (pieces.some(({ isMuted }) => isMuted) ||
+                !areTogether(pieces.filter(({ isRemark }) => !isRemark))),
     ).length;
 }

@@ -178,6 +178,24 @@ const moduleParams = oncePer(
         ),
 );
 
+/** The names of a parameter that takes the options of a call. */
+const OPTIONS: ReadonlySet<string> = new Set([
+    'config',
+    'options',
+    'opts',
+    'params',
+]);
+
+/** What cannot be called without one of its options. */
+const NEEDS_OPTIONS: ReadonlySet<string> = new Set(['midiCC']);
+
+/** Whether the parameter at `index` takes options, in any order. */
+export const takesOptions = (params: ParamNames, index: number): boolean =>
+    OPTIONS.has(params[index]);
+
+/** Whether the function or method `name` can do without any of its options. */
+export const canLeaveOut = (name: string): boolean => !NEEDS_OPTIONS.has(name);
+
 const own = (params: ParamTable, name: string) =>
     Object.hasOwn(params, name) ? params[name] : undefined;
 

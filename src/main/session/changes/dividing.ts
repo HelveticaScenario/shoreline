@@ -1,13 +1,17 @@
 import { type Hunk, hunksOf, type SourceSpan } from '@shoreline/lang';
+import { cut, seamsOf } from './cutting';
 import type { Patch } from './patches';
-import { isSeparator } from './telling';
+import { isRenamed } from './renaming';
 import type { Unit, Units } from './units';
+import {
+    besideGone,
+    commentApart,
+    entriesApart,
+    statementsApart,
+} from './unmixing';
 
-/** Where one piece of code ends and the next one starts. */
-interface Seam {
-    readonly end: number;
-    readonly start: number;
-}
+/** Where code is, and where it plays. */
+type Place = Pick<Unit, 'now' | 'played'>;
 
 /** How far changes can go before they meet others. */
 export interface Limits {
@@ -18,32 +22,8 @@ export interface Limits {
 interface Divider {
     /** A change told as one for each thing that differs in it. */
     readonly divide: (whole: Hunk, least: number) => Hunk[];
-    /** Changes with the statements they delete apart from those they add. */
+    /** Changes with the statements and entries they delete apart from those they add. */
     readonly unmix: (hunks: readonly Hunk[], limits: Limits) => Hunk[];
-}
-
-/** Where a statement, or a new module or param, meets the code before it. */
-function seamsOf({ source, tree }: Patch, units: readonly Unit[]): Seam[] {
-    const comments = tree.parsed.comments.filter(({ start }, i, all) =>
-        tree.slots.some(
-            ({ span }) =>
-                span.end <= start && (all[i - 1]?.start ?? 0) <= span.start,
-        ),
-    );
-    const parts = units.flatMap(({ now, played }) =>
-        now && !played ? [now.start] : [],
-    );
-    return [
-        ...tree.slots.slice(1).map(({ span }, i) => ({
-            end: endOf(source, tree.slots[i].span.end),
-            start: span.start,
-        })),
-        ...comments.map(({ start }) => ({ end: endOf(source, start), start })),
-        ...parts.map((start) => ({
-            end: source.slice(0, start).replace(/[\s,]+$/, '').length,
-            start,
-        })),
-    ];
 }
 
 /** How much of the start and the end of two lines is the same. */
@@ -58,72 +38,6 @@ function alike(one: string, other: string): number {
         last++;
     }
     return first + last;
-}
-
-/** Where the code before `at` ends, less the space after it. */
-const endOf = (source: string, at: number) =>
-    source.slice(0, at).trimEnd().length;
-
-/**
- * New code cut at the seams in it. The space or comma between two pieces goes
- * with the one it was written with: the later one if the code starts with one,
- * unless it is whole lines written above a line. Blank lines around it are a piece of
- * their own, for whoever writes on them.
- */
-function cut(
-    playing: string,
-    hunk: Hunk,
-    seams: readonly Seam[],
-    source: string,
-): Hunk[] {
-    const { a, b, from, to } = hunk;
-    const text = source.slice(a, b);
-    const was = playing.slice(from, to);
-    const isAtLine = from === to && /^$|\n$/.test(playing.slice(0, from));
-    const isLines = isAtLine && /\n$/.test(text);
-    const isApartFirst = !isLines && /^[\s,]/.test(text);
-    // Lines written below a line start with the break after it.
-    const isAtEnd = !/\n$/.test(text) && /^(\n|$)/.test(playing.slice(to));
-    // A line added where code was deleted is not what replaced that code.
-    const isLineFirst = from < to && /^[ \t]*\n/.test(text);
-    const places = seams
-        .filter(({ start }) => a < start && start < b)
-        .map(({ end, start }) =>
-            isApartFirst ||
-            (isAtEnd && source.slice(Math.max(a, end), start).includes('\n'))
-                ? Math.max(a, end)
-                : start,
-        )
-        .filter((at) => isLineFirst || !isSeparator(source.slice(a, at)));
-    const isBlank = text.trim() === '';
-    const above = isLines ? /^\s*\n/ : /^\s*\n(?=[ \t]*\n)/;
-    // Where lines end in a break of their own, blank ones come after that.
-    const isEnded = isLines || was.endsWith('\n');
-    const below = isEnded ? /(?<=\n)\s*\n$/ : /\n\s*$/;
-    const lead = isBlank ? '' : (above.exec(text)?.[0] ?? '');
-    const tail = isBlank ? '' : (below.exec(text)?.[0] ?? '');
-    // What comes before a line and what is added to the line are two things.
-    const isOnLine = isAtLine && /^.*\S/.test(playing.slice(to));
-    const lines = isOnLine
-        ? (/^[^]*\S[^]*\n(?=.*\S.*$)/.exec(text)?.[0] ?? '')
-        : '';
-    const cuts = [
-        ...new Set([
-            ...places,
-            ...(lines ? [a + lines.length] : []),
-            // Those that play already were not added.
-            ...(was.startsWith(lead) ? [] : [a + lead.length]),
-            ...(tail === '' || was.endsWith(isEnded ? `\n${tail}` : tail)
-                ? []
-                : [b - tail.length]),
-        ]),
-    ].sort((x, y) => x - y);
-    return [...cuts, b].map((end, i) => ({
-        a: i === 0 ? a : cuts[i - 1],
-        b: end,
-        from: i === 0 ? from : to,
-        to,
-    }));
 }
 
 /** Code before or after punctuation that plays already, as only that code. */
@@ -141,6 +55,32 @@ export function plainly(hunk: Hunk, playing: string, source: string): Hunk {
           : hunk;
 }
 
+/** A change as what it does to each of `kept`, and to what is between them. */
+function splitBy(kept: readonly Hunk[], whole: Hunk): Hunk[] {
+    const pieces: Hunk[] = [];
+    let { a, from } = whole;
+    for (const each of kept) {
+        const part = {
+            a: Math.max(a, each.a),
+            b: Math.min(whole.b, each.b),
+            from: Math.max(from, each.from),
+            to: Math.min(whole.to, each.to),
+        };
+        const hasNone = part.a === part.b;
+        const hadNone = part.from === part.to;
+        // One that is moved is all new in one change and all gone in another.
+        const isNew = part.a === each.a && part.b === each.b && hadNone;
+        const isGone =
+            part.from === each.from && part.to === each.to && hasNone;
+        if (part.a <= part.b && part.from <= part.to && !isNew && !isGone) {
+            pieces.push({ a, b: part.a, from, to: part.from }, part);
+            a = part.b;
+            from = part.to;
+        }
+    }
+    return [...pieces, { ...whole, a, from }];
+}
+
 /**
  * A change divided into what differs in it: statement by statement, and each by
  * line and token, with every new statement and module apart. `least` is where
@@ -149,31 +89,79 @@ export function plainly(hunk: Hunk, playing: string, source: string): Hunk {
 export function dividerOf(
     playing: string,
     now: Patch,
-    { added, addedComments, gone, goneComments, kept, units }: Units,
+    {
+        added,
+        addedComments,
+        gone,
+        goneComments,
+        kept,
+        keptEntries,
+        respaced,
+        units,
+    }: Units,
 ): Divider {
     const { source } = now;
-    const seams = seamsOf(now, units);
+    // One that plays elsewhere is not new here, and is an entry all the same.
+    const seams = [
+        ...seamsOf(now, units),
+        ...keptEntries.map(({ a }) => ({
+            end: source.slice(0, a).replace(/[\s,]+$/, '').length,
+            start: a,
+        })),
+    ];
     const news = seams.filter(({ start }) =>
         units.some((unit) => unit.now?.start === start && !unit.played),
     );
+    const goneEntries = units.flatMap(({ isEntry, now: is, played }) =>
+        isEntry && played && !is ? [played] : [],
+    );
     const isIn = (spans: readonly SourceSpan[], from: number, to: number) =>
         spans.some(({ end, start }) => from <= start && end <= to);
+    // What is gone from statements that are still there, as a method is.
+    const goneParts = units.flatMap(({ now: is, played }) =>
+        played && !is && !isIn(gone, played.start, played.end) ? [played] : [],
+    );
     const isMixed = (
         { a, b, from, to }: Hunk,
         ofNow: readonly SourceSpan[],
         ofPlaying: readonly SourceSpan[],
     ) => isIn(ofNow, a, b) && isIn(ofPlaying, from, to);
+    // An entry that was put past what someone else wrote is a new one there.
+    const hasMixedEntries = ({ a, b, from, to }: Hunk) => {
+        const isNow = ({ now: is }: Place) => is !== null && isIn([is], a, b);
+        const wasIn = ({ played }: Place) =>
+            played !== null && isIn([played], from, to);
+        const ofEither = [
+            ...units.filter(
+                ({ isEntry, now: is, played }) => isEntry || (is && played),
+            ),
+            ...keptEntries.map(
+                ({ a: start, b: end, from: was, to: until }) => ({
+                    now: { end, start },
+                    played: { end: until, start: was },
+                }),
+            ),
+        ];
+        return (
+            ofEither.some((unit) => isNow(unit) && !wasIn(unit)) &&
+            ofEither.some((unit) => wasIn(unit) && !isNow(unit))
+        );
+    };
     // A comment has nothing in common with a statement.
     const isComment = (hunk: Hunk) =>
         isMixed(hunk, addedComments, gone) ||
         isMixed(hunk, added, goneComments);
-    // What broken code was before cannot be told, so it stays one change.
+    // What broken code was before cannot be told, so it stays one change, and a
+    // new entry has nothing in common with one that is gone.
     const told = (whole: Hunk): Hunk[] =>
         now.broken.some(
             ({ end, start }) => start <= whole.b && whole.a <= end,
-        ) || isComment(whole)
+        ) ||
+        isComment(whole) ||
+        hasMixedEntries(whole)
             ? [whole]
-            : hunksOf(playing, whole, source);
+            : (commentApart(playing, source, whole, now.tree.parsed.comments) ??
+              hunksOf(playing, whole, source));
     // What is new goes after the code that plays, so what plays after all of it
     // is left out.
     const upToNew = (whole: Hunk): Hunk => {
@@ -217,27 +205,41 @@ export function dividerOf(
         playing[each.from] === '\n'
             ? { ...each, a: each.a + 1, from: each.from + 1 }
             : each;
-    // Lines written above the line that code was replaced in, or below it.
+    // Lines written above the line that code was replaced in, or below it: that
+    // is the one that is mostly as it was, or else the last.
     const above = (each: Hunk): Hunk[] => {
         const isOnLine =
             each.from < each.to &&
             /(^|\n)$/.test(playing.slice(0, each.from)) &&
             !playing.slice(each.from, each.to).includes('\n');
-        const at = source.lastIndexOf('\n', each.b - 1) + 1;
-        const isBelow =
-            source[each.a] === '\n' && /^(\n|$)/.test(playing.slice(each.to));
+        const isToEnd = /^(\n|$)/.test(playing.slice(each.to));
+        const isBelow = source[each.a] === '\n' && isToEnd;
         if (isOnLine && isBelow) {
             return [
                 { ...each, b: each.a },
                 { ...each, from: each.to },
             ];
         }
-        return isOnLine && each.a < at
-            ? [
-                  { ...each, b: at, to: each.from },
-                  { ...each, a: at },
-              ]
-            : [each];
+        const lines = source.slice(each.a, each.b).split('\n');
+        if (!isOnLine || lines.length < 2) {
+            return [each];
+        }
+        const was = playing.slice(each.from, each.to);
+        const likeness = lines.map((line) => alike(line, was));
+        const most = Math.max(...likeness);
+        const k =
+            isToEnd && most > was.length / 2
+                ? likeness.lastIndexOf(most)
+                : lines.length - 1;
+        const at = lines
+            .slice(0, k)
+            .reduce((sum, { length }) => sum + length + 1, each.a);
+        const end = at + lines[k].length;
+        return [
+            { ...each, b: at, to: each.from },
+            { ...each, a: at, b: end },
+            { ...each, a: end, from: each.to },
+        ].filter((part) => part.a < part.b || part.from < part.to);
     };
     // One line where several were is the one most like it. The others are gone,
     // the last of them with their code only where each left a blank line.
@@ -283,26 +285,8 @@ export function dividerOf(
             { a: b - last, b, from: to, to },
         ].filter((part) => part.a < part.b || part.from < part.to);
     };
-    const divide = (whole: Hunk, least: number) => {
-        const pieces: Hunk[] = [];
-        let { a, from } = whole;
-        for (const each of kept) {
-            const statement = {
-                a: Math.max(a, each.a),
-                b: Math.min(whole.b, each.b),
-                from: Math.max(from, each.from),
-                to: Math.min(whole.to, each.to),
-            };
-            if (statement.a <= statement.b && statement.from <= statement.to) {
-                pieces.push(
-                    { a, b: statement.a, from, to: statement.from },
-                    statement,
-                );
-                a = statement.b;
-                from = statement.to;
-            }
-        }
-        return [...pieces, { ...whole, a, from }]
+    const partsOf = (whole: Hunk, least: number): Hunk[] =>
+        splitBy(keptEntries, whole)
             .map((each) => plainly(lowered(each), playing, source))
             .filter((each) => each.a < each.b || each.from < each.to)
             .flatMap(lined)
@@ -310,21 +294,87 @@ export function dividerOf(
             .flatMap(nearest)
             .map((each, i, all) => raised(each, i > 0 ? all[i - 1].to : least))
             .flatMap((each) => cut(playing, upToNew(each), news, source))
+            // What is left of one without its new code can be one line too.
+            .flatMap(nearest)
             .flatMap(told)
             .flatMap((each) => cut(playing, each, seams, source));
+    const isRespaced = (each: Hunk) =>
+        respaced.some(
+            ({ a, b, from, to }) =>
+                a <= each.a &&
+                each.b <= b &&
+                from <= each.from &&
+                each.to <= to,
+        );
+    const divide = (whole: Hunk, least: number) =>
+        splitBy(kept, whole).flatMap((each) =>
+            isRespaced(each)
+                ? hunksOf(playing, each, source)
+                : partsOf(each, least),
+        );
+    // Statements that are gone where a new one is, and the new ones below that,
+    // as one, if a line break beside them can tell the two apart. What is only
+    // renamed is in its place.
+    const swapped = (
+        hunks: readonly Hunk[],
+        { least, most }: Limits,
+    ): Hunk[] => {
+        const out: Hunk[] = [];
+        for (let i = 0; i < hunks.length; i++) {
+            const first = hunks[i];
+            const isAfterBreak =
+                playing[first.from - 1] === '\n' &&
+                first.from > (out.at(-1)?.to ?? least);
+            let last = i;
+            for (let j = i + 1; j < hunks.length; j++) {
+                const { a, b, from, to } = hunks[j];
+                if (a !== hunks[j - 1].b || from !== hunks[j - 1].to) {
+                    break;
+                }
+                const isGone =
+                    a === b && playing[from] === '\n' && isIn(gone, from, to);
+                const isNew =
+                    from === to &&
+                    source[a] === '\n' &&
+                    isIn(added, a, b) &&
+                    !isRenamed(
+                        playing.slice(first.from, from),
+                        source.slice(first.a, first.b),
+                    );
+                const isBeforeBreak =
+                    playing[to] === '\n' && to < (hunks[j + 1]?.from ?? most);
+                if ((isGone || isNew) && (isAfterBreak || isBeforeBreak)) {
+                    last = j;
+                }
+            }
+            const isOne = isMixed(first, added, gone);
+            const { b, to } = hunks[isOne ? last : i];
+            out.push({ ...first, b, to });
+            i = isOne ? last : i;
+        }
+        return out;
     };
-    const unmix = (hunks: readonly Hunk[], { least, most }: Limits) => {
+    const unmix = (all: readonly Hunk[], { least, most }: Limits) => {
+        const hunks = swapped(all, { least, most });
         const out: Hunk[] = [];
         hunks.forEach((hunk, i) => {
-            if (!isMixed(hunk, added, gone) && !isComment(hunk)) {
-                out.push(hunk);
+            // A new statement goes after what is gone from the one before it.
+            const isAfter = isMixed(hunk, added, goneParts);
+            const isStatement =
+                isAfter || isMixed(hunk, added, gone) || isComment(hunk);
+            if (!isStatement && !hasMixedEntries(hunk)) {
+                out.push(...besideGone(playing, source, hunk, goneEntries));
                 return;
             }
-            const partsAfter = (prior: Hunk | undefined) =>
-                partsOf(playing, source, hunk, {
+            const partsAfter = (prior: Hunk | undefined) => {
+                const limits = {
                     least: prior?.to ?? least,
                     most: hunks[i + 1]?.from ?? most,
-                });
+                };
+                return isStatement
+                    ? statementsApart(playing, source, hunk, limits, isAfter)
+                    : entriesApart(playing, source, hunk, limits);
+            };
             const prior = out.at(-1);
             let parts = partsAfter(prior);
             if (prior && !parts) {
@@ -342,43 +392,4 @@ export function dividerOf(
         return out;
     };
     return { divide, unmix };
-}
-
-/**
- * Statements written where others were deleted, as an addition and a deletion
- * that each leave every statement on a line of its own, or null if none do.
- */
-function partsOf(
-    playing: string,
-    source: string,
-    hunk: Hunk,
-    { least, most }: Limits,
-): Hunk[] | null {
-    const { a, b, from, to } = hunk;
-    const wider = [
-        hunk,
-        ...(to < most && playing[to] === '\n'
-            ? [{ ...hunk, b: b + 1, to: to + 1 }]
-            : []),
-        ...(from > least && playing[from - 1] === '\n'
-            ? [{ ...hunk, a: a - 1, from: from - 1 }]
-            : []),
-    ];
-    for (const each of wider) {
-        const text = source.slice(each.a, each.b);
-        const was = playing.slice(each.from, each.to);
-        if (text.endsWith('\n') || was.startsWith('\n')) {
-            return [
-                { ...each, to: each.from },
-                { ...each, a: each.b },
-            ];
-        }
-        if (was.endsWith('\n') || text.startsWith('\n')) {
-            return [
-                { ...each, b: each.a },
-                { ...each, from: each.to },
-            ];
-        }
-    }
-    return null;
 }

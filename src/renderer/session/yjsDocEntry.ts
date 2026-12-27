@@ -3,6 +3,7 @@ import { normalizeLf } from '../../shared/sessionPaths';
 import type { EditKind } from '../../shared/sessionTypes';
 import type { LocalEdit } from './yjsModelOps';
 import type { PreviewRegion } from './yjsPreviewRegions';
+import { rememberOthers } from './yjsUndoMemory';
 
 export const CONTENT_KEY = 'content';
 export const LOCAL_ORIGIN = 'monaco-local';
@@ -69,6 +70,7 @@ export function createDocParts(): Pick<
         captureTimeout: DEFAULT_UNDO_CAPTURE_MS,
         trackedOrigins: new Set(KIND_BY_ORIGIN.keys()),
     });
+    rememberOthers(undoManager, text);
     undoManager.on('stack-item-added', ({ origin, stackItem }) => {
         stackItem.meta.set(UNDO_KIND, undoKindOf(kindOf(undoManager, origin)));
     });

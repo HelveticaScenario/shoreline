@@ -3,7 +3,8 @@ import * as fc from 'fast-check';
 import { afterAll, describe, expect, it } from 'vitest';
 import { formatShorelineText } from '../../../lsp/formatting';
 import { resolvePrettierOptions } from '../../../shared/dsl/prettierOptions';
-import { type State, textOf, updateOf } from '../changes/changes';
+import { textOf, updateOf } from '../changes/changes';
+import type { Tracked } from '../changes/items';
 import { type Moment, Timeline } from '../changes/moments';
 import { compose } from '../changes/needs';
 import { keysOf, paramResolver } from './writtenEdits';
@@ -87,7 +88,7 @@ const seen = { asking: 0, updates: 0 };
 
 const wordsOf = (text: string) => text.match(/\w+/g) ?? [];
 
-function check(before: State, after: State): void {
+function check(before: Tracked, after: Tracked): void {
     expect(isSame(before.playing, after.playing), 'what plays').toBe(true);
     for (const peer of PEERS) {
         const [was, is] = [before, after].map((state) => {

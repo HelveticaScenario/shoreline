@@ -5,8 +5,9 @@ import BigNumber from 'bignumber.js';
 import { pathToFileURL } from 'node:url';
 
 const OWNERS = ['', 'ana', 'ben', 'cat'];
-const CHARS = ['a', 'b', '\n'];
-const MODULES = ['_dafny', 'Texts', 'Edits', 'Session'];
+const CHARS = ['a', 'b', ',', '\n'];
+const MARKS = [' ', '\t', '\r', '\n', ',', '{', '}'];
+const MODULES = ['_dafny', 'Texts', 'Edits', 'Marks', 'Session'];
 
 /** Random numbers that are the same for the same seed. */
 function randomFrom(seed) {
@@ -31,7 +32,7 @@ function randomFrom(seed) {
 
 /** The proved kernel, with states as the app has them. */
 function loadModel(source) {
-    const { _dafny, Edits, Session, Texts } = new Function(
+    const { _dafny, Edits, Marks, Session, Texts } = new Function(
         'require',
         `${source}\nreturn { ${MODULES.join(', ')} };`,
     )(() => BigNumber);
@@ -90,6 +91,16 @@ function loadModel(source) {
                     text,
                     author,
                     habitsFor(habits),
+                ),
+            ),
+        isUnasked: (state, change) =>
+            Marks.__default.IsUnasked(stateFor(state), seqOf([change])[0]),
+        marked: (state, picks, text) =>
+            String(
+                Marks.__default.Marked(
+                    stateFor(state),
+                    (c) => picks(changeOf(c)),
+                    text,
                 ),
             ),
         move: (state, [from, to], value, owner, follows) =>
@@ -199,7 +210,10 @@ function retelling({ changes, playing }, read, { below, pick, text }) {
     return [[i, j], [from, to], cs];
 }
 
-/** What is remembered, some of it told further on or back, which is not always the same. */
+/**
+ * What is remembered, some of it told further on or back, or with other space,
+ * commas and braces, or beside some of those, which is not always the same.
+ */
 function recalling({ playing, taken }, { below, pick }) {
     return taken
         .filter(() => below(4) > 0)
@@ -219,6 +233,9 @@ function recalling({ playing, taken }, { below, pick }) {
                     change,
                     { ...prior, text: (text && back) + text.slice(0, -1) },
                 ],
+                [change, { ...change, text: text.replace(/^[\s,{}]+/, '') }],
+                [change, { ...change, text: text + pick([',', ' ', '}']) }],
+                [change, { from, owner: pick(OWNERS), text: ', ', to: from }],
                 below(6) > 0 ? [change] : [{ ...change, owner: pick(OWNERS) }],
             ]);
         });
@@ -249,6 +266,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
         fair: 0,
         kept: 0,
         land: 0,
+        marked: 0,
         move: 0,
         recall: 0,
         retell: 0,
@@ -256,6 +274,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
         type: 0,
         unfair: 0,
         unkept: 0,
+        unmarked: 0,
         unrecalled: 0,
         untold: 0,
     };
@@ -298,6 +317,26 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
     const steps = {
         land(state) {
             const isPicked = flags();
+            const plain = kernel.updateOf(state, isPicked);
+            const at = below(plain.length + 1);
+            const source =
+                plain.slice(0, at) +
+                pick([...MARKS, ...CHARS]) +
+                plain.slice(at + below(2));
+            const mended = kernel.marked(state, isPicked, source);
+            same('marked', mended, proved.marked(state, isPicked, source), [
+                state,
+                source,
+            ]);
+            counts[mended === source ? 'marked' : 'unmarked']++;
+            for (const change of state.changes) {
+                same(
+                    'unasked',
+                    String(kernel.isUnasked(state, change)),
+                    String(proved.isUnasked(state, change)),
+                    [state, change],
+                );
+            }
             const app = kernel.play(state, isPicked);
             same('land', app, proved.play(state, isPicked), state);
             return app;
@@ -409,6 +448,8 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
         isDone:
             differences.length === 0 &&
             [
+                counts.marked,
+                counts.unmarked,
                 counts.unfair,
                 counts.kept,
                 counts.unkept,

@@ -108,7 +108,7 @@ describe('who owns an edit', () => {
         edit('g1', "'e4'", "'g4'");
         edit('host', "\nlead: $sine('g4')", '');
         expect(sim.claimOwners()).toEqual({ 'track:lead::delete': 'host' });
-        sim.peer('host').undo.undo();
+        sim.peer('host').undoStep();
         expect(sim.docText()).toContain("'g4'");
         expect(await plays('host')).toEqual([BASS, LEAD]);
         expect(await plays('g1')).toEqual([BASS, "lead: $sine('g4')"]);
@@ -120,7 +120,7 @@ describe('who owns an edit', () => {
         backspace('host', `\n${PAD}`);
         expect(sim.claimOwners()).toEqual({});
         for (let i = 0; i <= PAD.length; i++) {
-            sim.peer('host').undo.undo();
+            sim.peer('host').undoStep();
         }
         expect(sim.claimOwners()).toEqual({ 'track:pad': 'g1' });
         expect(await plays('host')).toEqual([BASS, LEAD]);
@@ -140,7 +140,7 @@ describe('who owns an edit', () => {
             edit('g1', 'reverb(1)', 'reverb(2)');
             await sim.run('host');
             expect(sim.claimOwners()).toEqual({ 'track:a::reverb': 'g1' });
-            sim.peer('g1').undo.undo();
+            sim.peer('g1').undoStep();
             expect(sim.claimOwners()).toEqual({ 'track:a::reverb': 'host' });
         },
     );
@@ -154,21 +154,23 @@ describe('who owns an edit', () => {
         // An update of someone else's in between changes nothing.
         edit('host', "'c2'", "'d2'");
         await plays('host');
-        sim.peer('g2').undo.undo();
+        sim.peer('g2').undoStep();
         expect(sim.claimOwners()).toEqual(holder('g1'));
         sim.peer('g2').undo.redo();
         expect(sim.claimOwners()).toEqual(holder('g2'));
     });
 
-    it('leaves a value with whoever deleted it and typed it again', async () => {
+    it('leaves a value with whoever wrote it once someone deletes it and types it again', async () => {
         await start(BASS, LEAD);
         edit('g1', "'e4'", "'g4'");
         edit('g2', "'g4'", '');
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
         edit('g2', '$sine()', "$sine('g4')");
-        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g1' });
         edit('g2', "'g4'", "'a4'");
-        sim.peer('g2').undo.undo();
         expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g2' });
+        sim.peer('g2').undoStep();
+        expect(sim.claimOwners()).toEqual({ 'track:lead::sine.freq': 'g1' });
     });
 
     it('gives a new module back to whoever wrote it once what was typed in it is deleted', async () => {
@@ -199,7 +201,7 @@ describe('who owns an edit', () => {
         edit('host', "b: $saw('c2')", "b: $saw('d2')");
         edit('g1', "b: $saw('d2')", "b: $saw('c2')");
         edit('g1', "a: $saw('d2')", '');
-        sim.peer('g1').undo.undo();
+        sim.peer('g1').undoStep();
         expect(sim.claimOwners()).toEqual({ 'track:a::saw.freq': 'g1' });
     });
 
@@ -209,7 +211,7 @@ describe('who owns an edit', () => {
         edit('g1', "'e4'", "'g4'");
         edit('host', LEAD.replace("'e4'", "'g4'"), '');
         await sim.run('host');
-        sim.peer('host').undo.undo();
+        sim.peer('host').undoStep();
         expect(sim.claimOwners()).toEqual({ 'track:lead': 'g1' });
     });
 
@@ -217,7 +219,7 @@ describe('who owns an edit', () => {
         await start(BASS, LEAD, PAD);
         edit('g1', `\n${PAD}`, '');
         edit('g2', `\n${LEAD}`, '');
-        sim.peer('g1').undo.undo();
+        sim.peer('g1').undoStep();
         expect(sim.docText()).toBe(`${BASS}\n${PAD}`);
         expect(sim.claimOwners()).toEqual({ 'track:lead::delete': 'g2' });
         expect(await plays('g1')).toEqual([BASS, LEAD, PAD]);

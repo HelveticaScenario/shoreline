@@ -191,6 +191,20 @@ describe('a control moved in code that someone has not played', () => {
         expect(session.updateOf('ben')).toContain('800, 100, 6000');
     });
 
+    it('leaves them a value that it writes some of what plays in again', () => {
+        const [played, typed, now] = ['c2 e4', 'c2 e', 'd2 e4'];
+        const playing = `a: $saw($\`${played}\`)`;
+        const shared = new SharedBuffer('song.sl', playing, () => resolver);
+        const start = playing.indexOf(played);
+        const over = (was: string, text: string) => [
+            { end: start + was.length, start, text },
+        ];
+        shared.edit(over(played, typed), 'ana');
+        shared.edit(over(typed, now), 'ben', 'control');
+        expect(shared.text).toContain(now);
+        expect([...shared.owners.values()]).toEqual(['ana']);
+    });
+
     it('is an edit of whoever moved it where nobody holds the code', () => {
         turnSlider();
         expect(new Set(Object.values(session.owners()))).toEqual(
