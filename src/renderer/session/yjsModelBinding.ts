@@ -30,6 +30,7 @@ import { rebaseEdits } from './yjsRebase';
 import { YjsDocPreviews, type PreviewOptions } from './yjsPreviewOps';
 import { YjsSessionAttach } from './yjsSessionAttach';
 import { UndoGestures } from './yjsUndoGestures';
+import { takeStep } from './yjsUndoSteps';
 import type { YjsModelBindingHost } from './yjsModelBindingHost';
 
 export type { YjsModelBindingHost } from './yjsModelBindingHost';
@@ -293,7 +294,7 @@ export class YjsModelBinding {
         if (entry.undoManager.undoStack.length === 0) {
             return false;
         }
-        entry.undoManager.undo();
+        takeStep(entry.undoManager, entry.text, 'undo');
         return true;
     }
 
@@ -306,7 +307,7 @@ export class YjsModelBinding {
         if (entry.undoManager.redoStack.length === 0) {
             return false;
         }
-        entry.undoManager.redo();
+        takeStep(entry.undoManager, entry.text, 'redo');
         return true;
     }
 

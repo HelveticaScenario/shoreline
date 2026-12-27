@@ -1,11 +1,14 @@
 import { outerRange, type Property, type ShorelineNode } from '../ast';
 import { unwrapAssertions } from '../nodeQueries';
 import type { CallStep } from './chain';
+import { diffArray } from './arrays';
 import { jointOf, reportFacet, type DiffContext } from './context';
 import { nameWithin } from './ids';
+import { canLeaveOut, takesOptions } from './params';
 import {
     canonicalEqual,
     hasSpreadArg,
+    isSimpleArray,
     isSimpleObject,
     labelForArgNode,
     propertyKeyName,
@@ -18,7 +21,7 @@ function singleObjectKeys(
 ): Set<string> | null {
     const isObject = (a: ShorelineNode) => isSimpleObject(unwrapAssertions(a));
     if (
-        cArgs.filter(isObject).length !== 1 ||
+        cArgs.filter(isObject).length > 1 ||
         lArgs.filter(isObject).length !== 1
     ) {
         return null;
@@ -37,6 +40,12 @@ function singleObjectKeys(
     }
     return keys;
 }
+
+/** Whether the arguments of a call are the entries of a list, as `$arrange`'s are. */
+const areEntries = ({ node, params }: CallStep): boolean =>
+    params.length === 0 &&
+    node.arguments.length > 0 &&
+    node.arguments.every((arg) => isSimpleArray(unwrapAssertions(arg)));
 
 /**
  * Diffs the arguments of two calls of the same function, keyed
@@ -61,6 +70,16 @@ export function diffCallArgs(
                 cStep.node,
             );
         }
+        return;
+    }
+
+    if (areEntries(cStep) && areEntries(lStep)) {
+        const [was, is] = [cStep, lStep].map(({ node }) => ({
+            elements: node.arguments,
+            end: node.end,
+            start: node.callee.end,
+        }));
+        diffArray(was, is, stepKey, lStep.name, ctx);
         return;
     }
 
@@ -97,8 +116,31 @@ export function diffCallArgs(
         );
     }
     for (let i = shared; i < lArgs.length; i++) {
-        const added = outerRange(lArgs[i]);
-        reportFacet(ctx, argKey(lStep, i), 'added', labelOf(i), added, null);
+        const arg = lArgs[i];
+        const added = outerRange(arg);
+        // Options that come right after what plays are there for any of them.
+        const options =
+            i === shared &&
+            added.start === arg.start &&
+            takesOptions(lStep.params, i) &&
+            canLeaveOut(lStep.name) &&
+            isSimpleObject(arg)
+                ? arg
+                : undefined;
+        for (const entry of options?.properties ?? []) {
+            const name = propertyKeyName(entry)!;
+            const key = `${stepKey}.${name}`;
+            const label = nameWithin(lStep.name, name);
+            reportFacet(ctx, key, 'added', label, entry, null, {
+                isEntry: true,
+                options,
+            });
+        }
+        if (!options || options.properties.length === 0) {
+            const key = argKey(lStep, i);
+            const label = labelOf(i);
+            reportFacet(ctx, key, 'added', label, added, null, { options });
+        }
     }
     const at =
         shared > 0 ? outerRange(lArgs[shared - 1]).end : lStep.node.end - 1;
@@ -110,7 +152,7 @@ export function diffCallArgs(
             nameOf(cStep, i),
             { end: at, start: at },
             outerRange(cArgs[i]),
-            jointOf(ctx, at, lArgs.length, shared > 0, i === 0),
+            { joint: jointOf(ctx, at, lArgs.length, shared > 0, i === 0) },
         );
     }
 }
