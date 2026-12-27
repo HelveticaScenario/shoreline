@@ -1,4 +1,4 @@
-import { isKind } from './kinds';
+import { isKind, parsedSource } from './kinds';
 import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError } from '../index';
@@ -31,10 +31,7 @@ describe('.fast / .slow builders', () => {
     });
 
     test('a string factor is parsed as a mini-notation number pattern', () => {
-        const { factor } = patternPayload($('c4').fast('2 4'));
-        if (typeof factor === 'number') {
-            throw new Error('expected a pattern factor, got a number');
-        }
+        const factor = parsedSource(patternPayload($('c4').fast('2 4')).factor);
         expect(factor.source).toBe('2 4');
         // "2 4" is a two-step sequence, not a single Pure atom.
         expect('Sequence' in factor.ast).toBe(true);

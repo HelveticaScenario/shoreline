@@ -6,7 +6,7 @@ This area turns that text into notes and plays them with a module called
 `$cycle`, which puts out pitch, gate, trigger and velocity. Time is counted in
 **cycles**; with the global clock, one cycle is one bar.
 
-**Covers:** `crates/modular_pattern/src/`, `src/main/dsl/miniNotation/`, `src/main/dsl/patterns.ts`, `crates/modular_mod_core/src/seq/lower.rs`, `crates/modular_mod_core/src/seq/seq_value.rs`, `crates/modular_mod_core/src/seq/seq.rs`, `crates/modular_mod_core/src/seq/cache.rs`, `crates/modular_mod_core/src/seq/glide.rs`, `crates/modular_mod_core/src/seq/highlight.rs`
+**Covers:** `crates/modular_pattern/src/`, `src/main/dsl/miniNotation/`, `src/main/dsl/patterns.ts`, `crates/modular_mod_core/src/seq/lower.rs`, `crates/modular_mod_core/src/seq/operand.rs`, `crates/modular_mod_core/src/seq/seq_value.rs`, `crates/modular_mod_core/src/seq/seq.rs`, `crates/modular_mod_core/src/seq/cache.rs`, `crates/modular_mod_core/src/seq/glide.rs`, `crates/modular_mod_core/src/seq/highlight.rs`
 
 ## From text to notes
 
@@ -64,7 +64,8 @@ Besides `.cycle`, there are two kinds of method:
 - **Those that change the notes** (`.fast`, `.slow`, `.struct`, `.beat`,
   `.glide`, `.scale`, `.trans`, `.kit`) wrap the payload in another one. Its
   `__kind` tells Rust which wrapper it is. `$arrange` wraps several patterns to
-  play one after another.
+  play one after another. Where a method takes a pattern (`.struct`'s rhythm, a
+  `.fast` factor), it takes text or another handle, whose payload it wraps too.
 - **Those that set up the player** (`.playhead`, `.ribbon`, `.groove`,
   `.velocity`, `.lanes`) leave the notes alone. They travel with the handle and
   become params of its `$cycle`, unless the `$cycle` call names them itself.
@@ -96,6 +97,13 @@ number is a voltage, and `.trans` shifts by semitones. A **scale pattern**, one
 under `.scale(…)`, lowers to scale degrees, each carrying its scale, and becomes
 volts only at the very end. So `.trans` moves by degrees, even across sections
 in different scales.
+
+A pattern given to a method lowers in the same way, but to what the method
+reads: on/off steps for `.struct`, numbers for `.fast`, `.slow`, `.beat` and
+`.glide`, offsets for `.trans` (`crates/modular_mod_core/src/seq/operand.rs`).
+The timing methods and `$arrange` work in all of them. Pitch methods make a
+pattern of notes: `.struct` reads each of its notes as a step, and a number
+argument refuses it, as it does note names.
 
 Scale and chord names are read by `crates/modular_dsp_common/src/scale.rs`, and
 the ways `.trans` lines up two patterns are in `src/sp_combine.rs`.
@@ -156,7 +164,7 @@ of one symbol at the same moment are an error.
   `src/main/dsl/miniNotation/index.ts`, and a variant of `SeqPatternSource`
   that `crates/modular_mod_core/src/seq/lower.rs` lowers.
 - **Sources are numbered in one order on both sides**: the wrapped pattern's
-  first, then the method's own string arguments. If TypeScript and Rust
+  first, then those of the method's own pattern arguments. If TypeScript and Rust
   disagree, the wrong text lights up.
 - **A new method's name goes in `crates/reserved_member_names.rs`**, or a module
   could take the same name. (`.groove`, `.lanes` and `.velocity` are exempt.)

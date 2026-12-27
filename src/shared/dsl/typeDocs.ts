@@ -259,20 +259,20 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 description: 'Speed the pattern up by a factor',
                 example: '$`c e g`.fast(2)',
                 name: 'fast',
-                signature: 'fast(factor: number | string): Pattern',
+                signature: 'fast(factor: number | string | Pattern): Pattern',
             },
             {
                 description: 'Slow the pattern down by a factor',
                 example: '$`c e g`.slow(2)',
                 name: 'slow',
-                signature: 'slow(factor: number | string): Pattern',
+                signature: 'slow(factor: number | string | Pattern): Pattern',
             },
             {
                 description:
-                    'Take the rhythm from a boolean pattern, sampling this pattern at each onset',
+                    "Take the rhythm from a boolean pattern, or from another pattern's notes, sampling this pattern at each onset",
                 example: "$`c e`.struct('x ~ x x')",
                 name: 'struct',
-                signature: 'struct(boolPattern: string): Pattern',
+                signature: 'struct(boolPattern: string | Pattern): Pattern',
             },
             {
                 description:
@@ -280,14 +280,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 example: "$`c2`.beat('0,7,10', 16)",
                 name: 'beat',
                 signature:
-                    'beat(t: number | string, div: number | string): Pattern',
+                    'beat(t: number | string | Pattern, div: number | string | Pattern): Pattern',
             },
             {
                 description: 'Glide into each note over a length in cycles',
                 example: '$`c e g`.glide(0.1)',
                 name: 'glide',
                 signature:
-                    'glide(g: number | string, curve?: GlideCurve, mode?: GlideMode): Pattern',
+                    'glide(g: number | string | Pattern, curve?: GlideCurve, mode?: GlideMode): Pattern',
             },
             {
                 description:
@@ -301,7 +301,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     'Transpose a pattern by scale degrees (with `.scale`) or by integer semitones in V/Oct (bare `.trans` aligns as `.trans.in`; `.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` also apply)',
                 example: "$`c4 e4 g4`.trans('0 7')",
                 name: 'trans',
-                signature: 'trans(rhs: string): Pattern',
+                signature: 'trans(rhs: string | Pattern): Pattern',
             },
             {
                 description:

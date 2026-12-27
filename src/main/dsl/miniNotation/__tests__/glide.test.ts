@@ -1,4 +1,4 @@
-import { isKind } from './kinds';
+import { isKind, parsedSource } from './kinds';
 import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError } from '../index';
@@ -16,11 +16,9 @@ describe('.glide builder', () => {
 
     test('a string glide parses as a mini-notation number pattern', () => {
         const r = patternPayload($('c4 e4 g4').glide('0 0.1 0.5'));
-        if (typeof r.length === 'number') {
-            throw new Error('expected a pattern glide, got a number');
-        }
-        expect(r.length.source).toBe('0 0.1 0.5');
-        expect('Sequence' in r.length.ast).toBe(true);
+        const length = parsedSource(r.length);
+        expect(length.source).toBe('0 0.1 0.5');
+        expect('Sequence' in length.ast).toBe(true);
     });
 
     test('only a string glide appends an argument span', () => {

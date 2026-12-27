@@ -20,6 +20,12 @@ impl<T: Clone + Send + Sync + 'static> Pattern<T> {
         )
     }
 
+    /// [`Self::struct_with_rest`] for a type with no rest value: falsy slots
+    /// emit no hap.
+    pub fn struct_with_gaps(&self, bool_pat: &Pattern<bool>) -> Pattern<T> {
+        self.app_right(&bool_pat.filter(|is_true| *is_true), |val, _| val.clone())
+    }
+
     /// Strudel's `beat`: for each `(t, div)` pair, place the sampled source
     /// value in the beat slot `[t/div, (t+1)/div)` of every cycle, with
     /// silence elsewhere. `t` wraps modulo `div` and may be fractional. Slots

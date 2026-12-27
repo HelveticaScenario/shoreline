@@ -71,6 +71,22 @@ test('a scale pattern keeps .trans through every pattern method', async () => {
     expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
 });
 
+test('pattern methods take patterns', async () => {
+    expect(
+        await errorsIn(
+            patch(
+                `const n = $('1 2').fast(2)`,
+                `const drums = $('bd sd').kit()`,
+                `out: $('c4').fast(n).slow(n).beat(n, n).glide(n)`,
+                `out: $('c4').struct(n).struct(drums).trans(n).trans.mix(n)`,
+                `out: $tr909.snare(drums.struct(n).fast(n).slow(n).beat(n, n).k.sd)`,
+            ),
+        ),
+    ).toEqual([]);
+    expect(await errorsIn(`$('c4').struct($sine('c4'))`)).toHaveLength(1);
+    expect(await errorsIn(`$('c4').fast($('bd').kit())`)).toHaveLength(1);
+});
+
 test('a plain pattern takes .trans and still plays', async () => {
     expect(await errorsIn(`out: $('c4').trans('1').saw()`)).toEqual([]);
 });
