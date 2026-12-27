@@ -22,7 +22,7 @@ import electronAPI from '../electronAPI';
 import { type Monaco, useCustomMonaco } from '../hooks/useCustomMonaco';
 import { useClosePanel } from '../keybindings/surfaceCommands';
 import { useCommandBinding } from '../keybindings/useCommandBinding';
-import { useSettings } from '../settings/SettingsContext';
+import { useSettings } from '../settings/useSettings';
 import { formatTime } from './historyFormat';
 import {
     closeHistoryPreview,

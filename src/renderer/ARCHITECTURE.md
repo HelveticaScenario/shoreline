@@ -19,12 +19,13 @@ a hook for each job (`app/hooks/`) and passes the results to the components. The
 mixer, the EQ and keyframe panels and the scope canvases are plain classes it
 creates once.
 
-State lives in five places:
+State lives in six places:
 
 | Place               | Holds                                                          |
 | ------------------- | -------------------------------------------------------------- |
 | React state         | Open buffers, the running patch's views, errors, layout        |
 | Small stores        | State that changes often or that far-apart parts read          |
+| Query cache         | Copies of what main and the engine hold, such as the settings  |
 | Controller classes  | Panels, drags and canvases                                     |
 | Monaco models       | The text of each buffer the editor has shown, and places in it |
 | Main and the engine | Files, settings, the session, and what is playing              |
@@ -32,6 +33,11 @@ State lives in five places:
 A **store** is a snapshot with subscribers. Only components that read it, through
 `useSyncExternalStore`, render when it changes. Examples are
 `app/transportStore.ts`, `mixer/mixerStore.ts` and `app/slotRunState.ts`.
+
+The **query cache** is TanStack Query's. `queries/` has the hooks
+that use it: the config, and what the engine load, module profile and crash
+dialogs read. Other reads, such as the file list and the audio devices, belong to
+the hooks that make them.
 
 ## Talking to main
 
@@ -152,10 +158,10 @@ Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
 - **Docs** (`components/DocsPanel.tsx`): module pages come from the engine's
   schemas, most others from `src/shared/dsl/`. The guide's chapters are MDX files,
   ordered by `docs/guide/chapterList.ts`.
-- **Settings** live in a config file main owns. `settings/SettingsContext.tsx`
-  shares those that change how code and the performance view look, and
-  `hooks/useEditableConfig.ts` writes single fields. Main sends changes back, hand
-  edits included.
+- **Settings** live in a config file main owns. `queries/config.ts` holds the
+  window's one copy and writes single fields, and `settings/useSettings.ts` picks
+  those that change how code and the performance view look. Main sends changes
+  back, hand edits included.
 - **Commands** are registered by name (`keybindings/commands.ts`), and the menu,
   command palette and keymap run them from there.
 - **Look.** Colors, type sizes, spacing and corners come from `design/tokens.css`
