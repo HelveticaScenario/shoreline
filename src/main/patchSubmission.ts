@@ -3,22 +3,65 @@ import type { DslExecuteRequest, DSLExecuteResult } from '../shared/ipcTypes';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
 import { isBufferSwitch } from './bufferSwitch';
 import type { DSLExecutionResult } from './dsl/executor';
-import type { SlotSubprogramResult } from './dsl/slotExecutor';
+import type { ExecutedPatch } from './dsl/patchExecution';
 import type { EnginePlacer } from './enginePlacement';
 import { executeResultOf, type EngineOutcome } from './executeResult';
 import { prepareRetry, stampToSend, waitsForBar } from './patchUpdateRetry';
 import type { SlotRunHost } from './slotRunHost';
+import type { StartedRun, SubmittedRun } from './submittedRuns';
 import { updateVideoShader } from './videoBridge';
+
+/**
+ * The text the engine plays `started` as. It makes the control edits since
+ * the run started over its patch, unless the run switches buffers.
+ */
+const playedSource = (
+    { request, source }: StartedRun,
+    switchesBuffer: boolean,
+): string => (switchesBuffer ? request.source : source);
 
 /** Submitting a run's patch to the engine and noting what it now plays. */
 export function createPatchSubmission(host: SlotRunHost) {
     const {
         appliedPatch,
-        committedSlots,
+        history,
         lspSupervisor,
         maxBaselineRetries,
+        playedRuns,
+        submittedRuns,
         synth,
     } = host;
+
+    /**
+     * Records that the engine took `run`, started as `started` and sent as
+     * `request`, as update `updateId`, which restarts the clock or not.
+     * Returns the text it plays.
+     */
+    function recordRun(
+        request: DslExecuteRequest,
+        started: StartedRun,
+        run: SubmittedRun,
+        updateId: number,
+        resetClock: boolean,
+    ): string {
+        const { atBar, filePath, senderId, sourceId, trigger } = request;
+        const source = playedSource(started, resetClock);
+        const held =
+            atBar !== undefined ||
+            waitsForBar(
+                trigger,
+                resetClock,
+                synth.getTransportState().linkEnabled,
+            );
+        history.noteSubmitted(updateId, {
+            filePath,
+            senderId,
+            sourceId: sourceId ?? null,
+        });
+        submittedRuns.record(sourceId, source, run, updateId, held);
+        playedRuns.submitted();
+        return source;
+    }
 
     /**
      * Sends the renderer and language server what `run` plays once the engine
@@ -54,6 +97,8 @@ export function createPatchSubmission(host: SlotRunHost) {
     ): EngineOutcome & {
         updateId: number;
         placedVideo: CompiledVideoShader | null;
+        /** Whether it switches playback to another buffer. */
+        resetClock: boolean;
     } {
         for (let attempt = 0; ; attempt++) {
             const placement = place();
@@ -82,6 +127,7 @@ export function createPatchSubmission(host: SlotRunHost) {
                 moduleIdRemap: placement.moduleIdRemap,
                 placedVideo: placement.placedVideo,
                 queued: false,
+                resetClock,
                 updateId,
             };
             if (errors.length > 0) {
@@ -107,28 +153,32 @@ export function createPatchSubmission(host: SlotRunHost) {
         }
     }
 
-    /** Submits `sub`'s patch on the main thread, placing it with `place`. */
+    /**
+     * Submits the patch of `started` on the main thread, placing it with
+     * `place`.
+     */
     function submitExecution(
-        request: DslExecuteRequest,
-        stamp: number,
-        sub: Extract<SlotSubprogramResult, { status: 'ok' }>,
+        started: StartedRun,
+        executed: ExecutedPatch,
         place: EnginePlacer,
     ): DSLExecuteResult {
-        const run = sub.execution;
+        const { request, stamp } = started;
+        const run = executed.execution;
         const outcome = submitPlaced(run.patch, place, request, stamp);
         if (outcome.errors.length === 0) {
             noteRun(request, run, outcome.updateId, outcome.placedVideo);
-            committedSlots.record(
-                request.sourceId,
-                request.source,
-                { moduleIdRemap: outcome.moduleIdRemap, sub },
+            recordRun(
+                request,
+                started,
+                { executed, moduleIdRemap: outcome.moduleIdRemap },
                 outcome.updateId,
+                outcome.resetClock,
             );
         }
-        return executeResultOf(run, outcome, sub);
+        return executeResultOf(run, outcome);
     }
 
-    return { noteRun, submitExecution };
+    return { noteRun, recordRun, submitExecution };
 }
 
 export type PatchSubmission = ReturnType<typeof createPatchSubmission>;

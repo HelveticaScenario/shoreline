@@ -78,6 +78,28 @@ export function isInMultiplayerSession(): boolean {
     );
 }
 
+/**
+ * While this window's hosted session is being created, resolves once it is up
+ * or has failed; otherwise null. The session shares the tabs that were open as
+ * that began, and closes any other when it is up.
+ */
+export function hostedSessionReady(): Promise<void> | null {
+    const isCreating = () =>
+        state.snapshot.role === 'host' &&
+        state.snapshot.status === 'connecting';
+    if (!isCreating()) {
+        return null;
+    }
+    return new Promise((resolve) => {
+        const unsubscribe = subscribeSessionBridge(() => {
+            if (!isCreating()) {
+                unsubscribe();
+                resolve();
+            }
+        });
+    });
+}
+
 export function isGuestSession(): boolean {
     return (
         state.snapshot.status === 'connected' && state.snapshot.role === 'guest'

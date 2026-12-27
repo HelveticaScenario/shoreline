@@ -1,0 +1,104 @@
+import { act } from 'react';
+import { afterEach, beforeEach, vi } from 'vitest';
+
+vi.mock('../../monaco/slotDiffHighlights.css', () => ({}));
+vi.mock('../../../app/moduleSchemasStore', () => ({
+    useModuleSchemas: () => [],
+}));
+
+import { mount, unmount } from '../../../__tests__/mount';
+import {
+    beginSlotRun,
+    type PendingSlotRun,
+    clearSlotRunState,
+    recordSlotRun,
+    syncCommittedControlIntent,
+} from '../../../app/slotRunState';
+import {
+    getSessionBridgeState,
+    setSessionSnapshot,
+} from '../../../session/sessionBridge';
+import { PEER_PALETTE } from '../../../../shared/palette';
+import type { SessionPeer } from '../../../../shared/sessionTypes';
+import { layoutEditor, monaco } from '../../monaco/__tests__/layoutEditor';
+import { useSlotDiffHighlights } from '../useSlotDiffHighlights';
+
+export const SONG = '/song.sl';
+export const PASS_MS = 100;
+const solo = getSessionBridgeState().snapshot;
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => {
+    unmount();
+    clearSlotRunState();
+    setSessionSnapshot(solo);
+    vi.useRealTimers();
+});
+
+export const wait = (ms = PASS_MS) =>
+    act(() => void vi.advanceTimersByTime(ms));
+export const begin = (source: string) =>
+    beginSlotRun({ bufferId: SONG, source, sourceId: SONG });
+export const land = (run: string | PendingSlotRun) =>
+    act(() => recordSlotRun(typeof run === 'string' ? begin(run) : run));
+
+/** An editor that shows `live` of a song of which `playing` plays. */
+export function songEditor(playing: string, live: string, caretLine = 1) {
+    const song = layoutEditor(live, SONG);
+    song.moveCaret(caretLine);
+    function Highlights() {
+        useSlotDiffHighlights({ editor: song.editor, monaco });
+        return null;
+    }
+    mount(<Highlights />);
+    land(playing);
+    wait();
+    return song;
+}
+
+/** The offset of the end of `code` in the text of `song`. */
+export const endOf = (song: ReturnType<typeof layoutEditor>, code: string) =>
+    song.text().indexOf(code) + code.length;
+
+/** Moves the slider of track `s`, which writes its value in what plays. */
+export const moveSlider = (value: number) =>
+    act(() =>
+        syncCommittedControlIntent(SONG, {
+            bufferPath: SONG,
+            group: ['s'],
+            kind: 'slider',
+            label: 'x',
+            value,
+        }),
+    );
+
+export const ANA: SessionPeer = {
+    color: PEER_PALETTE[0],
+    id: 'ana',
+    name: 'Ana',
+    role: 'guest',
+};
+
+/** Tells the window that it shares `/song.sl` with `peers`, who claim edits. */
+export const share = (
+    peers: SessionPeer[],
+    owners: Record<string, string> = {},
+) =>
+    act(() =>
+        setSessionSnapshot({
+            ...solo,
+            claims: {
+                'song.sl': Object.fromEntries(
+                    Object.entries(owners).map(([slotId, peerId]) => [
+                        slotId,
+                        { peerId, slotId },
+                    ]),
+                ),
+            },
+            peers,
+            role: 'host',
+            selfId: 'me',
+            status: 'connected',
+            workspaceRoot: '/',
+        }),
+    );

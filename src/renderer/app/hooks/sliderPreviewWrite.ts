@@ -1,8 +1,8 @@
 import { sliderLiteral } from '../../../shared/dsl/sliderLiteral';
 import { setValue } from '../../../shared/paramOps';
-import electronAPI from '../../electronAPI';
 import type { SliderView } from '../controlBinding';
 import { findControlLiteralEdit } from '../controlLiteral';
+import { setPlayingModuleParam } from '../playingModuleParam';
 import {
     applySessionCodePreview,
     getSessionModelText,
@@ -34,7 +34,7 @@ export function previewSessionSlider(
     }
     const { volts } = sliderLiteral(slider.unit, newValue, "'");
     if (slider.moduleId !== null) {
-        void electronAPI.synthesizer.setModuleParam(
+        void setPlayingModuleParam(
             slider.moduleId,
             '_smoothControl',
             setValue(volts),

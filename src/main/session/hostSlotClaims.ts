@@ -1,15 +1,18 @@
 import type { ModuleSchema } from '@modular/core';
-import { makeFacetId, type PatchDocumentTree } from '@shoreline/lang';
+import type { FacetParamResolver } from '@shoreline/lang';
 import { controlLockIdForCommitIntent } from '../../shared/controlLockIds';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { HostClaimStore } from './hostClaims';
 import { HostControlLockStore } from './hostControlLocks';
-import { HostFacetTracker } from './hostFacetTracker';
 import type { HostPlaybackController } from './hostPlayback';
-import { isSlotBroken } from './hostSlotTree';
+import type { AskedRun } from './hostUpdate';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { ControlMessage } from './protocolSchemas';
 import type { DocTextMutation } from './docTextMutation';
+import { cachedFacetParamResolver } from './facetParamResolver';
+import type { TextEdit } from './changes/changes';
+import type { Moment } from './changes/moments';
+import { SharedBuffer } from './sharedBuffers';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
 export interface HostSlotClaimsDeps {
@@ -19,20 +22,46 @@ export interface HostSlotClaimsDeps {
     emitState: () => void;
     isDisposed: () => boolean;
     getSchemas: () => readonly ModuleSchema[] | undefined;
+    /** The host's own peer id, whose an edit is that no performer made. */
+    hostId: () => string;
+}
+
+/** What a change to a buffer did, each edit to the text the last one left. */
+function editsOf(delta: DocTextMutation['delta']): TextEdit[] {
+    const edits: TextEdit[] = [];
+    let at = 0;
+    for (const { delete: deleted = 0, insert, retain = 0 } of delta) {
+        at += retain;
+        const text = typeof insert === 'string' ? insert : '';
+        const last = edits.at(-1);
+        if (last && last.start + last.text.length === at && retain === 0) {
+            edits[edits.length - 1] = {
+                end: last.end + deleted,
+                start: last.start,
+                text: last.text + text,
+            };
+        } else if (text !== '' || deleted > 0) {
+            edits.push({ end: at + deleted, start: at, text });
+        }
+        at += text.length;
+    }
+    return edits;
 }
 
 /**
- * The host's slot claims, control locks and the facet tracker that assigns
- * claims from edits, plus the broadcasts that keep peers in step.
+ * The host's slot claims, control locks and the shared buffers that tell whose
+ * each edit is, plus the broadcasts that keep peers in step.
  */
 export class HostSlotClaims {
     private readonly claims = new HostClaimStore();
     private readonly controlLocks = new HostControlLockStore();
     private controlLockPruneTimer: ReturnType<typeof setInterval> | null = null;
-    private readonly facetTracker: HostFacetTracker;
+    private readonly paramResolver: () => FacetParamResolver | undefined;
+    /** The buffer that plays, and those that an update waits for. */
+    private buffers: SharedBuffer[] = [];
 
     constructor(private readonly deps: HostSlotClaimsDeps) {
-        this.facetTracker = new HostFacetTracker(deps.getSchemas);
+        this.paramResolver = cachedFacetParamResolver(deps.getSchemas);
     }
 
     getClaimsSnapshot() {
@@ -79,37 +108,91 @@ export class HostSlotClaims {
         }
     }
 
-    /** Whether `text` of `normalized` parses whole, every slot of it. */
-    parsesWhole(normalized: string, text: string): boolean {
-        return !this.facetTracker
-            .treeOf(normalized, text)
-            .slots.some(isSlotBroken);
-    }
-
-    /** The live text of `normalized` parsed, reusing the last edit's tree. */
-    treeOf(normalized: string, text: string): PatchDocumentTree {
-        return this.facetTracker.treeOf(normalized, text);
-    }
-
-    /** Attributes a text edit in the playing buffer to its author. */
+    /** Attributes a text edit in a buffer that plays or is about to. */
     handleTextMutation(mutation: DocTextMutation): void {
-        const committed = this.deps.playback.getCommittedSlotSources(
-            mutation.filePath,
-        );
-        if (
-            this.facetTracker.handleMutation(mutation, committed, this.claims)
-        ) {
+        const { beforeText, filePath, kind } = mutation;
+        const author = mutation.author ?? this.deps.hostId();
+        const buffer = this.bufferAt(filePath, beforeText);
+        if (!buffer) {
+            return;
+        }
+        buffer.edit(editsOf(mutation.delta), author, kind);
+        if (this.updateClaims(buffer)) {
             this.broadcastClaims();
         }
     }
 
-    /** Re-syncs claims after the committed sources of a buffer change. */
-    syncCommitted(normalized: string): boolean {
-        return this.facetTracker.onPlaybackCommitted(
-            normalized,
-            this.deps.docs.getContent(normalized),
-            this.deps.playback.getCommittedSlotSources(normalized),
-            this.claims,
+    /** Attributes what a buffer saved over the one at `path` changes in it. */
+    handleOverwrite(path: string, author: string): void {
+        if (this.syncPlaying(path, author)) {
+            this.broadcastClaims();
+        }
+    }
+
+    /**
+     * Re-syncs claims after what plays of a buffer changes, or after `author`
+     * replaces its text.
+     */
+    syncPlaying(normalized: string, author?: string): boolean {
+        const text = this.deps.docs.getContent(normalized);
+        const buffer =
+            text === null ? null : this.bufferAt(normalized, text, author);
+        return buffer
+            ? this.updateClaims(buffer)
+            : this.claims.deletePath(normalized);
+    }
+
+    /**
+     * Remembers a buffer that reads `text`, for an update of it asked for now,
+     * until `forgetMoment`.
+     */
+    momentOf(normalized: string, text: string): Moment {
+        const buffer =
+            this.bufferAt(normalized, text) ?? this.track(normalized, text);
+        return buffer.mark();
+    }
+
+    forgetMoment(moment: Moment): void {
+        this.buffers.forEach((buffer) => buffer.forget(moment));
+        this.dropIdle();
+    }
+
+    /**
+     * The buffer at `path` brought to `text`, which `author` made of it, if it
+     * plays or is awaited.
+     */
+    private bufferAt(
+        path: string,
+        text: string,
+        author = this.deps.hostId(),
+    ): SharedBuffer | null {
+        const playing = this.deps.playback.playingSource(path);
+        const buffer =
+            this.buffers.find((each) => each.path === path) ??
+            (playing === null ? null : this.track(path, playing));
+        buffer?.playingIs(playing);
+        buffer?.become(text, author);
+        return buffer;
+    }
+
+    private track(path: string, playing: string): SharedBuffer {
+        const buffer = new SharedBuffer(path, playing, this.paramResolver);
+        this.buffers.push(buffer);
+        return buffer;
+    }
+
+    /** Forgets the buffers that neither play nor are awaited. */
+    private dropIdle(): void {
+        this.buffers = this.buffers.filter(
+            ({ isAwaited, path }) =>
+                isAwaited || this.deps.playback.isPlayingBuffer(path),
+        );
+    }
+
+    private updateClaims({ owners, path }: SharedBuffer): boolean {
+        return (
+            this.deps.playback.isPlayingBuffer(path) &&
+            this.claims.set(path, owners)
         );
     }
 
@@ -152,29 +235,26 @@ export class HostSlotClaims {
     }
 
     /**
-     * The pending edits a run from `senderId` leaves out: every other
-     * performer's, and each missing slot that code which does not parse may
-     * yet hold. An edit whose owner left is still theirs.
+     * Settles claims after a run commits: those of other buffers end, and the
+     * edits it plays, as they were when it was asked for, stop being pending.
      */
-    editsOfOthers(normalized: string, senderId: string): ReadonlySet<string> {
-        const edits = this.claims.slotsClaimedByOthers(normalized, senderId);
-        for (const slotId of this.facetTracker.unsettledMissing(
-            normalized,
-            this.deps.playback.getCommittedSlotSources(normalized),
-        )) {
-            edits.add(makeFacetId(slotId, 'delete'));
-        }
-        return edits;
-    }
-
-    /**
-     * Settles claims after a run commits: those of other buffers end, and
-     * the edits that now play stop being pending.
-     */
-    settleCommittedRun(normalized: string): void {
-        this.facetTracker.clearExcept(normalized);
+    settleCommittedRun({
+        accepted,
+        moment,
+        normalized,
+        senderId,
+    }: Omit<AskedRun, 'run' | 'source' | 'trigger'>): void {
         const cleared = this.claims.clearExcept(normalized);
-        const settled = this.syncCommitted(normalized);
+        for (const buffer of this.buffers) {
+            const playing = this.deps.playback.playingSource(buffer.path);
+            if (playing === null) {
+                buffer.playingIs(null);
+            } else {
+                buffer.commit(senderId, accepted.length > 0, moment, playing);
+            }
+        }
+        this.dropIdle();
+        const settled = this.syncPlaying(normalized);
         if (cleared || settled) {
             this.broadcastClaims();
         }
@@ -182,14 +262,16 @@ export class HostSlotClaims {
 
     /** Forgets every edit and claim when playback stops. */
     clearForStop(): void {
-        this.facetTracker.clearAll();
+        this.buffers = [];
         if (this.claims.clearExcept(null)) {
             this.broadcastClaims();
         }
     }
 
     deleteFacets(normalized: string): void {
-        this.facetTracker.deletePath(normalized);
+        this.buffers = this.buffers.filter(
+            (buffer) => !buffer.isUnder(normalized),
+        );
     }
 
     deleteClaimsAndLocks(normalized: string): void {
@@ -202,7 +284,7 @@ export class HostSlotClaims {
     }
 
     remapFacets(oldNorm: string, newNorm: string): void {
-        this.facetTracker.remapPath(oldNorm, newNorm);
+        this.buffers.forEach((buffer) => buffer.remap(oldNorm, newNorm));
     }
 
     remapClaimsAndLocks(oldNorm: string, newNorm: string): void {
@@ -226,6 +308,6 @@ export class HostSlotClaims {
             this.controlLockPruneTimer = null;
         }
         this.controlLocks.clear();
-        this.facetTracker.clearAll();
+        this.buffers = [];
     }
 }

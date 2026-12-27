@@ -66,9 +66,13 @@ each other up:
 - **Your update plays your edits.** Edits the others haven't played yet stay as
   they are, and their half-typed code never stops your update. A mistake in your
   own edits does stop it, and only you see the error.
+- **If your edits need someone else's**, such as a `const` they haven't played
+  yet, Shoreline shows you theirs and asks before it plays them along with yours.
 - **An edit belongs to whoever changed it last**, until it plays or is put back
-  to what is playing. The editor outlines your edits in one color and everyone
-  else's in another.
+  to what is playing. A new track or module belongs as a whole to whoever last
+  typed in it. Undoing a change to someone's edit gives it back to them, and
+  moving a control never changes whose code it is. The editor outlines your
+  edits in one color and everyone else's in another.
 - **When someone leaves**, their edits stay in the code in a third color, and
   nobody else's update plays them. They get them back when they rejoin, unless
   someone else has changed them since.

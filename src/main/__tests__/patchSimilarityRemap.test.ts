@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { runPatch } from '../dsl/__tests__/runPatch';
 import { reconcilePatchBySimilarity } from '../patchSimilarityRemap';
 
 function graph({ modules, scopes = [] }: any): any {
@@ -561,5 +562,39 @@ describe('reconcilePatchBySimilarity', () => {
                 'bass/$saw-1': 'lead/$saw-1',
             });
         });
+    });
+});
+
+describe('the state of the modules of an updated patch', () => {
+    const remapOf = (before: string, after: string) =>
+        reconcilePatchBySimilarity(
+            runPatch(after).patch,
+            runPatch(before).patch,
+        ).moduleIdRemap;
+
+    test('follows a renamed track, and never moves between two that stay', () => {
+        const before = 'bass: $saw("c2")\nlead: $saw("e2")';
+        const swapped = remapOf(before, 'bass: $saw("e2")\nlead: $saw("c2")');
+        expect(swapped['bass/$saw-1']).toBeUndefined();
+        expect(swapped['lead/$saw-1']).toBeUndefined();
+        const renamed = remapOf(before, 'bass: $saw("c2")\npad: $saw("e2")');
+        expect(renamed['lead/$saw-1']).toBe('pad/$saw-1');
+    });
+
+    test('follows a module moved between a track and a new const', () => {
+        const inline = 'pad: $lpf($saw("c2"), "500hz")';
+        const extracted = 'const s = $saw("c2")\npad: $lpf(s, "500hz")';
+        expect(remapOf(inline, extracted)).toEqual({
+            'pad/$saw-1': 's/$saw-1',
+        });
+        expect(remapOf(extracted, inline)).toEqual({
+            's/$saw-1': 'pad/$saw-1',
+        });
+        expect(
+            remapOf(
+                `${inline}\nlead: $hpf($sine("c4"), "500hz")`,
+                `${extracted}\nlead: $hpf(s, "500hz")`,
+            ),
+        ).toMatchObject({ 'pad/$saw-1': 's/$saw-1' });
     });
 });

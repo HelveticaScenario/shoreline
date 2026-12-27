@@ -29,6 +29,19 @@ describe('AppliedPatchState', () => {
         expect(state.baseline(1).patchGraph).toEqual(graph('a'));
     });
 
+    test('the playing patch is the baseline however many updates replace each other', () => {
+        const state = new AppliedPatchState();
+        state.record(graph('a'), 'song-a', 1);
+        for (let updateId = 2; updateId <= 40; updateId++) {
+            state.record(graph('b'), 'song-b', updateId);
+        }
+
+        expect(state.baseline(1)).toEqual({
+            patchGraph: graph('a'),
+            sourceId: 'song-a',
+        });
+    });
+
     test('a discarded update never becomes the baseline', () => {
         // Update 3 discards queued update 2 and applies immediately.
         const state = new AppliedPatchState();

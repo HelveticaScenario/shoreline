@@ -1,6 +1,7 @@
 import {
     isIdentifier,
     outerRange,
+    type CallExpression,
     type ShorelineNode,
     type SourceSpan,
 } from '../ast';
@@ -9,39 +10,16 @@ import { dotMember, unwrapAssertions } from '../nodeQueries';
 import { canonicalEqual } from './syntax';
 
 /**
- * One link of a fluent chain, keyed by name and by repeats of that name. A
- * head's `outer` is its text with any cast or parentheses the steps after it
- * apply to.
+ * What a chain starts from. Its `outer` is its text with any cast or
+ * parentheses the steps after it apply to.
  */
-export type ChainStep =
+export type ChainHead =
     | {
           kind: 'call';
           name: string;
           key: string;
-          node: ShorelineNode & {
-              type: 'CallExpression';
-              arguments: ShorelineNode[];
-          };
+          node: CallExpression;
           outer: SourceSpan;
-      }
-    | {
-          kind: 'method';
-          name: string;
-          key: string;
-          node: ShorelineNode & {
-              type: 'CallExpression';
-              arguments: ShorelineNode[];
-          };
-          object: ShorelineNode;
-          dotStart: number;
-      }
-    | {
-          kind: 'member';
-          name: string;
-          key: string;
-          node: ShorelineNode;
-          object: ShorelineNode;
-          dotStart: number;
       }
     | {
           kind: 'base';
@@ -50,6 +28,33 @@ export type ChainStep =
           node: ShorelineNode;
           outer: SourceSpan;
       };
+
+/** A link of a chain after its head. What it applies to ends at `dotStart`. */
+export type TailStep =
+    | {
+          kind: 'method';
+          name: string;
+          key: string;
+          node: CallExpression;
+          dotStart: number;
+      }
+    | {
+          kind: 'member';
+          name: string;
+          key: string;
+          node: ShorelineNode;
+          dotStart: number;
+      };
+
+export type CallStep = Extract<ChainHead | TailStep, { node: CallExpression }>;
+
+/** A fluent chain, each step keyed by its name and by repeats of that name. */
+export interface Chain {
+    readonly head: ChainHead;
+    readonly tail: readonly TailStep[];
+}
+
+type Unkeyed<Step> = Step extends unknown ? Omit<Step, 'key'> : never;
 
 /** Extracts a dotted `$namespace.fn` base callee name (e.g. `$tr808.kick` -> `tr808.kick`), or null. */
 function namespaceCalleeName(callee: ShorelineNode): string | null {
@@ -70,123 +75,77 @@ function namespaceCalleeName(callee: ShorelineNode): string | null {
     return null;
 }
 
-type RawChainStep =
-    | Omit<Extract<ChainStep, { kind: 'call' }>, 'key'>
-    | Omit<Extract<ChainStep, { kind: 'method' }>, 'key'>
-    | Omit<Extract<ChainStep, { kind: 'member' }>, 'key'>
-    | Omit<Extract<ChainStep, { kind: 'base' }>, 'key'>;
+function headOf(node: ShorelineNode, outer: SourceSpan): Unkeyed<ChainHead> {
+    if (node.type === 'CallExpression') {
+        const { callee } = node;
+        const name = isIdentifier(callee)
+            ? callee.name.replace(/^\$/, '') || '$'
+            : namespaceCalleeName(callee);
+        if (name !== null) {
+            return { kind: 'call', name, node, outer };
+        }
+    }
+    const isPattern =
+        node.type === 'TaggedTemplateExpression' && isPatternTag(node);
+    const name = isPattern ? 'pattern' : node.type;
+    return { kind: 'base', name, node, outer };
+}
 
-function assignChainKeys(rawSteps: RawChainStep[]): ChainStep[] {
+/** Names the steps of a chain in order: `lpf`, and `lpf@2` for its next `lpf`. */
+function stepKeys(): (name: string) => string {
     const counts = new Map<string, number>();
-    return rawSteps.map((step) => {
-        const prev = counts.get(step.name) ?? 0;
-        const next = prev + 1;
-        counts.set(step.name, next);
-        const key = next === 1 ? step.name : `${step.name}@${next}`;
-        return { ...step, key } as ChainStep;
-    });
+    return (name) => {
+        const count = (counts.get(name) ?? 0) + 1;
+        counts.set(name, count);
+        return count === 1 ? name : `${name}@${count}`;
+    };
 }
 
-export function unwindChain(expr: ShorelineNode): ChainStep[] {
-    const raw: RawChainStep[] = [];
-    let cur: ShorelineNode = unwrapAssertions(expr);
-    let outer: SourceSpan = cur;
+export function unwindChain(expr: ShorelineNode): Chain {
+    const steps: Unkeyed<TailStep>[] = [];
+    let node = unwrapAssertions(expr);
+    let outer: SourceSpan = node;
     while (true) {
-        if (cur.type === 'CallExpression') {
-            const call = cur as ShorelineNode & {
-                type: 'CallExpression';
-                callee: ShorelineNode;
-                arguments: ShorelineNode[];
-            };
-            const ns = namespaceCalleeName(call.callee);
-            if (ns !== null) {
-                raw.push({ kind: 'call', name: ns, node: call, outer });
-                break;
-            }
-            const member = dotMember(call.callee);
-            if (member) {
-                raw.push({
-                    dotStart: outerRange(member.object).end,
-                    kind: 'method',
-                    name: member.name,
-                    node: call,
-                    object: member.object,
-                });
-                outer = outerRange(member.object);
-                cur = unwrapAssertions(member.object);
-                continue;
-            }
-            if (isIdentifier(call.callee)) {
-                raw.push({
-                    kind: 'call',
-                    name: call.callee.name.replace(/^\$/, '') || '$',
-                    node: call,
-                    outer,
-                });
-                break;
-            }
-            raw.push({ kind: 'base', name: call.type, node: call, outer });
+        const call = node.type === 'CallExpression' ? node : null;
+        if (call && namespaceCalleeName(call.callee) !== null) {
             break;
         }
-        const member = dotMember(cur);
-        if (member) {
-            raw.push({
-                dotStart: outerRange(member.object).end,
-                kind: 'member',
-                name: member.name,
-                node: cur,
-                object: member.object,
-            });
-            outer = outerRange(member.object);
-            cur = unwrapAssertions(member.object);
-            continue;
-        }
-        if (cur.type === 'TaggedTemplateExpression' && isPatternTag(cur)) {
-            raw.push({ kind: 'base', name: 'pattern', node: cur, outer });
+        const member = dotMember(call ? call.callee : node);
+        if (!member) {
             break;
         }
-        raw.push({ kind: 'base', name: cur.type, node: cur, outer });
-        break;
+        const { name, object } = member;
+        const objectRange = outerRange(object);
+        const dotStart = objectRange.end;
+        steps.push(
+            call
+                ? { dotStart, kind: 'method', name, node: call }
+                : { dotStart, kind: 'member', name, node },
+        );
+        outer = objectRange;
+        node = unwrapAssertions(object);
     }
-    raw.reverse();
-    return assignChainKeys(raw);
+    const head = headOf(node, outer);
+    const keyOf = stepKeys();
+    return {
+        head: { ...head, key: keyOf(head.name) },
+        tail: steps
+            .reverse()
+            .map((step) => ({ ...step, key: keyOf(step.name) })),
+    };
 }
 
-export type TailStep = Extract<ChainStep, { kind: 'method' | 'member' }>;
-
-export function isTailStep(step: ChainStep): step is TailStep {
-    return step.kind === 'method' || step.kind === 'member';
-}
-
-export function tailStepsEqualOwn(cStep: TailStep, lStep: TailStep): boolean {
-    if (cStep.kind !== lStep.kind || cStep.name !== lStep.name) {
-        return false;
-    }
-    if (cStep.kind === 'member') {
+/** Whether two steps of one kind and name have the same arguments. */
+function haveSameArguments(cStep: TailStep, lStep: TailStep): boolean {
+    if (cStep.kind !== 'method' || lStep.kind !== 'method') {
         return true;
     }
     const cArgs = cStep.node.arguments;
-    const lArgs = (lStep as Extract<ChainStep, { kind: 'method' }>).node
-        .arguments;
-    if (cArgs.length !== lArgs.length) {
-        return false;
-    }
-    for (let i = 0; i < cArgs.length; i++) {
-        if (!canonicalEqual(cArgs[i], lArgs[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
-export function headsAlign(c0: ChainStep, l0: ChainStep): boolean {
-    if (c0.kind !== l0.kind || c0.name !== l0.name) {
-        return false;
-    }
-    if (c0.kind === 'base' && c0.node.type !== l0.node.type) {
-        return false;
-    }
-    return true;
+    const lArgs = lStep.node.arguments;
+    return (
+        cArgs.length === lArgs.length &&
+        cArgs.every((cArg, i) => canonicalEqual(cArg, lArgs[i]))
+    );
 }
 
 /**
@@ -199,33 +158,17 @@ export function pairChainTails(
     cTail: readonly TailStep[],
     lTail: readonly TailStep[],
 ): Array<{ ci: number; li: number }> {
-    const cGroups = new Map<string, number[]>();
-    const lGroups = new Map<string, number[]>();
-    for (let ci = 0; ci < cTail.length; ci++) {
-        const gKey = `${cTail[ci].kind}:${cTail[ci].name}`;
-        let arr = cGroups.get(gKey);
-        if (!arr) {
-            arr = [];
-            cGroups.set(gKey, arr);
-        }
-        arr.push(ci);
-    }
-    for (let li = 0; li < lTail.length; li++) {
-        const gKey = `${lTail[li].kind}:${lTail[li].name}`;
-        let arr = lGroups.get(gKey);
-        if (!arr) {
-            arr = [];
-            lGroups.set(gKey, arr);
-        }
-        arr.push(li);
-    }
+    const groupsOf = (tail: readonly TailStep[]) =>
+        Map.groupBy(tail.keys(), (i) => `${tail[i].kind}:${tail[i].name}`);
+    const cGroups = groupsOf(cTail);
+    const lGroups = groupsOf(lTail);
 
     const cScale = Math.max(1, cTail.length - 1);
     const lScale = Math.max(1, lTail.length - 1);
     const pairs: Array<{ ci: number; li: number }> = [];
     for (const [gKey, cIdxs] of cGroups) {
         const lIdxs = lGroups.get(gKey);
-        if (!lIdxs || lIdxs.length === 0) {
+        if (!lIdxs) {
             continue;
         }
         if (cIdxs.length === 1 && lIdxs.length === 1) {
@@ -252,7 +195,7 @@ export function pairChainTails(
                 const pairScore =
                     dp[i + 1][j + 1] +
                     PAIR_BONUS +
-                    (tailStepsEqualOwn(cTail[ci], lTail[li])
+                    (haveSameArguments(cTail[ci], lTail[li])
                         ? EXACT_BONUS
                         : 0) -
                     Math.abs(ci / cScale - li / lScale);

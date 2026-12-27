@@ -7,8 +7,9 @@ read files and reach the engine.
 
 **Covers:** `src/renderer/`, `src/preload/`
 
-Three parts have pages of their own: [sessions](../main/session/ARCHITECTURE.md),
-[video](video/ARCHITECTURE.md) and [the language server](../lsp/ARCHITECTURE.md),
+Four parts have pages of their own: [sessions](../main/session/ARCHITECTURE.md),
+[history](../main/history/ARCHITECTURE.md), [video](video/ARCHITECTURE.md) and
+[the language server](../lsp/ARCHITECTURE.md),
 with its client in `components/monaco/languageServer/`.
 
 ## How it is put together
@@ -18,12 +19,13 @@ a hook for each job (`app/hooks/`) and passes the results to the components. The
 mixer, the EQ and keyframe panels and the scope canvases are plain classes it
 creates once.
 
-State lives in five places:
+State lives in six places:
 
 | Place               | Holds                                                          |
 | ------------------- | -------------------------------------------------------------- |
 | React state         | Open buffers, the running patch's views, errors, layout        |
 | Small stores        | State that changes often or that far-apart parts read          |
+| Query cache         | Copies of what main and the engine hold, such as the settings  |
 | Controller classes  | Panels, drags and canvases                                     |
 | Monaco models       | The text of each buffer the editor has shown, and places in it |
 | Main and the engine | Files, settings, the session, and what is playing              |
@@ -32,13 +34,19 @@ A **store** is a snapshot with subscribers. Only components that read it, throug
 `useSyncExternalStore`, render when it changes. Examples are
 `app/transportStore.ts`, `mixer/mixerStore.ts` and `app/slotRunState.ts`.
 
+The **query cache** is TanStack Query's. `queries/` has the hooks
+that use it: the config, and what the engine load, module profile and crash
+dialogs read. Other reads, such as the file list and the audio devices, belong to
+the hooks that make them.
+
 ## Talking to main
 
 `src/preload/preload.ts` puts one object, `window.electronAPI`, in the page; code
 imports it from `electronAPI.ts`. Channel names and their types are in
 `src/shared/ipcTypes.ts`, which main's handlers use too. Most calls wait for a
-reply. The `on…` functions listen for messages from main, and return a function
-that stops listening.
+reply; the table in `src/preload/invokeApi.ts` declares them, one line each, and
+their types come from the channel. The `on…` functions listen for messages from
+main, and return a function that stops listening.
 
 ## Buffers and files
 
@@ -70,6 +78,13 @@ What a patch shows inside its code has two parts:
 Playing pattern steps are decorations too
 (`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
 differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
+Each of those shows the code that still plays: inside the end of its outline, or
+struck through where nothing replaces it. A statement that is gone from the text
+is struck through on a line of its own (`components/monaco/removedSlotZones.ts`),
+which stays put, or goes below the caret, so that the line you type on stays where
+it is. While a statement does not parse, it is compared as it last parsed
+(`components/monaco/keptMarks.ts`): its marks move with the text, and go once their
+code is what plays or an edit replaces the whole statement.
 
 ## Pressing Update
 
@@ -77,7 +92,9 @@ differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`)
 
 1. Write any panel or mixer drag in progress into the text, then read the text.
 2. Send it to main and wait. [The map](../../ARCHITECTURE.md) says what happens
-   there. In a session, ask the host to run it.
+   there. In a session, ask the host to run it. If it needs edits that others have
+   not played, the banner says whose and offers to play them too
+   (`app/neededEdits.ts`).
 3. If the run fails, show why in the error banner, and leave the running patch's
    scopes and panels alone.
 4. If it succeeds, build what the new patch shows and place its anchors at once
@@ -89,7 +106,7 @@ differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`)
    which its text lacks.
 
 The engine plays on when the window reloads, and `app/hooks/usePatchPickup.ts`
-picks the playing patch up again.
+picks up the patch that plays, or is about to.
 
 ## Every frame
 
@@ -114,11 +131,17 @@ The mixer (`mixer/MixerController.ts`), the control panel
 (`app/hooks/useControls.ts`) and the EQ and keyframe panels
 (`inlinePanel/InlinePanelHost.ts`) work alike. A drag does three things:
 
-1. **Engine.** Send the value to the module that plays it.
+1. **Engine.** Send the value to the module that plays it, with the buffer its patch
+   was run from (`app/playingModuleParam.ts`). Main drops it once another buffer's
+   patch plays.
 2. **Code.** Replace the value in the model, found through its anchor or its name.
    `app/editGesture.ts` makes the whole drag one undo step.
 3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
-   the code is not marked as waiting for an update.
+   the code is not marked as waiting for an update. Once the control holds still,
+   or a run starts or lands, the edit is written in the runs on their way too, and
+   sent to main's own record of what plays (`src/main/submittedRuns.ts`). An EQ or
+   keyframe call is found there by the text from before the drag, which is how those
+   records still have it.
 
 Going back, the control panel reads its sliders and buttons from the visible text
 and pairs them with the running patch's modules (`app/controlBinding.ts`), so
@@ -136,10 +159,10 @@ Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
 - **Docs** (`components/DocsPanel.tsx`): module pages come from the engine's
   schemas, most others from `src/shared/dsl/`. The guide's chapters are MDX files,
   ordered by `docs/guide/chapterList.ts`.
-- **Settings** live in a config file main owns. `settings/SettingsContext.tsx`
-  shares those that change how code and the performance view look, and
-  `hooks/useEditableConfig.ts` writes single fields. Main sends changes back, hand
-  edits included.
+- **Settings** live in a config file main owns. `queries/config.ts` holds the
+  window's one copy and writes single fields, and `settings/useSettings.ts` picks
+  those that change how code and the performance view look. Main sends changes
+  back, hand edits included.
 - **Commands** are registered by name (`keybindings/commands.ts`), and the menu,
   command palette and keymap run them from there.
 - **Look.** Colors, type sizes, spacing and corners come from `design/tokens.css`

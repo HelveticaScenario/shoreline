@@ -38,6 +38,11 @@ export function fromUntitledSessionPath(
     return match ? `untitled-${match[1]}` : null;
 }
 
+/** Whether absolute paths `a` and `b` are one spelled with other slashes or drive case. */
+export function isSamePath(a: string, b: string): boolean {
+    return normalizeSlashesAndDrive(a) === normalizeSlashesAndDrive(b);
+}
+
 function normalizeSlashesAndDrive(p: string): string {
     const slashed = p.replace(/\\/g, '/');
     return /^\/?[a-zA-Z]:\//.test(slashed)

@@ -36,6 +36,11 @@ test.each([
         300,
     ],
     ['an open template first', `kick: $cycle(\`\n${LINES.join('\n')}`, 301],
+    [
+        'one of many lines first',
+        `kick: $saw(\n${'- 1\n'.repeat(300)}${LINES.join('\n')}`,
+        301,
+    ],
 ])(
     'a patch of 300 tracks with a broken statement is read about once: %s',
     async (_where, source, statements) => {

@@ -66,8 +66,6 @@ export function createPeerDocs(options: {
     hostPeerId: string;
     guestPeerIds: readonly string[];
     onTextMutated: (mutation: DocTextMutation) => void;
-    /** Whether `text` parses whole, as `HostSession` decides it. */
-    parsesWhole?: (filePath: string, text: string) => boolean;
     /** Milliseconds within which a peer's edits merge into one undo step. */
     undoCaptureTimeout?: number;
 }) {
@@ -76,7 +74,7 @@ export function createPeerDocs(options: {
     const disconnected = new Set<string>();
 
     const docs = new WorkspaceDocStore({
-        onNetworkUpdate: (_path, update, excludePeerId) => {
+        onNetworkUpdate: (_path, update, { excludePeerId }) => {
             for (const [peerId, peer] of peers) {
                 if (
                     peerId === hostPeerId ||
@@ -96,7 +94,6 @@ export function createPeerDocs(options: {
         },
         localPeerId: () => hostPeerId,
         onTextMutated: options.onTextMutated,
-        parsesWhole: options.parsesWhole,
     });
 
     docs.ensureDoc(filePath, options.initialSource);
@@ -115,10 +112,12 @@ export function createPeerDocs(options: {
             if (disconnected.has(peerId)) {
                 return;
             }
+            const kind = origin === undo ? 'undo' : 'typing';
             if (peerId === hostPeerId) {
-                docs.applyLocalRendererUpdate(filePath, update);
+                docs.applyLocalRendererUpdate(filePath, update, kind);
             } else {
-                docs.applyRemoteUpdate(filePath, update, false, peerId);
+                const message = docs.encodeUpdateWire(update);
+                docs.handleSyncMessage(filePath, message, peerId, kind);
             }
         });
         const peer = { doc, id: peerId, text, undo };

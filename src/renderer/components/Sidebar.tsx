@@ -2,6 +2,7 @@ import {
     Activity,
     BookOpen,
     Files,
+    History as HistoryIcon,
     type LucideIcon,
     Settings,
     SlidersHorizontal,
@@ -21,7 +22,13 @@ import { useSidebarOpen, useSidebarSide } from './sidebarLayout';
 import './Sidebar.css';
 
 export type SidebarTab =
-    'explorer' | 'control' | 'perform' | 'session' | 'docs' | 'settings';
+    | 'explorer'
+    | 'history'
+    | 'control'
+    | 'perform'
+    | 'session'
+    | 'docs'
+    | 'settings';
 
 const OPEN_SETTINGS_COMMAND = 'shoreline.openSettings';
 const WIDTH_STORAGE_KEY = 'modular_sidebar_width';
@@ -32,6 +39,7 @@ const WORKSPACE_MIN_WIDTH = 240;
 
 const TABS: { id: SidebarTab; label: string; icon: LucideIcon }[] = [
     { id: 'explorer', label: 'Explorer', icon: Files },
+    { id: 'history', label: 'History', icon: HistoryIcon },
     { id: 'control', label: 'Control', icon: SlidersHorizontal },
     { id: 'perform', label: 'Perform', icon: Activity },
     { id: 'session', label: 'Session', icon: Users },
@@ -43,6 +51,8 @@ interface SidebarProps {
     /** The editor column the sidebar stands beside. */
     children: ReactNode;
     explorerContent: ReactNode;
+    /** Mounted only while shown, so it reads nothing while hidden. */
+    historyContent: ReactNode;
     controlContent: ReactNode;
     performContent: ReactNode;
     sessionContent: ReactNode;
@@ -66,6 +76,7 @@ interface SidebarProps {
 export function Sidebar({
     children,
     explorerContent,
+    historyContent,
     controlContent,
     performContent,
     sessionContent,
@@ -173,6 +184,7 @@ export function Sidebar({
                         </h2>
                         <div className="app-sidebar-content">
                             {activeTab !== 'docs' &&
+                                activeTab !== 'history' &&
                                 activeTab !== 'settings' &&
                                 activeTab !== 'session' &&
                                 {
@@ -180,6 +192,7 @@ export function Sidebar({
                                     explorer: explorerContent,
                                     perform: performContent,
                                 }[activeTab]}
+                            {shownTab === 'history' && historyContent}
                             {/* Stays mounted so pending connection state and form inputs survive tab switches. */}
                             <div
                                 className="app-sidebar-pane"

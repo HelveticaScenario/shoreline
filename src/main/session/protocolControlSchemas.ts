@@ -355,6 +355,7 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
         }),
         z.object({
             bufferPath: z.string().min(1).max(1024),
+            codeOnly: z.boolean().optional(),
             group: GroupPathSchema,
             kind: z.literal('button'),
             label: z.string().min(1).max(128),

@@ -1,34 +1,19 @@
-import type { SourceEdit } from '@shoreline/lang';
+import { diffEdits, type SourceEdit } from '@shoreline/lang';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import type { EditKind } from '../../shared/sessionTypes';
 import { seedDocFromYjsState } from './docInitialState';
 import {
-    isHostControlOrigin,
-    observeTextMutations,
     type DocTextMutation,
-    type HostControlOrigin,
+    EditOrigin,
+    observeTextMutations,
 } from './docTextMutation';
-import { PeerEditHistory, type ViewChar } from './peerEditHistory';
+import { bringsOnlyText, CONTENT_KEY } from './textUpdate';
 
-const CONTENT_KEY = 'content';
-const LOCAL_RENDERER_ORIGIN = 'local-renderer';
 const INIT_ORIGIN = 'init-disk';
-
-interface RemotePeerOrigin {
-    kind: 'remote-peer';
-    peerId?: string;
-}
-
-function isRemotePeerOrigin(origin: unknown): origin is RemotePeerOrigin {
-    return (
-        typeof origin === 'object' &&
-        origin !== null &&
-        (origin as RemotePeerOrigin).kind === 'remote-peer'
-    );
-}
 
 export interface WorkspaceDocCallbacks {
     /**
@@ -38,7 +23,7 @@ export interface WorkspaceDocCallbacks {
     onNetworkUpdate: (
         filePath: string,
         update: Uint8Array,
-        excludePeerId?: string,
+        about: { excludePeerId?: string; kind: EditKind },
     ) => void;
     /** Emitted when remote peer updates or Host control/disk edits should reach the local renderer. */
     onRendererUpdate: (filePath: string, update: Uint8Array) => void;
@@ -46,11 +31,6 @@ export interface WorkspaceDocCallbacks {
     onTextMutated?: (mutation: DocTextMutation) => void;
     /** The peer id of this process's own performer, the author of local renderer edits. */
     localPeerId?: () => string;
-    /**
-     * Whether `text` of `filePath` parses whole, so its edit history can be
-     * forgotten. Without it every edit is forgotten at once.
-     */
-    parsesWhole?: (filePath: string, text: string) => boolean;
 }
 
 interface TrackedDoc {
@@ -59,7 +39,6 @@ interface TrackedDoc {
     doc: Y.Doc;
     text: Y.Text;
     savedContent: string | null;
-    history: PeerEditHistory;
 }
 
 /**
@@ -110,13 +89,6 @@ export class WorkspaceDocStore {
                 : undefined;
         const entry: TrackedDoc = {
             doc,
-            history: new PeerEditHistory(
-                text,
-                [LOCAL_RENDERER_ORIGIN],
-                (origin) => this.typedBy(origin),
-                (content) =>
-                    this.callbacks.parsesWhole?.(entry.path, content) ?? true,
-            ),
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,
@@ -140,53 +112,30 @@ export class WorkspaceDocStore {
         }
         const { onTextMutated } = this.callbacks;
         if (onTextMutated) {
-            observeTextMutations(text, entry, {
-                authorOf: (origin) =>
-                    this.typedBy(origin) ??
-                    (isHostControlOrigin(origin)
-                        ? (origin.peerId ?? null)
-                        : null),
-                initOrigin: INIT_ORIGIN,
-                onMutation: onTextMutated,
-            });
+            observeTextMutations(text, entry, onTextMutated);
         }
 
         doc.on('update', (update: Uint8Array, origin: unknown) => {
-            if (origin === LOCAL_RENDERER_ORIGIN) {
-                this.callbacks.onNetworkUpdate(entry.path, update);
-            } else if (isHostControlOrigin(origin)) {
-                this.callbacks.onNetworkUpdate(entry.path, update);
+            if (!(origin instanceof EditOrigin)) {
+                return;
+            }
+            const { author, from, kind } = origin;
+            if (from !== 'renderer') {
                 this.callbacks.onRendererUpdate(entry.path, update);
-            } else if (isRemotePeerOrigin(origin)) {
-                this.callbacks.onRendererUpdate(entry.path, update);
-                if (origin.peerId) {
-                    this.callbacks.onNetworkUpdate(
-                        entry.path,
-                        update,
-                        origin.peerId,
-                    );
-                }
+            }
+            // An edit that a Guest gets from the Host goes no further.
+            if (from !== 'peer') {
+                this.callbacks.onNetworkUpdate(entry.path, update, { kind });
+            } else if (author) {
+                this.callbacks.onNetworkUpdate(entry.path, update, {
+                    excludePeerId: author,
+                    kind,
+                });
             }
         });
 
         this.docs.set(filePath, entry);
         return entry;
-    }
-
-    /** The performer who typed a transaction with `origin`, or null for any other change. */
-    private typedBy(origin: unknown): string | null {
-        if (origin === LOCAL_RENDERER_ORIGIN) {
-            return this.callbacks.localPeerId?.() ?? LOCAL_RENDERER_ORIGIN;
-        }
-        return isRemotePeerOrigin(origin) ? (origin.peerId ?? null) : null;
-    }
-
-    /**
-     * `filePath` without the edits others than `peerId` made since it last
-     * parsed whole, or null when nobody else edited it since.
-     */
-    viewOf(filePath: string, peerId: string): readonly ViewChar[] | null {
-        return this.docs.get(filePath)?.history.viewOf(peerId) ?? null;
     }
 
     /** Encode full Yjs state for hydrating the local renderer's `Y.Doc`. */
@@ -230,22 +179,29 @@ export class WorkspaceDocStore {
     /**
      * Handle an incoming `y-protocols/sync` wire message for an already-tracked doc.
      * Returns an optional reply payload (e.g. `SyncStep2` when receiving `SyncStep1`).
+     * Only a single update can be of a `kind`: a sync holds everything a peer
+     * did while away, typing included. A message that brings anything but text
+     * is dropped.
      */
     handleSyncMessage(
         filePath: string,
         payload: Uint8Array,
         senderPeerId?: string,
+        kind: EditKind = 'typing',
     ): { reply: Uint8Array | null; messageType: number } | null {
         const entry = this.docs.get(filePath);
-        if (!entry) {
+        if (!entry || !bringsOnlyText(payload)) {
             return null;
         }
         const decoder = decoding.createDecoder(payload);
         const replyEncoder = encoding.createEncoder();
-        const origin: RemotePeerOrigin = {
-            kind: 'remote-peer',
-            peerId: senderPeerId,
-        };
+        const isUpdate =
+            decoding.peekVarUint(decoder) === syncProtocol.messageYjsUpdate;
+        const origin = new EditOrigin(
+            'peer',
+            isUpdate ? kind : 'typing',
+            senderPeerId,
+        );
         const messageType = syncProtocol.readSyncMessage(
             decoder,
             replyEncoder,
@@ -290,32 +246,43 @@ export class WorkspaceDocStore {
         }
     }
 
-    /** Apply a Yjs binary update originating from the local renderer's Monaco editor. */
-    applyLocalRendererUpdate(filePath: string, update: Uint8Array): void {
+    /**
+     * Apply a Yjs binary update originating from the local renderer's Monaco
+     * editor.
+     */
+    applyLocalRendererUpdate(
+        filePath: string,
+        update: Uint8Array,
+        kind: EditKind = 'typing',
+    ): void {
         const entry = this.docs.get(filePath);
         if (!entry) {
             return;
         }
-        Y.applyUpdate(entry.doc, update, LOCAL_RENDERER_ORIGIN);
+        const author = this.callbacks.localPeerId?.();
+        Y.applyUpdate(
+            entry.doc,
+            update,
+            new EditOrigin('renderer', kind, author),
+        );
     }
 
     /**
      * Apply one or more sequential minimal edits computed by the Host's
-     * semantic control commit queue inside a single atomic Yjs transaction.
+     * semantic control commit queue, or read from disk, inside a single atomic
+     * Yjs transaction.
      */
     applyHostAtomicEdits(
         filePath: string,
         edits: readonly SourceEdit[],
         authorPeerId?: string,
+        kind: EditKind = 'control',
     ): void {
         const entry = this.docs.get(filePath);
         if (!entry || edits.length === 0) {
             return;
         }
-        const origin: HostControlOrigin = {
-            kind: 'host-control',
-            peerId: authorPeerId,
-        };
+        const origin = new EditOrigin('host', kind, authorPeerId);
         entry.doc.transact(() => {
             for (const edit of edits) {
                 const deleteCount = Math.max(0, edit.end - edit.start);
@@ -330,34 +297,9 @@ export class WorkspaceDocStore {
         }, origin);
     }
 
-    /** Apply a raw remote Yjs update directly (used by tests and helper callers). */
-    applyRemoteUpdate(
-        filePath: string,
-        update: Uint8Array,
-        initialSync = false,
-        senderPeerId?: string,
-    ): void {
-        const existed = this.docs.has(filePath);
-        const entry = this.ensureDoc(filePath);
-        if (!existed && initialSync) {
-            Y.applyUpdate(entry.doc, update, INIT_ORIGIN);
-            entry.savedContent = entry.text.toJSON();
-            this.callbacks.onRendererUpdate(
-                entry.path,
-                Y.encodeStateAsUpdate(entry.doc),
-            );
-            return;
-        }
-        const origin: RemotePeerOrigin = {
-            kind: 'remote-peer',
-            peerId: senderPeerId,
-        };
-        Y.applyUpdate(entry.doc, update, origin);
-    }
-
     /**
-     * Replace a file's content with what was written to disk on the Host, as
-     * an edit by `authorPeerId`.
+     * Makes a file's content what was written to disk on the Host, as edits by
+     * `authorPeerId` to only what differs.
      */
     syncFromDisk(
         filePath: string,
@@ -369,37 +311,12 @@ export class WorkspaceDocStore {
             return;
         }
         const normalized = normalizeLf(diskContent);
-        const current = entry.text.toJSON();
         entry.savedContent = normalized;
-        if (current === normalized) {
-            return;
-        }
-        let prefix = 0;
-        const minLen = Math.min(current.length, normalized.length);
-        while (
-            prefix < minLen &&
-            current.charCodeAt(prefix) === normalized.charCodeAt(prefix)
-        ) {
-            prefix++;
-        }
-        let suffix = 0;
-        while (
-            suffix < minLen - prefix &&
-            current.charCodeAt(current.length - 1 - suffix) ===
-                normalized.charCodeAt(normalized.length - 1 - suffix)
-        ) {
-            suffix++;
-        }
         this.applyHostAtomicEdits(
             filePath,
-            [
-                {
-                    end: current.length - suffix,
-                    start: prefix,
-                    text: normalized.slice(prefix, normalized.length - suffix),
-                },
-            ],
+            diffEdits(entry.text.toJSON(), normalized).toReversed(),
             authorPeerId,
+            'typing',
         );
     }
 

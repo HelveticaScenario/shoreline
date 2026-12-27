@@ -1,6 +1,6 @@
 /** Always-on buffer CRDT hooks: state export for Host seeding, and `EditGesture` previews and undo grouping. */
 
-import type { TextEdit } from './yjsPreviewRegions';
+import type { SourceEdit } from '@shoreline/lang';
 
 type BufferStateEncoder = (
     bufferId: string,
@@ -31,7 +31,7 @@ interface BufferGestureHook {
     preview(
         uri: BufferUri,
         isContinuation: boolean,
-        edits: readonly TextEdit[],
+        edits: readonly SourceEdit[],
         write: () => void,
     ): void;
     land(uri: BufferUri): void;
@@ -52,7 +52,7 @@ export function setBufferGestureHook(hook: BufferGestureHook | null): void {
 export function previewBufferGesture(
     uri: BufferUri,
     isContinuation: boolean,
-    edits: readonly TextEdit[],
+    edits: readonly SourceEdit[],
     write: () => void,
 ): void {
     if (bufferGestureHook) {

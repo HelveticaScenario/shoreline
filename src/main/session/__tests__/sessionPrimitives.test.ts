@@ -88,6 +88,16 @@ describe('protomux protocol & zod schemas', () => {
             filePath: 'main.sl',
             payload: new Uint8Array([1, 2, 3, 4, 5]),
         });
+        chA.sendYjs({
+            filePath: 'main.sl',
+            kind: 'control',
+            payload: new Uint8Array([6]),
+        });
+        chA.sendYjs({
+            filePath: 'main.sl',
+            kind: 'undo',
+            payload: new Uint8Array([7]),
+        });
         chA.sendAssetChunk({
             data: new Uint8Array([9, 8]),
             offset: 1024,
@@ -100,7 +110,21 @@ describe('protomux protocol & zod schemas', () => {
             { guestKey: 'k', name: 'Alice', t0: 1234, type: 'hello' },
         ]);
         expect(recvYjs).toEqual([
-            { filePath: 'main.sl', payload: new Uint8Array([1, 2, 3, 4, 5]) },
+            {
+                filePath: 'main.sl',
+                kind: 'typing',
+                payload: new Uint8Array([1, 2, 3, 4, 5]),
+            },
+            {
+                filePath: 'main.sl',
+                kind: 'control',
+                payload: new Uint8Array([6]),
+            },
+            {
+                filePath: 'main.sl',
+                kind: 'undo',
+                payload: new Uint8Array([7]),
+            },
         ]);
         expect(recvAssets).toEqual([
             { data: new Uint8Array([9, 8]), offset: 1024, reqId: 'req-1' },
@@ -604,6 +628,18 @@ describe('WorkspaceDocStore', () => {
         expect(store.getContent('sub/a.sl')).toBe('line1\nline2-updated\n');
         store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
         expect(netUpdates).toBe(1);
+        const deltas: unknown[] = [];
+        aDoc.text.observe(({ delta }) => deltas.push(delta));
+        store.syncFromDisk('sub/a.sl', 'line0\nline2-updated\n!', 'host');
+        expect(deltas, 'as edits to only what differs').toEqual([
+            [
+                { delete: 5 },
+                { insert: 'line0' },
+                { retain: '\nline2-updated\n'.length },
+                { insert: '!' },
+            ],
+        ]);
+        store.syncFromDisk('sub/a.sl', 'line1\nline2-updated\n', 'host');
 
         // In-place rename preserves Y.Doc clientID and handles folder prefixes.
         store.rename('sub', 'renamed');

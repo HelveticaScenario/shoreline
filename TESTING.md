@@ -60,7 +60,7 @@ Shoreline is an Electron app (React/TypeScript renderer) on a Rust DSP engine. T
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every PR: the native build, `pnpm test:unit` and the parser-parity check in one job; affected-crate `cargo test` (`scripts/test-rust-affected.mjs --base <sha>`, or full workspace on pushes to `master`), `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets` in another. E2E tests run locally only. `.github/workflows/release.yml` tests each packaged app; Windows runners have no audio output, so there it checks the files alone.
+`.github/workflows/ci.yml` runs on every PR: the native build, `pnpm test:unit` and the parser-parity check in one job; affected-crate `cargo test` (`scripts/test-rust-affected.mjs --base <sha>`, or full workspace on pushes to `master`), `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets` in another. `.github/workflows/proof.yml` runs `pnpm prove` on a PR that changes the session kernel or its proof. E2E tests run locally only. `.github/workflows/release.yml` tests each packaged app; Windows runners have no audio output, so there it checks the files alone.
 
 ## Audio-thread allocations
 

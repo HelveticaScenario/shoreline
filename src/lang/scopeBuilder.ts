@@ -13,6 +13,7 @@ import { hoistsIn } from './hoistAnalysis';
 import { openNode } from './nodeBase';
 import type { Binding, BindingKind, Scope } from './scope';
 import {
+    MISSING_NAME,
     nameMeaning,
     patternNames,
     writtenNames,
@@ -72,9 +73,6 @@ const KIND_MEANINGS: Partial<Record<BindingKind, readonly NameMeaning[]>> = {
     import: ['value', 'type', 'namespace'],
     namespace: ['value', 'namespace'],
 };
-
-/** The name `acorn-loose` gives a name it cannot read. */
-const MISSING_NAME = '✖';
 
 class ScopeRecord implements Scope {
     readonly bindings = new Map<string, Binding>();
