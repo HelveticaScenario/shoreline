@@ -1,5 +1,5 @@
 import { type Change, has, rediffTaken, type State } from './changes';
-import { isSeparator } from './telling';
+import { entryIn, isSeparator } from './telling';
 
 /**
  * `state`, with every way to tell each change that was taken remembered, such
@@ -26,7 +26,7 @@ export function remembered(state: State): State {
 
 /** An entry that was added with a comma or a space beside it, as only the entry. */
 function bare(change: Change): Change[] {
-    const text = change.text.replace(/^[\s,]+|[\s,]+$/g, '');
+    const text = entryIn(change.text);
     const isBeside = /^(?: |\s*,)|(?:,\s*| )$/.test(change.text);
     return change.from === change.to && isBeside && text !== ''
         ? [{ ...change, text }]

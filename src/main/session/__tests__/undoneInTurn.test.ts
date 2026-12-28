@@ -301,7 +301,7 @@ describe.each([
         expect(source).toBe(patch.replace('fm: 1,\n    sync: 2', options));
     });
 
-    it('gives a value back that they changed once they had moved it', async () => {
+    it('leaves an option that they moved theirs, with the value that they moved', async () => {
         await begin("a: $saw('c2', { fm: 1, sync: 2 })\n");
         all([
             ['ben', '||fm', 'shape: 3, '],
@@ -312,6 +312,8 @@ describe.each([
         sim.peer('ann').undo.stopCapturing();
         all([['ann', 'fm: |9|', '7'], ANN_UNDOES]);
         const { source } = await sim.run('ben');
-        expect(source).toBe("a: $saw('c2', { fm: 9, shape: 3, sync: 2 })\n");
+        expect(source).toBe("a: $saw('c2', { shape: 3, fm: 1, sync: 2 })\n");
+        const { source: anns } = await sim.run('ann');
+        expect(anns).toBe("a: $saw('c2', { fm: 9, shape: 3, sync: 2 })\n");
     });
 });

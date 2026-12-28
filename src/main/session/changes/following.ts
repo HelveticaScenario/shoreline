@@ -153,6 +153,23 @@ function lessAdded(
     return { ...at, start: item?.head.start ?? at.start };
 }
 
+/** `at` up to a comma that was written in it, after which another entry goes on. */
+function upToComma(
+    text: string,
+    kind: Item['kind'],
+    at: SourceSpan,
+    edit: SourceEdit,
+): SourceSpan {
+    if (kind !== 'entry' || !edit.text.includes(',')) {
+        return at;
+    }
+    const item = itemsIn(text).find(
+        (each) => each.kind === kind && each.head.start === at.start,
+    );
+    const isIn = item && edit.start < at.end && item.end <= edit.start;
+    return isIn ? { ...at, end: item.end } : at;
+}
+
 /** Whether edits delete one key, so an item is still what it was before those. */
 const isBackspace = (edits: readonly SourceEdit[]): boolean =>
     edits.every(({ end, start, text }) => text === '' && end - start === 1);
@@ -195,7 +212,12 @@ function followerIn(
             // Lines below one that was cut are not what is left of it.
             return /^\s*\n/.test(next.slice(at.start, at.end))
                 ? null
-                : grown(next, kind, lessAdded(next, kind, at, edit), edit);
+                : upToComma(
+                      next,
+                      kind,
+                      grown(next, kind, lessAdded(next, kind, at, edit), edit),
+                      edit,
+                  );
         }, was);
     return (gone) => {
         const { change, item } = gone;

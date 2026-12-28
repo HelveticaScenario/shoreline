@@ -7,8 +7,8 @@ import {
     textOf,
 } from './changes';
 import type { Written } from './backlog';
-import { readPatch } from './patches';
-import type { Place } from './places';
+import { isSameCode, readPatch } from './patches';
+import { type Place, placesOf } from './places';
 import { habitsIn, placesBeside } from './placing';
 import { isWord } from './telling';
 import { settle } from './settle';
@@ -46,6 +46,24 @@ export function controlEditIn(
             return write(next, each, place);
         },
         state,
+    );
+}
+
+/** Whether an edit only lays out code that someone else holds and that never played. */
+export function isLayoutIn(state: State, made: Written): boolean {
+    const { author, end, kind, start, text } = made;
+    const live = textOf(state);
+    return (
+        kind === 'typing' &&
+        (text + live.slice(start, end)).trim() === '' &&
+        placesOf(state.changes).some(
+            ({ change, ...place }) =>
+                change.owner !== author &&
+                change.owner !== NOBODY &&
+                place.start < start &&
+                end < place.end,
+        ) &&
+        isSameCode(live, live.slice(0, start) + text + live.slice(end))
     );
 }
 

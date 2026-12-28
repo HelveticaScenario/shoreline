@@ -162,7 +162,7 @@ const CASES: readonly Case[] = [
             ['ana', '||gate', 'phase: 14, '],
         ],
         {
-            ana: "x: $saw('c2', { phase: 14, gate: 1, fm: 11 })",
+            ana: "x: $saw('c2', { phase: 14, fm: 11, gate: 1 })",
             cy: "x: $saw('c2', { fmMode: 12, gate: 13 })",
         },
     ],
@@ -176,7 +176,7 @@ const CASES: readonly Case[] = [
             ['ana', '12,\n||', '    phase: 15,\n'],
         ],
         {
-            ana: "x: $saw('c', { phase: 15, gate: 1, fm: 11, pw: 2 })",
+            ana: "x: $saw('c', { phase: 15, fm: 11, gate: 1, pw: 2 })",
             cy: "x: $saw('c', { fmMode: 12, gate: 13, pw: 2 })",
         },
     ],
