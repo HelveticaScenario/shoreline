@@ -5,6 +5,10 @@ include "commits.dfy"
 include "rebases.dfy"
 include "rediffs.dfy"
 include "marks.dfy"
+include "stretches.dfy"
+include "giveBacks.dfy"
+include "reorders.dfy"
+include "movedEdits.dfy"
 
 /**
  * What holds in a session, for any text and any steps, whether or not anything
@@ -18,6 +22,10 @@ module Session {
   import opened Rebases
   import opened Rediffs
   import opened Marks
+  import Stretches
+  import GiveBacks
+  import Reorders
+  import MovedEdits
 
   /** Everything that happens to a buffer that plays. */
   datatype Step =
@@ -33,6 +41,10 @@ module Session {
     | Rediff(i: nat, j: nat, first: nat, last: nat, cs: seq<Change>)
     /** What is remembered of edits that others took is told as `cs`. */
     | RediffTaken(cs: seq<Change>)
+    /** `author` moved options past others, and holds with everyone else what `cs` says. */
+    | Reorder(author: string, move: Reorders.Move, carried: seq<Stretches.Tiles>, cs: seq<Change>)
+    /** Others are given back what they wrote of what `author` holds, as `cs` says. */
+    | GiveBack(author: string, cs: seq<Change>)
 
   /** Whether a step changes the text everyone sees. */
   predicate IsWriting(step: Step) { step.Edit? || step.ControlEdit? }
@@ -48,6 +60,8 @@ module Session {
     case Rebase(from, to, _, _, _) => from <= to <= |s.playing|
     case Rediff(_, _, _, _, _) => true
     case RediffTaken(_) => true
+    case Reorder(_, _, _, _) => true
+    case GiveBack(_, _) => true
   }
 
   function Next(s: State, step: Step): (t: State)
@@ -69,6 +83,10 @@ module Session {
       RediffKeepsText(s, i, j, first, last, cs);
       Rediffs.Rediff(s, i, j, first, last, cs)
     case RediffTaken(cs) => Rediffs.RediffTaken(s, cs)
+    case Reorder(author, move, carried, cs) =>
+      Reorders.ReorderKeepsText(s, author, move, carried, cs);
+      Reorders.Reorder(s, author, move, carried, cs)
+    case GiveBack(author, cs) => GiveBacks.GiveBack(s, author, cs)
   }
 
   predicate CanAll(s: State, steps: seq<Step>)
@@ -122,6 +140,8 @@ module Session {
       case Rebase(from, to, value, owner, follows) => RebaseKeepsText(s, from, to, value, owner, follows);
       case Rediff(i, j, first, last, cs) => RediffKeepsText(s, i, j, first, last, cs);
       case RediffTaken(_) =>
+      case Reorder(author, move, carried, cs) => Reorders.ReorderKeepsText(s, author, move, carried, cs);
+      case GiveBack(_, _) =>
       case _ => WritingKeepsText(s, step);
     }
   }
@@ -145,6 +165,7 @@ module Session {
    * and what they type gives you back none that someone took; or an update plays
    * that has none of your edits; or a control moves that no edit of yours is to;
    * or edits of someone else's, or any that are remembered, are told otherwise.
+   * Rules 12 and 13 say what is yours once someone moves options or gives code back.
    */
   predicate IsOfOthers(s: State, step: Step, you: string)
     requires Valid(s) && Can(s, step)
@@ -157,6 +178,8 @@ module Session {
     case Rebase(from, to, _, owner, follows) => owner != you && forall c <- Under(s, from, to, follows).1 :: c.owner != you
     case Rediff(i, _, _, _, _) => i < |s.changes| ==> s.changes[i].owner != you
     case RediffTaken(_) => true
+    case Reorder(_, _, _, _) => false
+    case GiveBack(_, _) => false
   }
 
   predicate AreOfOthers(s: State, steps: seq<Step>, you: string)
@@ -183,6 +206,8 @@ module Session {
         case Rebase(from, to, value, owner, follows) => RebaseKeepsPending(s, from, to, value, owner, follows, you);
         case Rediff(i, j, first, last, cs) => RediffKeepsPending(s, i, j, first, last, cs, you);
         case RediffTaken(_) =>
+        case Reorder(_, _, _, _) =>
+        case GiveBack(_, _) =>
       }
       YoursStay(Next(s, steps[0]), steps[1..], you);
     }
@@ -508,6 +533,97 @@ module Session {
   {
     var known := (c: Change) => pick(c) && (c.owner == you || agreed(c) || c.owner == Nobody);
     MarksAreNoCode(s.playing, s.changes, pick, known, 0, |s.playing|);
+  }
+
+  // 12. Reordering a call's options is nobody's edit. What plays has the same ones in
+  // another order, and so does your update if someone else reorders them, with what
+  // you are given back, unless your own code is broken before them. You hold each
+  // edit that you held, to the same code, and gain only what was remembered as yours,
+  // but for edits of commas and space. The update of whoever reorders them, with the
+  // edits of those given any back, reads as it did, but for commas and space right in
+  // braces.
+  lemma MovingIsNoEdit(s: State, step: Step, you: string)
+    requires Valid(s) && step.Reorder? && you != step.author && Next(s, step) != s
+    ensures var (t, was) := (Next(s, step), Reorders.WasHeld(step.move));
+      var held := Pick(was, IsBy(you));
+      && Reorders.IsSameOptions(s.playing, t.playing)
+      && Fits(held, 0, |s.playing|) && Reorders.IsSameFor(Read(s.playing, held, 0, |s.playing|), UpdateOf(t, you))
+      && (held == Pick(s.changes, IsBy(you)) ==> Reorders.IsSameFor(UpdateOf(s, you), UpdateOf(t, you)))
+      && IsNoLess(s, t, you) && IsNoMore(s, t, you)
+      && GiveBacks.IsAuthorsSame(s, t, step.author, was)
+  {
+    var Reorder(author, move, carried, cs) := step;
+    var (t, who) := (Next(s, step), Reorders.Only(you));
+    Reorders.ReorderKeepsText(s, author, move, carried, cs);
+    Reorders.ReorderPlaysTheSame(s, author, move, carried, cs);
+    Reorders.ReorderKeepsYours(s, author, move, carried, cs, you);
+    PickAgree(Reorders.WasHeld(move), By(who), IsBy(you));
+    OfOne(s, who, you);
+    OfOne(t, who, you);
+    MovedEdits.ReorderKeepsEdits(s, author, move, carried, cs, you);
+    var plain := State(move.q, cs, []);
+    var some := GiveBacks.WithGiven(s, author, Reorders.WasHeld(move));
+    assert Update(plain, By(some)) == Update(t, By(some));
+  }
+
+  /** Whether each edit that `you` hold in `s` you do in `t`, to the same code. */
+  predicate IsNoLess(s: State, t: State, you: string) {
+    multiset(MovedEdits.MadeBy(s.playing, s.changes, you)) <= multiset(MovedEdits.MadeBy(t.playing, t.changes, you))
+  }
+
+  /** Whether each that you hold or that is remembered as yours in `t` was in `s`, as many times. */
+  predicate IsNoMore(s: State, t: State, you: string) {
+    multiset(MovedEdits.MadeBy(t.playing, t.changes, you)) + multiset(MovedEdits.MadeBy(t.playing, t.taken, you))
+      <= multiset(MovedEdits.MadeBy(s.playing, s.changes, you)) + multiset(MovedEdits.MadeBy(s.playing, s.taken, you))
+  }
+
+  // 13. Giving code back changes nothing that plays. You hold what you held if
+  // someone else gives it back, and gain only edits that are remembered as yours, each
+  // once. The update of whoever gives it back, with the edits of those given any,
+  // reads as it did, but for commas and space right in braces.
+  lemma GivingBackIsNoEdit(s: State, step: Step, you: string)
+    requires Valid(s) && step.GiveBack? && you != step.author
+    ensures var t := Next(s, step);
+      && t.playing == s.playing && (forall c <- t.taken :: c in s.taken)
+      && multiset(Pick(s.changes, IsBy(you))) <= multiset(Pick(t.changes, IsBy(you)))
+      && (forall c <- t.changes :: c.owner == you ==>
+            c in s.changes || (GiveBacks.IsIn(s.playing, c) && GiveBacks.IsRemembered(s.playing, c, s.taken)))
+      && |Pick(t.changes, IsBy(you))| + |Pick(t.taken, IsBy(you))|
+        == |Pick(s.changes, IsBy(you))| + |Pick(s.taken, IsBy(you))|
+      && (t != s ==> GiveBacks.IsAuthorsSame(s, t, step.author, Pick(t.changes, IsNotBy(step.author))))
+  {
+    var (t, others) := (Next(s, step), IsNotBy(step.author));
+    GiveBacks.GiveBackKeepsHeld(s, step.author, step.cs, you);
+    PickIn(s.changes, others);
+    PickIn(t.changes, others);
+    GiveBacks.YoursOfOthers(s.changes, step.author, you);
+    GiveBacks.YoursOfOthers(t.changes, step.author, you);
+    PickLess(Pick(s.changes, others), Pick(t.changes, others), IsBy(you));
+    if t != s {
+      var some := GiveBacks.WithGiven(s, step.author, Pick(t.changes, others));
+      assert Update(s.(changes := step.cs), By(some)) == Update(t, By(some));
+    }
+  }
+
+  lemma PickLess(xs: seq<Change>, ys: seq<Change>, pick: Change -> bool)
+    requires multiset(xs) <= multiset(ys)
+    ensures multiset(Pick(xs, pick)) <= multiset(Pick(ys, pick))
+  {
+    forall c ensures multiset(Pick(xs, pick))[c] <= multiset(Pick(ys, pick))[c] {
+      PickCounts(xs, pick, c);
+      PickCounts(ys, pick, c);
+      assert multiset(xs)[c] <= multiset(ys)[c];
+    }
+  }
+
+  lemma PickCounts(cs: seq<Change>, pick: Change -> bool, c: Change)
+    ensures multiset(Pick(cs, pick))[c] == if pick(c) then multiset(cs)[c] else 0
+  {
+    if cs != [] {
+      assert cs == [cs[0]] + cs[1..];
+      PickCounts(cs[1..], pick, c);
+      assert multiset(cs) == multiset{cs[0]} + multiset(cs[1..]);
+    }
   }
 
   lemma OfOne(s: State, who: string -> bool, you: string)

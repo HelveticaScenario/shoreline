@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Proves the rules of shared editing, and checks that the app's kernel
-// (src/main/session/changes/changes.ts) does what the proved one does.
+// (changes.ts, reorder.ts and scans.ts in src/main/session/changes) does what
+// the proved one does.
 //
 // Usage:
 //   node scripts/prove/prove.mjs [--seconds <n>] [--seed <n>]
@@ -25,6 +26,12 @@ const FILES = [
     'rebases',
     'rediffs',
     'marks',
+    'gaps',
+    'scans',
+    'stretches',
+    'giveBacks',
+    'reorders',
+    'movedEdits',
     'session',
 ].map((name) => path.join(PROOF, `${name}.dfy`));
 // A `char` is what one is in JavaScript, half of a surrogate pair included.
@@ -91,7 +98,7 @@ try {
         'the app does what is proved',
         await compareKernels(
             readFileSync(`${out}.js`, 'utf8'),
-            path.join(ROOT, 'src/main/session/changes/changes.ts'),
+            path.dirname(PROOF),
             { seconds: Number(values.seconds), seed: Number(values.seed) },
         ),
     );

@@ -2,12 +2,31 @@
 // steps small enough that every way changes can touch comes up often.
 
 import BigNumber from 'bignumber.js';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { anyGiveBack, anyMove, kindsOf } from './anyMoves.mjs';
+import { randomCode, randomGiveBack, randomMove } from './randomMoves.mjs';
+
+// The app's bundler finds a module without its extension, and Node.js does not.
+registerHooks({
+    resolve: (name, context, next) =>
+        next(/^\.\/\w+$/.test(name) ? `${name}.ts` : name, context),
+});
 
 const OWNERS = ['', 'ana', 'ben', 'cat'];
 const CHARS = ['a', 'b', ',', '\n'];
 const MARKS = [' ', '\t', '\r', '\n', ',', '{', '}'];
-const MODULES = ['_dafny', 'Texts', 'Edits', 'Marks', 'Session'];
+const MODULES = [
+    '_dafny',
+    'Texts',
+    'Edits',
+    'Marks',
+    'Scans',
+    'Stretches',
+    'Reorders',
+    'Session',
+];
 
 /** Random numbers that are the same for the same seed. */
 function randomFrom(seed) {
@@ -32,10 +51,10 @@ function randomFrom(seed) {
 
 /** The proved kernel, with states as the app has them. */
 function loadModel(source) {
-    const { _dafny, Edits, Marks, Session, Texts } = new Function(
-        'require',
-        `${source}\nreturn { ${MODULES.join(', ')} };`,
-    )(() => BigNumber);
+    const { _dafny, Edits, Marks, Reorders, Scans, Session, Stretches, Texts } =
+        new Function('require', `${source}\nreturn { ${MODULES.join(', ')} };`)(
+            () => BigNumber,
+        );
     const big = (n) => new BigNumber(n);
     const seqOf = (cs) =>
         _dafny.Seq.of(
@@ -64,6 +83,23 @@ function loadModel(source) {
             (c) => precedes(changeOf(c)),
             (at) => big(floor(at.toNumber())),
             (at) => big(ceiling(at.toNumber())),
+        );
+    const tilesFor = (tiles) =>
+        _dafny.Seq.of(
+            ...tiles.map(({ cs, from, to }) =>
+                Stretches.Tile.create_Tile(big(from), big(to), seqOf(cs)),
+            ),
+        );
+    const moveFor = (state, { a, b, left, now, playing, right, was }) =>
+        Reorders.Move.create_Move(
+            state.playing,
+            playing,
+            big(a),
+            big(b),
+            seqOf(left),
+            tilesFor(was),
+            tilesFor(now),
+            seqOf(right),
         );
     const next = (state, step) =>
         stateOf(Session.__default.Next(stateFor(state), step));
@@ -130,6 +166,38 @@ function loadModel(source) {
                     seqOf(cs),
                 ),
             ),
+        reorder: (state, author, move, told) =>
+            next(
+                state,
+                Session.Step.create_Reorder(
+                    author,
+                    moveFor(state, move),
+                    _dafny.Seq.of(
+                        ...move.carried.map(({ now, was }) =>
+                            Stretches.Tiles.create_Tiles(
+                                tilesFor(was),
+                                tilesFor(now),
+                            ),
+                        ),
+                    ),
+                    seqOf(told),
+                ),
+            ),
+        giveBack: (state, author, told) =>
+            next(state, Session.Step.create_GiveBack(author, seqOf(told))),
+        /** All that the scanner says of texts, one after the other. */
+        scanned(texts, rest) {
+            const { AreApart, AreEven, AreOptions, HasComma, IsAfter } =
+                Scans.__default;
+            const all = _dafny.Seq.of(...texts);
+            return [
+                ...texts.map((text) => AreOptions(text)),
+                ...texts.map((text) => Scans.__default.IsBefore(text)),
+                AreApart(all, false),
+                AreEven(all, big(0), HasComma(rest)),
+                IsAfter(rest),
+            ];
+        },
         rediffTaken: (state, cs) =>
             next(state, Session.Step.create_RediffTaken(seqOf(cs))),
         textOf: (state) => String(Texts.__default.Text(stateFor(state))),
@@ -257,8 +325,13 @@ function randomState({ below, pick, text }) {
 }
 
 /** Whether both kernels do the same, and what they were run on. */
-export async function compareKernels(model, kernelPath, { seconds, seed }) {
-    const kernel = await import(pathToFileURL(kernelPath).href);
+export async function compareKernels(model, folder, { seconds, seed }) {
+    const load = (name) =>
+        import(pathToFileURL(path.join(folder, `${name}.ts`)).href);
+    const kernel = await load('changes');
+    const { giveBack } = await load('giveBack');
+    const { reorder } = await load('reorder');
+    const scans = await load('scans');
     const proved = loadModel(model);
     const random = randomFrom(seed);
     const { below, flags, pick, text } = random;
@@ -267,17 +340,24 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
         controlEdit: 0,
         edit: 0,
         fair: 0,
+        giveBack: 0,
+        given: 0,
         kept: 0,
         marked: 0,
         rebase: 0,
         rediff: 0,
         rediffTaken: 0,
+        reorder: 0,
+        reordered: 0,
         unfair: 0,
         unkept: 0,
         unmarked: 0,
         untold: 0,
         untoldTaken: 0,
     };
+    /** How many moves of each kind are accepted. */
+    const kinds = {};
+    const scanned = Array.from({ length: 9 }, () => [0, 0]);
     const differences = [];
     const same = (what, app, expected, input) => {
         const [one, other] = [app, expected].map((each) =>
@@ -314,7 +394,56 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             made: { end, start, text: text(3) },
         };
     };
+    const sameScan = () => {
+        const texts = Array.from({ length: 3 }, () => randomCode(random));
+        const rest = randomCode(random);
+        const app = [
+            ...texts.map(scans.areOptions),
+            ...texts.map(scans.isBefore),
+            scans.areApart(texts),
+            scans.areEven(texts, rest),
+            scans.isAfter(rest),
+        ];
+        const expected = proved.scanned(texts, rest);
+        same('scan', app.join(), expected.join(), [texts, rest]);
+        app.forEach((is, i) => {
+            scanned[i][is ? 1 : 0]++;
+        });
+    };
+    /** `state` if a step is refused, with how many are not. */
+    const taken = (kind, state, next) => {
+        counts[kind] += next ? 1 : 0;
+        return next ?? state;
+    };
     const steps = {
+        reorder() {
+            const any = below(2) > 0;
+            const made = (any ? anyMove : randomMove)(
+                random,
+                kernel.read,
+                OWNERS,
+            );
+            const { author, move, state, told } = made;
+            const args = [state, author, move, told];
+            const next = reorder(...args);
+            const app = taken('reordered', state, next);
+            same('reorder', app, proved.reorder(...args), args);
+            for (const [kind, is] of any ? Object.entries(kindsOf(made)) : []) {
+                kinds[kind] = (kinds[kind] ?? 0) + (is && next ? 1 : 0);
+            }
+            sameScan();
+            return app;
+        },
+        giveBack(from) {
+            const { author, state, told } =
+                below(2) > 0
+                    ? anyGiveBack(random, OWNERS)
+                    : randomGiveBack(from, random, OWNERS);
+            const args = [state, author, told];
+            const app = taken('given', state, giveBack(...args));
+            same('giveBack', app, proved.giveBack(...args), args);
+            return app;
+        },
         commit(state) {
             const isPicked = flags();
             const plain = kernel.updateOf(state, isPicked);
@@ -438,6 +567,8 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             'rediffTaken',
             'rediff',
             'controlEdit',
+            'reorder',
+            'giveBack',
             'edit',
             'edit',
         ]);
@@ -451,7 +582,7 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
             state = randomState(random);
         }
     }
-    const did = `${counts.edit} edits (${counts.unfair} told unfairly), ${counts.controlEdit} values that controls wrote, ${counts.commit} updates, ${counts.rebase} control moves, ${counts.rediff} other ways to tell an edit (${counts.untold} refused) and ${counts.rediffTaken} to tell those remembered (${counts.untoldTaken} refused), seed ${seed}`;
+    const did = `${counts.edit} edits (${counts.unfair} told unfairly), ${counts.controlEdit} values that controls wrote, ${counts.commit} updates, ${counts.rebase} control moves, ${counts.reorder} moves of options (${counts.reorder - counts.reordered} refused), ${counts.giveBack} edits to give back (${counts.giveBack - counts.given} refused), ${counts.rediff} other ways to tell an edit (${counts.untold} refused) and ${counts.rediffTaken} to tell those remembered (${counts.untoldTaken} refused), seed ${seed}`;
     return {
         isDone:
             differences.length === 0 &&
@@ -465,7 +596,19 @@ export async function compareKernels(model, kernelPath, { seconds, seed }) {
                 counts.rediff - counts.untold,
                 counts.untoldTaken,
                 counts.rediffTaken - counts.untoldTaken,
+                counts.reordered,
+                counts.reorder - counts.reordered,
+                counts.given,
+                counts.giveBack - counts.given,
+                ...scanned.flat(),
+                ...Object.values(kinds),
             ].every((n) => n > 0),
-        output: [`Compared over ${did}`, ...differences].join('\n'),
+        output: [
+            `Compared over ${did}`,
+            ...Object.entries(kinds)
+                .filter(([, n]) => n === 0)
+                .map(([kind]) => `No move that is accepted has ${kind}`),
+            ...differences,
+        ].join('\n'),
     };
 }

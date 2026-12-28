@@ -4,7 +4,7 @@ import schemasJson from '../../../../crates/modular/schemas.json';
 import { createSessionSim, type SessionSim } from './sessionSim';
 
 /** Code replaced where it is between two `|`, as `by`. */
-type Edit = readonly [who: 'bob' | 'fred', at: string, by: string];
+type Edit = readonly [who: 'bob' | 'fred' | 'host', at: string, by: string];
 
 interface Case {
     readonly what: string;
@@ -313,6 +313,113 @@ it.each<[where: string, edits: readonly Edit[], bobs: string, freds: string]>([
         const plays = (who: string) => track(sim.preview(who).source);
         expect(plays('bob')).toBe(`x:$saw('c',{${bobs}})`);
         expect(plays('fred')).toBe(`x:$saw('c',{${freds}})`);
+    },
+);
+
+it('an update with two entries of one name plays the last as it did, whatever moves', async () => {
+    const edits: readonly Edit[] = [
+        ['bob', 'gate: 2||', ', fm: 5'],
+        ['fred', '|fm: 1, |', ''],
+        ['fred', 'fm: 5||', ', fm: 1'],
+    ];
+    await edited("x: $saw('c', { fm: 1, gate: 2 })", edits, false);
+    const plays = (who: string) => track(sim.preview(who).source);
+    expect(plays('bob')).toBe("x:$saw('c',{fm:1,gate:2,fm:5})");
+    expect(plays('fred')).toBe("x:$saw('c',{gate:2,fm:1})");
+});
+
+describe.each([
+    [
+        'cut and pasted',
+        [
+            ['fred', '|PW, |', ''],
+            ['fred', 'gate: 1||', ', PW'],
+        ],
+    ],
+    ['written again', [['fred', '|PW, gate: 1|', 'gate: 1, PW']]],
+] satisfies [string, Edit[]][])(
+    'an option that someone moves, %s',
+    (_, moves) => {
+        const SINE = "pw: $sine('c', { fm: 2, phase: 3 })";
+        it.each<[what: string, at: string, by: string, pw: string]>([
+            [
+                'added first',
+                '||fm',
+                'sync: 7, ',
+                '{ sync: 7, fm: 2, phase: 3 }',
+            ],
+            [
+                'added between',
+                'fm: 2||',
+                ', sync: 7',
+                '{ fm: 2, sync: 7, phase: 3 }',
+            ],
+            ['deleted', '|fm: 2, |', '', '{ phase: 3 }'],
+            ['deleted all of', '|fm: 2, phase: 3|', '', '{ }'],
+            ['changed', 'fm: |2|', '7', '{ fm: 7, phase: 3 }'],
+        ])(
+            'leaves an option in it theirs that they %s',
+            async (__, at, by, pw) => {
+                const made = `pw: $sine('c', ${pw})`;
+                const said = pw === '{ }' ? "pw: $sine('c', {  })" : made;
+                const filled = (moves as Edit[]).map(
+                    ([who, where, text]): Edit => [
+                        who,
+                        where.replace('PW', said),
+                        text.replace('PW', said),
+                    ],
+                );
+                const playing = `x: $saw('c', { ${SINE}, gate: 1 })`;
+                await edited(playing, [['bob', at, by], ...filled], false);
+                const plays = (who: string) => track(sim.preview(who).source);
+                const all = (one: string) =>
+                    bare(`x: $saw('c', { gate: 1, ${one} })`);
+                expect(plays('bob')).toBe(all(made));
+                expect(plays('fred')).toBe(all(SINE));
+            },
+        );
+
+        it('leaves each what they changed in it', async () => {
+            const said = "pw: $sine('c', { fm: 7, phase: 8 })";
+            const filled = (moves as Edit[]).map(([who, where, text]): Edit => [
+                who,
+                where.replace('PW', said),
+                text.replace('PW', said),
+            ]);
+            const edits: readonly Edit[] = [
+                ['host', 'fm: |2|', '7'],
+                ['bob', 'phase: |3|', '8'],
+                ...filled,
+            ];
+            await edited(`x: $saw('c', { ${SINE}, gate: 1 })`, edits, false);
+            const plays = (who: string) => track(sim.preview(who).source);
+            const all = (options: string) =>
+                bare(
+                    `x: $saw('c', { gate: 1, pw: $sine('c', { ${options} }) })`,
+                );
+            expect(plays('host')).toBe(all('fm: 7, phase: 3'));
+            expect(plays('bob')).toBe(all('fm: 2, phase: 8'));
+            expect(plays('fred')).toBe(all('fm: 2, phase: 3'));
+        });
+    },
+);
+
+it.each([
+    "const n = 'c e'.split(/ /)",
+    'const q = s => { return /[/\'"]/.test(s) }',
+    'const f = (i) => i++ / 2',
+])(
+    'an option keeps who changed it when someone moves it below %s',
+    async (code) => {
+        const edits: readonly Edit[] = [
+            ['bob', 'fm: |1|', '4'],
+            ['fred', '|fm: 4, |', ''],
+            ['fred', 'sync: 2||', ', fm: 4'],
+        ];
+        await edited(`${code}\nx: $saw('c', { fm: 1, sync: 2 })`, edits, false);
+        const plays = (who: string) => track(sim.preview(who).source);
+        expect(plays('bob')).toBe("x:$saw('c',{sync:2,fm:4})");
+        expect(plays('fred')).toBe("x:$saw('c',{sync:2,fm:1})");
     },
 );
 

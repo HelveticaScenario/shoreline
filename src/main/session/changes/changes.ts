@@ -5,11 +5,11 @@
  * by one performer. Nothing here reads the language, so all of it holds for any
  * text, whether or not it parses.
  *
- * `edit`, `controlEdit`, `commit`, `rebase`, `rediff` and `rediffTaken` are the
- * only ways to a new state, and `isUnasked` and `marked` say what an update has
- * besides its sender's changes. What they guarantee is proved in
- * `proof/session.dfy`, about functions of the same names that do the same:
- * change the two together, and run `pnpm prove`.
+ * `edit`, `controlEdit`, `commit`, `rebase`, `rediff` and `rediffTaken`, with
+ * `reorder` and `giveBack` of `reorder.ts`, are the only ways to a new state, and
+ * `isUnasked` and `marked` say what an update has besides its sender's changes.
+ * What they guarantee is proved in `proof/session.dfy`, about functions of the
+ * same names that do the same: change the two together, and run `pnpm prove`.
  */
 
 /** Holds what plays differently from the text because a control moved. */
@@ -194,7 +194,8 @@ export function plainEdit(
 }
 
 /** A text without the space, commas and braces around its code. */
-const codeOf = (text: string): string => text.replace(/[ \t\r\n,{}]+/g, '');
+export const codeOf = (text: string): string =>
+    text.replace(/[ \t\r\n,{}]+/g, '');
 
 /** Whether a change only adds, takes out or replaces such marks. */
 export const isMark = (playing: string, { from, text, to }: Change): boolean =>
@@ -220,7 +221,7 @@ export function marked(state: State, pick: Pick, source: string): string {
 export const isAlike = (one: Change, other: Change): boolean =>
     one.from === other.from && one.to === other.to && one.text === other.text;
 
-const isSame = (one: Change, other: Change): boolean =>
+export const isSame = (one: Change, other: Change): boolean =>
     isAlike(one, other) && one.owner === other.owner;
 
 /** Whether `cs` have a change, by the same one. */
@@ -475,7 +476,7 @@ export function overlap(text: string, next: string): number {
     return length;
 }
 
-const moved = (change: Change, shift: number): Change =>
+export const moved = (change: Change, shift: number): Change =>
     shift === 0
         ? change
         : { ...change, from: change.from + shift, to: change.to + shift };

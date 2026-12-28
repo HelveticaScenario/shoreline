@@ -17,11 +17,12 @@ import {
 } from './changes';
 import { type Patch, readPatch } from './patches';
 import { commasFor } from './commas';
+import { movedTo } from './movedOptions';
 import { withMoves } from './moving';
 import { placesOf } from './places';
 import { settle } from './settle';
+import type { Options, OptionsIn } from './tiling';
 
-type Options = ReturnType<typeof optionsAround>[number];
 type Property = NonNullable<
     ReturnType<ReturnType<typeof entriesByName>['get']>
 >;
@@ -77,32 +78,14 @@ export function reordered(
                 (each, owner) => settle(each, owner, paramResolver),
                 moved,
             );
-            return { ...told, taken: takenIn(state, told) };
+            const next = movedTo(before, state, told, written, optionsIn);
+            if (next) {
+                return next;
+            }
         }
     }
     return state;
 }
-
-/**
- * What is remembered of others' edits in `told`, with what `state` remembers that
- * they do not hold, which is where it was if the same plays.
- */
-function takenIn(state: State, told: State): readonly Change[] {
-    const { changes, playing, taken } = told;
-    const isKept = (change: Change) =>
-        !has(taken, change) &&
-        !changes.some(
-            ({ owner, text }) =>
-                owner === change.owner &&
-                entryIn(text) === entryIn(change.text),
-        );
-    return playing === state.playing
-        ? [...taken, ...state.taken.filter(isKept)]
-        : taken;
-}
-
-/** The options in a text at a place, by default where they are in what plays. */
-type OptionsAt = (source: string, at?: number) => Options | undefined;
 
 interface Move {
     readonly before: State;
@@ -114,7 +97,7 @@ interface Move {
     readonly written: Written;
 }
 
-function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
+function orderedIn(made: Move, optionsIn: OptionsIn): State | null {
     const { before, paramResolver, seen, written } = made;
     const { author } = written;
     const { playing } = made.state;
@@ -248,7 +231,7 @@ const nameIn = (text: string): string | null =>
 /** Who wrote the entry `name` that was in the options, if it read as `code`. */
 function ownerIn(
     { before, seen }: Move,
-    optionsIn: OptionsAt,
+    optionsIn: OptionsIn,
     name: string,
     part: (entry: Property) => SourceSpan,
     code: string,
@@ -273,7 +256,7 @@ function withTheirs(
     made: Move,
     added: ReadonlySet<Change>,
     theirs: readonly Change[],
-    optionsIn: OptionsAt,
+    optionsIn: OptionsIn,
 ): State {
     const {
         state,
@@ -302,9 +285,9 @@ function withTheirs(
 /** `state` with the entries that `author` took out playing still, where they were. */
 function withGone(
     state: State,
-    [was, playing]: OptionsIn,
+    [was, playing]: Placed,
     author: string,
-    optionsIn: OptionsAt,
+    optionsIn: OptionsIn,
 ): State | null {
     const olds = [...entriesByName(was)];
     let next = state;
@@ -337,10 +320,10 @@ function withGone(
 const codeIn = (text: string): number => text.replace(/[\s,]/g, '').length;
 
 /** Options, and the patch that they are in. */
-type OptionsIn = readonly [options: Options, source: string];
+type Placed = readonly [options: Options, source: string];
 
 /** Whether all that has to run in order does so in both, with the same comments. */
-function isSameRun(one: OptionsIn, other: OptionsIn): boolean {
+function isSameRun(one: Placed, other: Placed): boolean {
     const [before, after] = [one, other].map(([options, source]) => {
         const { comments, program } = readPatch(source).tree.parsed;
         return JSON.stringify([

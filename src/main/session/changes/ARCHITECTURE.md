@@ -23,7 +23,8 @@ braces and the commas that it needs, whoever typed those (`marks.ts`). Only wher
 the code beside a comma does not parse without it, or two entries would read as
 one, does whoever deletes the comma hold that code.
 
-`changes.ts` holds this and nothing else. It has six ways to a new state:
+`changes.ts` holds this and nothing else, with `reorder.ts` and `giveBack.ts` for
+what moves. There are eight ways to a new state:
 
 - **`edit`**: someone edits the text, or undoes an edit. It becomes their change.
   If it is in or right beside a change of someone else's, it can take that one
@@ -32,21 +33,32 @@ one, does whoever deletes the comma hold that code.
   the change it is written in, which stays with whoever holds it. Where nobody
   holds one, it is a change of whoever moved the control.
 - **`commit`**: an update lands. Its changes are playing, and the rest stay.
-- **`rebase`**: a control changes what plays, under the changes to it. So do an
-  option that was moved past others, and the commas that an update needs.
+- **`rebase`**: a control changes what plays, under the changes to it. So do the
+  commas that an update needs.
 - **`rediff`**: one performer's changes are told another way that reads the same,
   so that what someone else writes next is beside them and not in them.
 - **`rediffTaken`**: the same for edits that someone else took, so that they can
   be given back whatever is edited beside them in the meantime.
+- **`reorder`**: someone put the options of one call in another order, which it
+  plays the same in. They move in what plays too, with what others changed in them.
+- **`giveBack`**: others get back code that they wrote, and that someone who
+  reordered it holds.
 
 A control does both `controlEdit` and `rebase`, in either order: its value plays
 at once, and is written in the text when the control is let go.
 
 Formatting is nobody's edit. It does a `controlEdit` for nobody and a `commit` of
 what nobody then holds: the layout of someone's change stays in it, and the rest
-is laid out in what plays (`formatting.ts`). Moving an option is nobody's either:
-the `edit` that puts it there is followed by a `commit` of it and a `rebase` of
-whatever was changed in it, which stays with whoever changed it (`reordering.ts`).
+is laid out in what plays (`formatting.ts`).
+
+Putting a call's options in another order is nobody's edit either: the `edit` that
+does is followed by a `reorder`. `reordering.ts` finds what moved, `movedOptions.ts`
+says which code went where, cut into whole options by `tiling.ts`, and
+`remembering.ts` tells what others changed in it as they had it. `reorder` takes
+that only if it is so, reading no more of the language than which brackets,
+strings, patterns and comments a text opens (`scans.ts`). A move that any of them
+refuses is an edit like any other, and so is moving an option to another object,
+which changes what both play.
 
 What a performer goes on typing or deleting in one place is one edit, however many
 keys it took, so typed code is told as pasted code is. With each key, `moments.ts`
@@ -71,7 +83,8 @@ delete, are two edits: what they typed is not what was there.
 ## What is proved
 
 `proof/session.dfy` states it, for every text, every edit and any number of those
-six steps:
+eight steps. Rules 2, 3, 4, 6 and 7 are about the first six, and rules 12 and 13
+say what `reorder` and `giveBack` do:
 
 1. **Nothing is lost.** The text is always exactly what was typed and what
    controls wrote.
@@ -97,6 +110,21 @@ six steps:
 11. **Nothing but space, commas and braces of others' comes along unasked.**
     Without those, your update is what plays with your own edits, the ones you
     agreed to and the layout that nobody holds.
+12. **Reordering a call's options is nobody's edit.** What plays has the same options
+    in another order, each whole and with a comma between any two. So has your
+    update when someone else reorders them, unless your own code is broken before
+    them. You hold each edit that you held, to the same code, and gain only what was
+    remembered as yours, none of it twice.
+13. **Giving code back changes nothing that plays.** You hold what you held when
+    someone else gives code back, and gain only edits that were remembered as yours,
+    each once, or an option that is in one.
+
+In both, the update of whoever reorders or gives back reads as it did, together with
+the edits of those who are given any. Commas and the space right in braces are left
+out of all this: they can be others than they were, and anyone's. An update that
+plays edits of whoever reorders and of others who are given nothing is not covered.
+Nor is what is remembered in the options that move: an edit that cannot go along is
+forgotten. A comment can move apart from the option it is beside.
 
 An edit that someone else takes from you, by deleting it or typing in it, is
 remembered (`taken`) until you hold it again. It is yours again once they undo
@@ -116,24 +144,32 @@ unless they go on where they deleted it, or the text is then as it was: then nei
 was an edit.
 
 The proof is in [Dafny](https://dafny.org), about its own copy of the functions in
-`changes.ts`, where the six steps have the same names but capitalized.
+`changes.ts`, `reorder.ts`, `giveBack.ts` and `scans.ts`, where the eight steps have the same names
+but capitalized.
 `pnpm prove` checks the proof, checks that it assumes nothing, and runs both
 copies side by side on random steps to check that they do the same. Run it after
-any change to `changes.ts` or `proof/`. The unit tests do not.
+any change to those four or `proof/`. The unit tests do not.
 
 `proof/texts.dfy` is about texts with changes to them, `proof/edits.dfy` about
 `edit`, `proof/controlEdits.dfy` about `controlEdit`, `proof/commits.dfy` about
 `commit`, `proof/rebases.dfy` about `rebase`, `proof/rediffs.dfy` about `rediff`
-and `rediffTaken`, and `proof/marks.dfy` about space, commas and braces.
+and `rediffTaken`, `proof/marks.dfy` about space, commas and braces,
+`proof/giveBacks.dfy` about `giveBack`, and `proof/reorders.dfy` and
+`proof/movedEdits.dfy` about `reorder`, with `proof/scans.dfy`,
+`proof/stretches.dfy` and `proof/gaps.dfy` about the code that moves.
 
 ## What is not proved
 
 Everything that reads the language is outside the proof. A mistake in it can
-divide edits badly but cannot break the rules above, but for one: where someone
-moves an option, `reordering.ts` changes what plays, and has to leave it the same
-to anyone who listens. Undoing that gives back the state that the option was moved
-in, which nobody else has edited since and no update has played in
+divide edits badly but cannot break the rules above. Two more things are taken on
+trust. A call plays the same whatever order its options are in: the proof says only
+that they are the same options. `reordering.ts` moves them only where that is so, and
+`movedOptions.ts` only where what plays and everyone's own update play the same one
+of two options with one name. And undoing a reorder gives back the state that the
+options were moved in, which nobody else has edited since and no update has played in
 (`goingBack.ts`).
+
+What reads the language:
 
 - **How an edit is told.** `clearing.ts` first tells what others added or deleted
   as beside the edit where it can (`sliding.ts`), a comma or space at the end of
@@ -184,10 +220,12 @@ in, which nobody else has edited since and no update has played in
   Someone's options are divided the same way if someone else closed the braces
   that they opened (`settleBeside` in `settle.ts`).
 - **What order options are in.** A module or a method plays the same whatever that
-  is, so moving one is nobody's edit: `reordering.ts` moves it in what plays too,
-  and undoing that puts what plays back in the order it was in.
+  is, so moving one among them is nobody's edit: it moves in what plays too
+  (rule 12), and undoing that puts what plays back in the order it was in, unless
+  someone deleted one of the options since: that stays their edit.
   What someone else changed in it or added stays theirs, and so does an option
-  that they wrote where others come back by an undo. It is an edit in a list, though
+  that they wrote where others come back by an undo. With more than eight people's
+  changes in one option, it is an edit. It is an edit in a list, though
   only of the entry that moves (`diffSlot` in `src/lang/facets/slotDiff.ts`), in an
   object that is no call's options, such as an EQ band or a groove, and in a call
   of the patch's own function. So it is between two options whose code could tell
@@ -242,7 +280,8 @@ and `src/main/session/__tests__/lineFuzz.test.ts` that random ones play as whoev
 made them left them.
 `src/main/session/__tests__/sharedOptions.test.ts` and
 `src/main/session/__tests__/optionsFuzz.test.ts` check options that several
-performers write at once, undo and play in any order.
+performers write at once, undo and play in any order, and
+`src/main/session/__tests__/reorder.test.ts` what `reorder` and `giveBack` refuse.
 `src/main/session/__tests__/typedEntries.test.ts` and the `typed` tests beside it
 check that code typed key by key is held as pasted code is, and plays as whoever
 wrote each entry left it, also where code is commented out
