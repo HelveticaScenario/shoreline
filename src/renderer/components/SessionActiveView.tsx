@@ -1,7 +1,7 @@
 import { Check, Copy, Dices, LogOut, Radio, UserCheck, X } from 'lucide-react';
 import type { SessionSnapshot } from '../../shared/sessionTypes';
 import { tokens } from '../design/tokens';
-import { Button, IconButton, TextInput } from './ui';
+import { Button, Callout, IconButton, TextInput } from './ui';
 import './SessionActiveView.css';
 
 interface SessionActiveViewProps {
@@ -59,7 +59,21 @@ export function SessionActiveView({
                         {copied ? <Check size={12} /> : <Copy size={12} />}
                     </button>
                 </div>
+                {snapshot.roomAnnounce === 'announcing' && (
+                    <p className="session-room-announce" role="status">
+                        Opening the room to guests. You can share the code
+                        already.
+                    </p>
+                )}
             </div>
+
+            {snapshot.roomAnnounce === 'failed' && (
+                <Callout tone="warning" role="alert">
+                    Guests can&apos;t find this session yet, because Shoreline
+                    could not reach the network. Check your internet connection.
+                    Shoreline keeps trying.
+                </Callout>
+            )}
 
             {snapshot.role === 'host' && pendingRequests.length > 0 && (
                 <div

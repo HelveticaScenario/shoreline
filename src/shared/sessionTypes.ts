@@ -31,6 +31,12 @@ export type SessionRole = 'host' | 'guest';
 
 export type SessionStatus = 'disconnected' | 'connecting' | 'connected';
 
+/**
+ * Whether guests can find a host's room: its announce to the network is under
+ * way, done, or failed and being retried.
+ */
+export type RoomAnnounceState = 'announcing' | 'announced' | 'failed';
+
 export interface RemoteSelectionRange {
     startLineNumber: number;
     startColumn: number;
@@ -353,6 +359,8 @@ export interface SessionSnapshot {
     status: SessionStatus;
     role: SessionRole | null;
     roomCode: string | null;
+    /** Set on the Host only. */
+    roomAnnounce?: RoomAnnounceState;
     selfId: string | null;
     selfName: string;
     hostName: string | null;

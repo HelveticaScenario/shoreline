@@ -42,7 +42,7 @@ export async function createHostSim(
     });
     const swarm = {
         destroy: async () => {},
-        join: () => ({ flushed: async () => {} }),
+        join: () => ({ flushed: async () => true }),
         on: () => {},
     } as unknown as Hyperswarm;
     const host = new HostSession(bridge, () => swarm, workspace, {

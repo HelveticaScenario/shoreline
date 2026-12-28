@@ -7,6 +7,7 @@ import type {
     ControlCommitResult,
     HostSessionOptions,
     RemoteCursorState,
+    RoomAnnounceState,
     SemanticControlIntent,
     SessionControlApplyEvent,
     SessionNeededEdit,
@@ -18,6 +19,7 @@ import type {
 } from '../../shared/sessionTypes';
 import { sanitizeCursor } from './clockSync';
 import { adoptedRun } from './hostAdoptPlaying';
+import { followAnnounce } from './hostAnnounce';
 import { HostAssetBarrier, type AssetProgressUpdate } from './hostAssetBarrier';
 import { HostAssetStore } from './hostAssetStore';
 import { HostControlCommitQueue } from './hostControlQueue';
@@ -60,6 +62,7 @@ export class HostSession implements HostRpcTarget {
     readonly role = 'host' as const;
     private readonly abortController = new AbortController();
     private status: SessionStatus = 'connecting';
+    private roomAnnounce: RoomAnnounceState = 'announcing';
     private readonly roomCode: string;
     private readonly workspaceRoot: string;
 
@@ -266,6 +269,7 @@ export class HostSession implements HostRpcTarget {
             peers: this.peerRegistry.getPeersSnapshot(),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
+            roomAnnounce: this.roomAnnounce,
             roomCode: this.roomCode,
             selfId: this.peerRegistry.selfId,
             selfName: this.peerRegistry.selfName,
@@ -328,7 +332,12 @@ export class HostSession implements HostRpcTarget {
         });
 
         const discovery = swarm.join(topic, { client: false, server: true });
-        await discovery.flushed();
+        void followAnnounce(discovery, this.abortController.signal, (state) => {
+            if (this.roomAnnounce !== state) {
+                this.roomAnnounce = state;
+                this.emitState();
+            }
+        });
         await this.adoptPlaying();
         if (this.abortController.signal.aborted) {
             await swarm.destroy().catch(() => {});

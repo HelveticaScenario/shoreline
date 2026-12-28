@@ -20,6 +20,13 @@ The host's room code is hashed into a topic on Hyperswarm, a peer-to-peer
 network, where guests find the host (`roomCode.ts`). Guests connect to the
 host, never to each other, so the host relays everything.
 
+The session starts, and shows its code, without waiting for the room to be
+announced on that network. The announce waits for every unresponsive node to time
+out: about five seconds on a good connection, over half a minute on a bad one. A
+guest who joins sooner keeps looking for longer than that. `hostAnnounce.ts`
+follows the announce, reports it in the snapshot's `roomAnnounce`, and repeats a
+failed one until it succeeds.
+
 On a Mac, both sides ask for the local network permission as the session starts
 (`localNetworkPermission.ts`). macOS asks only when an app first reaches out to
 its network, and a host otherwise reaches out only to answer a guest. A guest that has found the host

@@ -12,7 +12,7 @@ function unreachableSwarm(peers: Map<string, unknown>) {
         flush: async () => {},
         join: () => ({
             destroy: async () => {},
-            flushed: async () => {},
+            flushed: async () => true,
             refresh,
         }),
         peers,
@@ -50,20 +50,20 @@ describe('a guest that cannot reach the host', () => {
         vi.useRealTimers();
     });
 
-    it('gives up after 25 s when it found nobody', async () => {
+    it('gives up after 45 s when it found nobody', async () => {
         const { state } = connect(unreachableSwarm(new Map()).swarm);
-        await vi.advanceTimersByTimeAsync(24_900);
+        await vi.advanceTimersByTimeAsync(44_900);
         expect(state.error).toBeNull();
         await vi.advanceTimersByTimeAsync(200);
         expect(state.error).toMatch(/Check the room code/);
     });
 
-    it('keeps trying a host it found for 60 s, then stops', async () => {
+    it('keeps trying a host it found for 80 s, then stops', async () => {
         const { refresh, swarm } = unreachableSwarm(new Map([['host', {}]]));
         const { state } = connect(swarm);
-        await vi.advanceTimersByTimeAsync(59_900);
+        await vi.advanceTimersByTimeAsync(79_900);
         expect(state.error).toBeNull();
-        expect(refresh).toHaveBeenCalledTimes(11);
+        expect(refresh).toHaveBeenCalledTimes(15);
         await vi.advanceTimersByTimeAsync(200);
         expect(state.error).toMatch(/could not reach its host/);
         const calls = refresh.mock.calls.length;
@@ -74,7 +74,7 @@ describe('a guest that cannot reach the host', () => {
     it('stops trying when the join is cancelled during the longer wait', async () => {
         const { refresh, swarm } = unreachableSwarm(new Map([['host', {}]]));
         const { connection, done, state } = connect(swarm);
-        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(50_000);
         await connection.dispose();
         await done;
         expect(state.error).toBe('Session cancelled');

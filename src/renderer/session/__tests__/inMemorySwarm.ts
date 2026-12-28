@@ -46,7 +46,7 @@ export class InMemorySwarm extends EventEmitter {
     join(
         topic: Uint8Array,
         { server }: { client?: boolean; server?: boolean } = {},
-    ): { flushed: () => Promise<void>; refresh: () => Promise<boolean> } {
+    ): { flushed: () => Promise<boolean>; refresh: () => Promise<boolean> } {
         const key = topicKey(topic);
         if (server) {
             servers.set(key, this);
@@ -57,7 +57,7 @@ export class InMemorySwarm extends EventEmitter {
                 queueMicrotask(() => this.connect(host));
             }
         }
-        return { flushed: async () => {}, refresh: async () => true };
+        return { flushed: async () => true, refresh: async () => true };
     }
 
     async flush(): Promise<void> {}

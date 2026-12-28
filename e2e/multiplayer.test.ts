@@ -1,7 +1,7 @@
 /**
  * Live 2-instance Electron E2E test for multiplayer sessions:
  * launches two isolated Shoreline apps (Host + Guest) in the background,
- * connects them over real Hyperswarm, and interactively verifies:
+ * connects them over Hyperswarm on a DHT of this computer's own, and interactively verifies:
  *  1. Asset pre-sync barrier from stopped with multiple WAV files (36 MB).
  *  2. Cmd+O / Open Workspace cancellation keeps the session connected.
  *  3. Guest slider drag released outside the input still commits to Host.
@@ -21,6 +21,17 @@ import { waitForAppReady } from './fixtures';
 const projectRoot = path.resolve(__dirname, '..');
 const electronBin = require('electron') as unknown as string;
 const mainEntry = path.join(projectRoot, '.vite', 'build', 'main.cjs');
+
+interface Testnet {
+    bootstrap: Array<{ host: string; port: number }>;
+    destroy: () => Promise<void>;
+}
+
+const createTestnet = require('hyperdht/testnet') as (
+    size?: number,
+) => Promise<Testnet>;
+
+let testnet: Testnet;
 
 /** Asks to join `roomCode` from the open Session panel. */
 async function joinSession(window: Page, roomCode: string): Promise<void> {
@@ -83,6 +94,9 @@ async function launchInstance(
             process.env.MODULAR_AUDIO_OUTPUT_DEVICE ??
             'coreaudio:BlackHole64ch_UID',
         MODULAR_BACKGROUND_LAUNCH: process.env.MODULAR_BACKGROUND_LAUNCH ?? '1',
+        MODULAR_SESSION_BOOTSTRAP: testnet.bootstrap
+            .map(({ host, port }) => `${host}:${port}`)
+            .join(','),
         NODE_ENV: 'test',
     };
     delete launchEnv.ELECTRON_RUN_AS_NODE;
@@ -211,6 +225,12 @@ async function typeAtEndOfLine(
 
 base.describe('Multiplayer 2-instance E2E', () => {
     base.setTimeout(120_000);
+
+    base.beforeAll(async () => {
+        testnet = await createTestnet(3);
+    });
+
+    base.afterAll(() => testnet?.destroy());
 
     base(
         'verifies asset sync, Cmd+O cancel, guest slider, edit ownership, folding, undo/redo, and buffer visuals',

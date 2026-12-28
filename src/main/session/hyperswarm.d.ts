@@ -12,7 +12,8 @@ declare module 'hyperswarm' {
     }
 
     export interface HyperswarmDiscovery {
-        flushed(): Promise<void>;
+        /** Resolves to whether the join under way reached the network. */
+        flushed(): Promise<boolean>;
         refresh(): Promise<boolean | undefined>;
         destroy(): Promise<void>;
     }

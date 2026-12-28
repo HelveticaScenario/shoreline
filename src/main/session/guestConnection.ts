@@ -11,7 +11,11 @@ import type { ControlMessage } from './protocolSchemas';
 import { topicFromRoomCode } from './roomCode';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
-const CONNECT_TIMEOUT_MS = 25_000;
+/**
+ * Covers a host whose room is still being announced, which can take over half a
+ * minute, and the guest's next look for it.
+ */
+const CONNECT_TIMEOUT_MS = 45_000;
 /**
  * The further wait once the host is found but not reached, which leaves the
  * user time to answer the macOS local network prompt.

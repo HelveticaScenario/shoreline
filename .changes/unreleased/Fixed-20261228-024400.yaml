@@ -1,0 +1,3 @@
+kind: Fixed
+body: Hosting a session shows the room code right away, even on a slow connection, where it could sit on Creating session for half a minute. If Shoreline can't reach the network, the Session panel says so and keeps trying, and a guest waits longer for the host to appear.
+time: 2026-12-28T02:44:00.861104-05:00
