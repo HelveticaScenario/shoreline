@@ -59,7 +59,8 @@ export function reordered(
         );
     };
     const places = placesOf(state.changes);
-    for (const { start: at } of around(textOf(state), written.start)) {
+    for (const seen of around(textOf(state), written.start)) {
+        const at = seen.start;
         const prior = places.findLast((place) => place.start <= at);
         if (prior && at < prior.end) {
             continue;
@@ -67,7 +68,7 @@ export function reordered(
         const from = at - (prior?.end ?? 0) + (prior?.change.to ?? 0);
         const optionsIn = (source: string, where = from) =>
             around(source, where).find((each) => each.start === where);
-        const made = { at, before, paramResolver, state, written };
+        const made = { before, paramResolver, seen, state, written };
         const moved = orderedIn(made, optionsIn);
         if (moved) {
             const owners = new Set(moved.changes.map(({ owner }) => owner));
@@ -104,9 +105,9 @@ function takenIn(state: State, told: State): readonly Change[] {
 type OptionsAt = (source: string, at?: number) => Options | undefined;
 
 interface Move {
-    /** Where the options are in the text that everyone sees. */
-    readonly at: number;
     readonly before: State;
+    /** The options in the text that everyone sees. */
+    readonly seen: Options;
     readonly state: State;
     readonly paramResolver: FacetParamResolver;
     /** The edit, in the text of `before`. */
@@ -114,7 +115,7 @@ interface Move {
 }
 
 function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
-    const { before, paramResolver, written } = made;
+    const { before, paramResolver, seen, written } = made;
     const { author } = written;
     const { playing } = made.state;
     const was = optionsIn(playing);
@@ -124,17 +125,33 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     const olds = entriesByName(was);
     const isIn = ({ from, to }: Change) => was.start < from && to < was.end;
     const goneIn = ({ from, to }: Change) => codeIn(playing.slice(from, to));
-    // An entry with a new name is one that was added.
-    const isAdded = (change: Change) => {
+    // An entry with a new name is one that was added, unless it is in another.
+    const isNew = (change: Change) => {
         const name = goneIn(change) === 0 ? nameIn(change.text) : null;
         return isIn(change) && name !== null && !olds.has(name);
     };
-    const state = withTheirs(made, isAdded, optionsIn);
+    const addedIn = ({ changes }: State) =>
+        new Set(
+            placesOf(changes)
+                .filter(
+                    ({ change, start }) =>
+                        isNew(change) && !isInEntry(seen, start),
+                )
+                .map(({ change }) => change),
+        );
+    const othersNew = [...before.taken, ...before.changes].filter(
+        (change) =>
+            change.owner !== author &&
+            isNew(change) &&
+            !isInEntry(was, change.from),
+    );
+    const state = withTheirs(made, addedIn(made.state), othersNew, optionsIn);
     const other = state === made.state ? null : state;
+    const added = addedIn(state);
     const own = new Set(
         state.changes.filter(
             (change) =>
-                change.owner === author && isIn(change) && !isAdded(change),
+                change.owner === author && isIn(change) && !added.has(change),
         ),
     );
     if (![...own].some((change) => codeIn(change.text) + goneIn(change) > 0)) {
@@ -178,7 +195,7 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
         })?.owner ??
         ownerIn(made, optionsIn, name, (each) => each.value, value) ??
         author;
-    const last = optionsIn(textOf(before), made.at);
+    const last = optionsIn(textOf(before), seen.start);
     const lasts = last && entriesByName(last);
     // They took it out, now or before, and it is there.
     const isPutBack = [...olds].some(
@@ -212,6 +229,10 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
 
 const isNone = () => false;
 
+/** Whether `at` is past the start of an entry, and before its end. */
+const isInEntry = (options: Options, at: number): boolean =>
+    options.properties.some(({ end, start }) => start < at && at < end);
+
 const isWithin = (one: SourceSpan | undefined, other: SourceSpan) =>
     one !== undefined && other.start <= one.start && one.end <= other.end;
 
@@ -226,14 +247,14 @@ const nameIn = (text: string): string | null =>
 
 /** Who wrote the entry `name` that was in the options, if it read as `code`. */
 function ownerIn(
-    { at, before }: Move,
+    { before, seen }: Move,
     optionsIn: OptionsAt,
     name: string,
     part: (entry: Property) => SourceSpan,
     code: string,
 ): string | undefined {
     const text = textOf(before);
-    const options = optionsIn(text, at);
+    const options = optionsIn(text, seen.start);
     const entry = options && entriesByName(options).get(name);
     if (!entry || codeAt(text, part(entry)) !== code) {
         return undefined;
@@ -245,33 +266,29 @@ function ownerIn(
 }
 
 /**
- * The state of a move, with each entry that its author put in as someone else had
- * added it held by whoever that was.
+ * The state of a move, with each entry in `added` that its author put in as
+ * someone else had added it, in `theirs`, held by whoever that was.
  */
 function withTheirs(
     made: Move,
-    isAdded: (change: Change) => boolean,
+    added: ReadonlySet<Change>,
+    theirs: readonly Change[],
     optionsIn: OptionsAt,
 ): State {
     const {
-        before,
         state,
         written: { author },
     } = made;
-    const isStill = (change: Change) => has(state.changes, change);
-    const theirs = [...before.taken, ...before.changes].filter(
-        (change) =>
-            change.owner !== author && isAdded(change) && !isStill(change),
-    );
+    const lost = theirs.filter((change) => !has(state.changes, change));
     return state.changes.reduce((next, change, i) => {
         const { from, owner, text, to } = change;
-        if (owner !== author || !isAdded(change)) {
+        if (owner !== author || !added.has(change)) {
             return next;
         }
         const entry = entryIn(text);
         const holder =
             ownerIn(made, optionsIn, nameIn(text)!, (each) => each, entry) ??
-            theirs.findLast((each) => entryIn(each.text) === entry)?.owner;
+            lost.findLast((each) => entryIn(each.text) === entry)?.owner;
         if (!holder || holder === author) {
             return next;
         }
