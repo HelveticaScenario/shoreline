@@ -275,7 +275,8 @@ made them left them.
 `src/main/session/__tests__/optionsFuzz.test.ts` check options that several
 performers write at once, move, undo and play in any order, and
 `src/main/session/__tests__/heldBy.test.ts` checks the rules at the top of this
-page one by one.
+page one by one. `src/main/session/__tests__/guideRules.test.ts` checks each rule
+that the app's guide gives, and that the guide has no others.
 `src/main/session/__tests__/typedEntries.test.ts` and the `typed` tests beside it
 check that code typed key by key is held as pasted code is, and plays as whoever
 wrote each entry left it, also where code is commented out

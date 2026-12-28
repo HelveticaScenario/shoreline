@@ -69,20 +69,34 @@ each other up:
 - **If your edits need someone else's**, such as a `const` they haven't played
   yet, Shoreline shows you theirs and asks before it plays them along with yours.
 - **An edit belongs to whoever touched it last**, until it plays or is put back
-  to what is playing. Typing, pasting, moving and renaming all count.
+  to what is playing. Typing, pasting, moving and renaming all count. What you
+  move is yours, with whatever someone else had changed in it.
 - **A new track or module is one piece until it first plays.** Whoever touched
-  any of it last has all of it, so agree on who updates it.
+  any of it last has all of it, so agree on who updates it. Spacing it out takes
+  nothing.
 - **In code that is playing, each option, value and list entry is its own
   piece.** If someone gives a playing module `{ fm: 1 }` and you add `sync: 2` to
   it, either of you can update first. The braces, commas and spacing are nobody's
   and follow by themselves.
 - **Moving a control or formatting never changes whose code it is.**
-- **Undo gives back what you took.** Undoing a change to someone's edit makes it
-  theirs again, or leaves it with whoever has changed it since. If you undo adding
-  options while someone else's are among them, theirs stay.
-- **Your edits are blue**, like your cursor and selection, and everyone else's
-  are orange. The others' names and cursors have colors of their own, never
-  either of those.
 - **When someone leaves**, their edits stay in the code in mauve, and
   nobody else's update plays them. They get them back when they rejoin, unless
   someone else has changed them since.
+
+Your edits are blue, like your cursor and selection, and everyone else's are
+orange. If one of yours turns orange, someone else has changed it and it is theirs.
+The others' names and cursors have colors of their own, never either of those.
+
+## Undoing together
+
+- **Undo takes back only what you did.** What others have written since stays, with
+  the braces and commas it needs. If you undo adding options while someone else's
+  are among them, theirs stay.
+- **Undo gives back what you took.** Undoing a change to someone's edit makes it
+  theirs again. If someone else has changed it since, it stays with them.
+- **What someone else deleted stays deleted.** Undo skips a change of yours that
+  they deleted, and takes back the edit you made before it, which can be in another
+  track. Redo brings that one back.
+- **Whoever deleted your code can bring it back.** When they undo deleting it, it is
+  as you wrote it, and yours again.
+- **Redo makes your edit again**, so what it changes is yours.

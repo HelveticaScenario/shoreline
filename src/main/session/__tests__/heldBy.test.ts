@@ -1,67 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { type Case, check } from './heldCases';
 import {
     ANN_REDOES,
     ANN_UNDOES,
-    bare,
-    begin,
     BEN_UNDOES,
     type Edit,
     endEach,
-    makeAll,
-    sim,
-    type Undo,
 } from './undoneSteps';
 
 endEach();
-
-/** What each performer's update plays, and what of the patch each one holds. */
-interface Left {
-    readonly ann: string | null;
-    readonly ben: string | null;
-    readonly holds?: Readonly<Record<string, string>>;
-}
-
-type Case = readonly [
-    what: string,
-    playing: string,
-    steps: readonly (Edit | Undo)[],
-    left: Left,
-];
-
-const left = () => {
-    const playsOf = (who: string) => {
-        const { needs, problems, source } = sim.preview(who);
-        const isReady = needs.length === 0 && problems.length === 0;
-        return isReady && source !== null ? bare(source) : null;
-    };
-    return {
-        ann: playsOf('ann'),
-        ben: playsOf('ben'),
-        holds: sim.claimOwners(),
-    };
-};
-
-function check(what: string, cases: readonly Case[]): void {
-    describe.each([
-        ['typed', true],
-        ['pasted', false],
-    ])(`${what}, %s`, (_, isTyped) => {
-        it.each(cases)('%s', async (_what, playing, steps, expected) => {
-            await begin(playing);
-            // Each step is one to undo.
-            for (const step of steps) {
-                sim.peer(step[0]).undo.stopCapturing();
-                makeAll([step], isTyped);
-            }
-            const { ann, ben, holds } = expected;
-            expect(left()).toMatchObject({
-                ann: ann && bare(ann),
-                ben: ben && bare(ben),
-                ...(holds && { holds }),
-            });
-        });
-    });
-}
 
 const SAW = "x: $saw('c', { gate: 1, pw: 2 })";
 const PW_FIRST = "x: $saw('c', { pw: 2, gate: 1 })";

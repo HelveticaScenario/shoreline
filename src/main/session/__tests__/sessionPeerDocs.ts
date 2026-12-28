@@ -1,3 +1,4 @@
+import type { EditKind } from '../../../shared/sessionTypes';
 import { randomUUID } from 'node:crypto';
 import { vi } from 'vitest';
 import * as Y from 'yjs';
@@ -79,6 +80,9 @@ export function createPeerDocs(options: {
     const peers = new Map<string, SimPeer>();
     const disconnected = new Set<string>();
 
+    /** What makes the edit that is being made, but for an undo or a redo. */
+    let making: EditKind = 'typing';
+
     const docs = new WorkspaceDocStore({
         onNetworkUpdate: (_path, update, { excludePeerId }) => {
             for (const [peerId, peer] of peers) {
@@ -120,7 +124,7 @@ export function createPeerDocs(options: {
                 return;
             }
             const way = undo.redoing ? 'redo' : 'undo';
-            const kind = origin === undo ? way : 'typing';
+            const kind = origin === undo ? way : making;
             if (peerId === hostPeerId) {
                 docs.applyLocalRendererUpdate(filePath, update, kind);
             } else {
@@ -159,11 +163,14 @@ export function createPeerDocs(options: {
         index: number,
         deleteCount: number,
         insert: string,
+        kind: EditKind = 'typing',
     ) => {
         const p = peer(peerId);
+        making = kind;
         p.doc.transact(() => {
             replaceInText(p.text, index, deleteCount, insert);
         }, 'local');
+        making = 'typing';
     };
 
     /** Replaces the first occurrence of `search` in the peer's own doc. */
