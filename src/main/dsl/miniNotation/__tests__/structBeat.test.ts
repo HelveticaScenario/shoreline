@@ -1,4 +1,4 @@
-import { isKind } from './kinds';
+import { isKind, parsedSource } from './kinds';
 import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError } from '../index';
@@ -10,9 +10,10 @@ describe('.struct builder', () => {
 
         expect(isKind(r, 'StructPattern')).toBe(true);
         expect(r.pattern.__kind).toBe('ParsedPattern');
-        expect(r.bool_pattern.source).toBe('x ~ x x');
+        const steps = parsedSource(r.bool_pattern);
+        expect(steps.source).toBe('x ~ x x');
         // "x ~ x x" is a four-step sequence, not a single Pure atom.
-        expect('Sequence' in r.bool_pattern.ast).toBe(true);
+        expect('Sequence' in steps.ast).toBe(true);
     });
 
     test('accepts numeric bool atoms and full mini-notation', () => {
@@ -27,7 +28,7 @@ describe('.struct builder', () => {
         );
     });
 
-    test('rejects a non-string bool pattern', () => {
+    test('rejects a bool pattern that is neither a string nor a pattern', () => {
         // @ts-expect-error deliberate misuse
         expect(() => $('c4').struct(3)).toThrow(MiniParseError);
     });
@@ -65,12 +66,10 @@ describe('.beat builder', () => {
 
         expect(isKind(r, 'BeatPattern')).toBe(true);
         expect(r.pattern.__kind).toBe('ParsedPattern');
-        if (typeof r.t === 'number') {
-            throw new Error('expected a pattern t, got a number');
-        }
-        expect(r.t.source).toBe('0,7,10');
+        const t = parsedSource(r.t);
+        expect(t.source).toBe('0,7,10');
         // "0,7,10" is a comma stack — one onset per index.
-        expect('Stack' in r.t.ast).toBe(true);
+        expect('Stack' in t.ast).toBe(true);
         // A numeric div is a raw constant, not a parsed pattern.
         expect(r.div).toBe(16);
     });
@@ -81,10 +80,7 @@ describe('.beat builder', () => {
         expect(both.div).toBe(4);
 
         const divPattern = patternPayload($('c2').beat('0,7', '<16 8>'));
-        if (typeof divPattern.div === 'number') {
-            throw new Error('expected a pattern div, got a number');
-        }
-        expect(divPattern.div.source).toBe('<16 8>');
+        expect(parsedSource(divPattern.div).source).toBe('<16 8>');
     });
 
     test('string args append argument spans in t-then-div order', () => {

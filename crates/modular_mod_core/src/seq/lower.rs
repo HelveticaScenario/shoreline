@@ -11,28 +11,28 @@
 //! scales.
 //!
 //! Every wrapper (`.fast`, `.struct`, `$arrange`, …) lowers the same way in
-//! both domains; [`Domain`] supplies the parts that differ.
+//! both domains; [`Domain`] supplies the parts that differ. A method's pattern
+//! argument (a `.struct` rhythm, a `.fast` factor, a `.trans` offset) lowers
+//! the same way in a domain of its own, from `super::operand`.
 
 use std::sync::Arc;
 
 use modular_dsp_common::scale::ScaleSpec;
-use modular_pattern::mini::{
-    ast::AtomValue,
-    convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError},
-};
 use modular_pattern::sp_combine::combine_sp;
 use modular_pattern::{Fraction, Pattern, mini};
 
 use super::glide_curve::GlideEase;
 use super::interval_value::{EMPTY_PATTERN_SOURCE_ERR, IntervalValue};
+use super::operand::SemitoneValue;
 use super::seq_value::{
     ArrangePatternPayload, BeatPatternPayload, FactorPayload, FastPatternPayload,
-    GlidePatternPayload, ParsedPatternPayload, ScalePatternPayload, SeqPatternSource,
-    SeqSourceMeta, SeqValue, SlowPatternPayload, StructPatternPayload, TransPatternPayload,
+    GlidePatternPayload, KitPatternPayload, ParsedPatternPayload, ScalePatternPayload,
+    SeqPatternSource, SeqSourceMeta, SeqValue, SlowPatternPayload, StructPatternPayload,
+    TransPatternPayload,
 };
 
 /// A lowered pattern and the sources its haps' `pattern_idx` index into.
-type Lowered<V> = Result<(Pattern<V>, Vec<SeqSourceMeta>), String>;
+pub(super) type Lowered<V> = Result<(Pattern<V>, Vec<SeqSourceMeta>), String>;
 
 /// Lower any wire pattern to voltages.
 pub(crate) fn lower_source(source: SeqPatternSource) -> Lowered<SeqValue> {
@@ -113,83 +113,34 @@ fn is_scaled(source: &SeqPatternSource) -> bool {
     }
 }
 
-/// The value domain a pattern lowers in.
-trait Domain: Clone + Send + Sync + 'static {
+/// The value domain a pattern lowers in. The defaults are those of a domain
+/// of plain numbers, where a pitch method has nothing to work on.
+pub(super) trait Domain: Clone + Send + Sync + 'static {
     /// Lower a nested pattern, the recursion every wrapper goes through.
-    fn lower(source: SeqPatternSource) -> Lowered<Self>;
+    fn lower(source: SeqPatternSource) -> Lowered<Self> {
+        lower_in::<Self>(source)
+    }
     /// Parse one mini-notation source.
     fn leaf(payload: ParsedPatternPayload) -> Lowered<Self>;
-    fn scale(payload: ScalePatternPayload) -> Lowered<Self>;
-    fn trans(payload: TransPatternPayload) -> Lowered<Self>;
-    fn rest() -> Self;
-    /// This note with a glide `glide` cycles long.
-    fn with_glide(&self, glide: f64, ease: GlideEase) -> Self;
+    fn scale(_payload: ScalePatternPayload) -> Lowered<Self> {
+        Err(not_numbers_err("scale"))
+    }
+    fn trans(_payload: TransPatternPayload) -> Lowered<Self> {
+        Err(not_numbers_err("trans"))
+    }
+    fn glide(_payload: GlidePatternPayload) -> Lowered<Self> {
+        Err(not_numbers_err("glide"))
+    }
+    fn kit(_payload: KitPatternPayload) -> Lowered<Self> {
+        Err(not_numbers_err("kit"))
+    }
+    /// The value of a silent `.struct` step; `None` where values have no
+    /// rest, so the step is a gap.
+    fn rest() -> Option<Self>;
 }
 
-/// Integer semitone offset (or rest) for `.trans(...)` on a non-scale pattern.
-#[derive(Clone, Copy, Debug)]
-enum SemitoneValue {
-    Semitones(i32),
-    Rest,
-}
-
-impl mini::FromMiniAtom for SemitoneValue {
-    fn from_atom(atom: &AtomValue) -> Result<Self, ConvertError> {
-        let n = match atom {
-            AtomValue::Number(n) => *n,
-            AtomValue::Altered { .. } => {
-                return Err(ConvertError::InvalidAtom(
-                    ALTERED_OUTSIDE_SCALE_ERR.to_string(),
-                ));
-            }
-            AtomValue::Hz(_) => {
-                return Err(ConvertError::InvalidAtom(
-                    ".trans() without .scale(...) expects integer semitone offsets, \
-                     so Hz atoms are not allowed"
-                        .into(),
-                ));
-            }
-            AtomValue::Note { .. } | AtomValue::Chord { .. } | AtomValue::Scale { .. } => {
-                return Err(ConvertError::InvalidAtom(
-                    ".trans() without .scale(...) expects integer semitone offsets, \
-                     so note names, chords and scales are not allowed"
-                        .into(),
-                ));
-            }
-            AtomValue::Truthy => 0.0,
-            AtomValue::Word(word) => {
-                return Err(mini::convert::ConvertError::KitWord(word.clone()));
-            }
-            AtomValue::Kit(_) => {
-                return Err(ConvertError::InvalidAtom(
-                    mini::convert::KIT_HIT_NO_PITCH_ERR.into(),
-                ));
-            }
-        };
-        if !n.is_finite() || n.fract() != 0.0 {
-            return Err(ConvertError::InvalidAtom(format!(
-                ".trans() requires integer semitone offsets, got {n}"
-            )));
-        }
-        if n < f64::from(i32::MIN) || n > f64::from(i32::MAX) {
-            return Err(ConvertError::InvalidAtom(format!(
-                ".trans() semitone offset {n} is out of range"
-            )));
-        }
-        Ok(SemitoneValue::Semitones(n as i32))
-    }
-
-    fn combine_with_head(_head_atoms: &[AtomValue], _tail: &Self) -> Result<Self, ConvertError> {
-        Err(ConvertError::ListNotSupported)
-    }
-
-    fn rest_value() -> Option<Self> {
-        Some(SemitoneValue::Rest)
-    }
-
-    fn supports_rest() -> bool {
-        true
-    }
+fn not_numbers_err(method: &str) -> String {
+    format!("a pattern with .{method} plays notes, and this argument takes a pattern of numbers")
 }
 
 impl Domain for SeqValue {
@@ -213,38 +164,42 @@ impl Domain for SeqValue {
     /// Shift each V/Oct pitch by `rhs` semitones (`1/12 V` per semitone),
     /// aligned by `mode`. A note keeps its glide and velocity.
     fn trans(payload: TransPatternPayload) -> Lowered<Self> {
-        let (lhs, mut per_source) = Self::lower(*payload.pattern)?;
-        let (rhs, rhs_meta) = parse_source::<SemitoneValue>(payload.rhs)?;
-        let rhs = rhs.offset_pattern_idx(per_source.len() as u32);
-        per_source.extend(rhs_meta);
-        let combined = combine_sp(&lhs, &rhs, payload.mode.to_rt(), |note, step| {
-            match (*note, *step) {
-                (
-                    SeqValue::Voltage {
-                        volts,
-                        glide,
-                        ease,
-                        velocity,
-                        lane,
-                    },
-                    SemitoneValue::Semitones(semitones),
-                ) => SeqValue::Voltage {
-                    volts: volts + f64::from(semitones) / 12.0,
+        lower_trans(payload, |note, step| match (*note, *step) {
+            (
+                SeqValue::Voltage {
+                    volts,
                     glide,
                     ease,
                     velocity,
                     lane,
                 },
-                _ => SeqValue::Rest,
-            }
-        });
-        Ok((combined, per_source))
+                SemitoneValue::Semitones(semitones),
+            ) => SeqValue::Voltage {
+                volts: volts + f64::from(semitones) / 12.0,
+                glide,
+                ease,
+                velocity,
+                lane,
+            },
+            _ => SeqValue::Rest,
+        })
     }
 
-    fn rest() -> Self {
-        SeqValue::Rest
+    fn glide(payload: GlidePatternPayload) -> Lowered<Self> {
+        lower_glide(payload, SeqValue::with_glide)
     }
 
+    fn kit(payload: KitPatternPayload) -> Lowered<Self> {
+        Self::lower(*payload.pattern)
+    }
+
+    fn rest() -> Option<Self> {
+        Some(SeqValue::Rest)
+    }
+}
+
+impl SeqValue {
+    /// This note with a glide `glide` cycles long.
     fn with_glide(&self, glide: f64, ease: GlideEase) -> Self {
         match *self {
             SeqValue::Voltage {
@@ -265,10 +220,6 @@ impl Domain for SeqValue {
 }
 
 impl Domain for DegreeValue {
-    fn lower(source: SeqPatternSource) -> Lowered<Self> {
-        lower_in::<DegreeValue>(source)
-    }
-
     fn leaf(payload: ParsedPatternPayload) -> Lowered<Self> {
         let (pattern, per_source) = parse_source::<IntervalValue>(payload)?;
         Ok((pattern.fmap(DegreeValue::from_interval), per_source))
@@ -294,11 +245,7 @@ impl Domain for DegreeValue {
     /// Add the `rhs` degrees and semitones to each note, aligned by `mode`. A
     /// note keeps its own scale, glide and velocity.
     fn trans(payload: TransPatternPayload) -> Lowered<Self> {
-        let (lhs, mut per_source) = Self::lower(*payload.pattern)?;
-        let (rhs, rhs_meta) = parse_source::<IntervalValue>(payload.rhs)?;
-        let rhs = rhs.offset_pattern_idx(per_source.len() as u32);
-        per_source.extend(rhs_meta);
-        let combined = combine_sp(&lhs, &rhs, payload.mode.to_rt(), |note, step| {
+        lower_trans(payload, |note: &DegreeValue, step| {
             let mut note = note.clone();
             match (&mut note, step) {
                 (
@@ -317,14 +264,20 @@ impl Domain for DegreeValue {
                 _ => return DegreeValue::Rest,
             }
             note
-        });
-        Ok((combined, per_source))
+        })
     }
 
-    fn rest() -> Self {
-        DegreeValue::Rest
+    fn glide(payload: GlidePatternPayload) -> Lowered<Self> {
+        lower_glide(payload, DegreeValue::with_glide)
     }
 
+    fn rest() -> Option<Self> {
+        Some(DegreeValue::Rest)
+    }
+}
+
+impl DegreeValue {
+    /// This note with a glide `glide` cycles long.
     fn with_glide(&self, glide: f64, ease: GlideEase) -> Self {
         let mut note = self.clone();
         if let DegreeValue::Note {
@@ -339,7 +292,7 @@ impl Domain for DegreeValue {
 }
 
 /// Lower `source` in domain `V`, recursing through `V::lower`.
-fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
+pub(super) fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
     match source {
         SeqPatternSource::Single(p) => V::leaf(p),
         SeqPatternSource::Scale(p) => V::scale(p),
@@ -348,8 +301,8 @@ fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
         SeqPatternSource::Slow(p) => lower_slow::<V>(p),
         SeqPatternSource::Struct(p) => lower_struct::<V>(p),
         SeqPatternSource::Beat(p) => lower_beat::<V>(p),
-        SeqPatternSource::Glide(p) => lower_glide::<V>(p),
-        SeqPatternSource::Kit(p) => lower_in::<V>(*p.pattern),
+        SeqPatternSource::Glide(p) => V::glide(p),
+        SeqPatternSource::Kit(p) => V::kit(p),
         SeqPatternSource::Arrange(p) => lower_arrange::<V>(p),
     }
 }
@@ -357,7 +310,7 @@ fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
 /// Parse one mini-notation source into a pattern of `T` and its one metadata
 /// entry. Modifier spans are stripped so euclidean operands and patterned
 /// `*`/`/` factors highlight as part of this source, at `pattern_idx` 0.
-fn parse_source<T>(payload: ParsedPatternPayload) -> Lowered<T>
+pub(super) fn parse_source<T>(payload: ParsedPatternPayload) -> Lowered<T>
 where
     T: mini::FromMiniAtom + Clone + Send + Sync + 'static,
 {
@@ -374,10 +327,21 @@ where
     Ok((pattern, per_source))
 }
 
-/// Lower an `$arrange(...)` payload: lower each section, offset its pattern
-/// indices to its slot in the flat `per_source` list, and stitch the sections
-/// in time. Cycle counts are positive integers, or a single trailing
-/// `Infinity`.
+/// Lower a method's pattern argument, or an `$arrange` section, in domain `V`.
+/// Its sources follow the ones in `per_source`, its highlights shifted to
+/// their slots.
+fn lower_operand<V: Domain>(
+    source: SeqPatternSource,
+    per_source: &mut Vec<SeqSourceMeta>,
+) -> Result<Pattern<V>, String> {
+    let (pattern, metas) = V::lower(source)?;
+    let pattern = pattern.offset_pattern_idx(per_source.len() as u32);
+    per_source.extend(metas);
+    Ok(pattern)
+}
+
+/// Lower an `$arrange(...)` payload: lower each section and stitch them in
+/// time. Cycle counts are positive integers, or a single trailing `Infinity`.
 fn lower_arrange<V: Domain>(payload: ArrangePatternPayload) -> Lowered<V> {
     if payload.sections.is_empty() {
         return Err("$arrange requires at least one section".to_string());
@@ -395,21 +359,15 @@ fn lower_arrange<V: Domain>(payload: ArrangePatternPayload) -> Lowered<V> {
                     .to_string(),
             );
         }
-        let (mut pat, metas) = V::lower(section.pattern)?;
-        let offset = per_source.len();
-        if offset > 0 {
-            pat = pat.offset_pattern_idx(offset as u32);
-        }
-        per_source.extend(metas);
-        sections.push((cycles, pat));
+        sections.push((cycles, lower_operand(section.pattern, &mut per_source)?));
     }
 
     Ok((modular_pattern::arrange(sections), per_source))
 }
 
-/// Lower a `.fast(...)` wrapper. A pattern factor (`.fast("2 4")`) is its own
-/// highlightable source after the inner ones, so the active factor lights up
-/// as it drives the speed; a constant factor adds no source.
+/// Lower a `.fast(...)` wrapper. The sources of a pattern factor
+/// (`.fast("2 4")`) follow the inner ones, so the active factor lights up as
+/// it drives the speed; a constant factor adds no source.
 fn lower_fast<V: Domain>(payload: FastPatternPayload) -> Lowered<V> {
     let (inner, mut per_source) = V::lower(*payload.pattern)?;
     let factor = lower_factor(payload.factor, &mut per_source)?;
@@ -424,17 +382,20 @@ fn lower_slow<V: Domain>(payload: SlowPatternPayload) -> Lowered<V> {
 }
 
 /// Lower a `.struct(...)` wrapper: impose the boolean pattern's timing on the
-/// inner values. The bool pattern is always its own highlightable source.
+/// inner values, once per onset however many of its steps start there. The bool
+/// pattern's sources follow the inner ones.
 fn lower_struct<V: Domain>(payload: StructPatternPayload) -> Lowered<V> {
     let (inner, mut per_source) = V::lower(*payload.pattern)?;
-    let (bool_pat, bool_meta) = parse_source::<bool>(payload.bool_pattern)?;
-    let bool_pat = bool_pat.offset_pattern_idx(per_source.len() as u32);
-    per_source.extend(bool_meta);
-    Ok((inner.struct_with_rest(&bool_pat, V::rest()), per_source))
+    let bool_pat = lower_operand::<bool>(*payload.bool_pattern, &mut per_source)?.merge_onsets();
+    let pattern = match V::rest() {
+        Some(rest) => inner.struct_with_rest(&bool_pat, rest),
+        None => inner.struct_with_gaps(&bool_pat),
+    };
+    Ok((pattern, per_source))
 }
 
 /// Lower a `.beat(...)` wrapper: place the inner values on the beat grid.
-/// String arguments are sources in the TS span order, `t` then `div`.
+/// Pattern arguments are sources in the TS span order, `t` then `div`.
 fn lower_beat<V: Domain>(payload: BeatPatternPayload) -> Lowered<V> {
     let (inner, mut per_source) = V::lower(*payload.pattern)?;
     let t = lower_factor(payload.t, &mut per_source)?;
@@ -442,10 +403,25 @@ fn lower_beat<V: Domain>(payload: BeatPatternPayload) -> Lowered<V> {
     Ok((inner.beat_with(t, div), per_source))
 }
 
+/// Lower a `.trans(...)` wrapper: `add` each offset, read in domain `O`, to
+/// the inner values, lined up by the payload's mode.
+pub(super) fn lower_trans<V: Domain, O: Domain>(
+    payload: TransPatternPayload,
+    add: fn(&V, &O) -> V,
+) -> Lowered<V> {
+    let (inner, mut per_source) = V::lower(*payload.pattern)?;
+    let offsets = lower_operand::<O>(*payload.rhs, &mut per_source)?;
+    let shifted = combine_sp(&inner, &offsets, payload.mode.to_rt(), add);
+    Ok((shifted, per_source))
+}
+
 /// Lower a `.glide(...)` wrapper: give each note the glide length at its
 /// onset, or zero where the length pattern is silent. Notes keep their own
 /// timing.
-fn lower_glide<V: Domain>(payload: GlidePatternPayload) -> Lowered<V> {
+fn lower_glide<V: Domain>(
+    payload: GlidePatternPayload,
+    with_glide: fn(&V, f64, GlideEase) -> V,
+) -> Lowered<V> {
     let (inner, mut per_source) = V::lower(*payload.pattern)?;
     let length = lower_factor(payload.length, &mut per_source)?;
     let ease = GlideEase {
@@ -453,14 +429,14 @@ fn lower_glide<V: Domain>(payload: GlidePatternPayload) -> Lowered<V> {
         mode: payload.mode,
     };
     let glided = inner.app_onset(&length, move |value: &V, length| {
-        value.with_glide(length.map_or(0.0, |l| l.to_f64().max(0.0)), ease)
+        with_glide(value, length.map_or(0.0, |l| l.to_f64().max(0.0)), ease)
     });
     Ok((glided, per_source))
 }
 
 /// Lower a numeric pattern-method argument (`.fast`/`.slow` factor, `.beat`
-/// t/div, `.glide` length). A constant is span-free; a pattern string becomes
-/// a source appended to `per_source`, its highlights shifted to that slot.
+/// t/div, `.glide` length). A constant has no source; a pattern's join
+/// `per_source`.
 fn lower_factor(
     factor: FactorPayload,
     per_source: &mut Vec<SeqSourceMeta>,
@@ -472,14 +448,7 @@ fn lower_factor(
             }
             Ok(modular_pattern::pure(Fraction::from(n)))
         }
-        FactorPayload::Pattern(payload) => {
-            let (pattern, meta) = parse_source::<f64>(payload)?;
-            let pattern = pattern
-                .fmap(|v| Fraction::from(*v))
-                .offset_pattern_idx(per_source.len() as u32);
-            per_source.extend(meta);
-            Ok(pattern)
-        }
+        FactorPayload::Pattern(source) => lower_operand(*source, per_source),
     }
 }
 

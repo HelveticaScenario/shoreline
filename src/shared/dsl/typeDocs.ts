@@ -259,20 +259,21 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 description: 'Speed the pattern up by a factor',
                 example: '$`c e g`.fast(2)',
                 name: 'fast',
-                signature: 'fast(factor: number | string): Pattern',
+                signature: 'fast(factor: number | string | Pattern): Pattern',
             },
             {
                 description: 'Slow the pattern down by a factor',
                 example: '$`c e g`.slow(2)',
                 name: 'slow',
-                signature: 'slow(factor: number | string): Pattern',
+                signature: 'slow(factor: number | string | Pattern): Pattern',
             },
             {
                 description:
-                    'Take the rhythm from a boolean pattern, sampling this pattern at each onset',
+                    "Take the rhythm from a boolean pattern, or from another pattern's notes or a kit's hits, sampling this pattern at each onset. Steps that start together play one note",
                 example: "$`c e`.struct('x ~ x x')",
                 name: 'struct',
-                signature: 'struct(boolPattern: string): Pattern',
+                signature:
+                    'struct(boolPattern: string | Pattern | KitPattern): Pattern',
             },
             {
                 description:
@@ -280,14 +281,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 example: "$`c2`.beat('0,7,10', 16)",
                 name: 'beat',
                 signature:
-                    'beat(t: number | string, div: number | string): Pattern',
+                    'beat(t: number | string | Pattern, div: number | string | Pattern): Pattern',
             },
             {
                 description: 'Glide into each note over a length in cycles',
                 example: '$`c e g`.glide(0.1)',
                 name: 'glide',
                 signature:
-                    'glide(g: number | string, curve?: GlideCurve, mode?: GlideMode): Pattern',
+                    'glide(g: number | string | Pattern, curve?: GlideCurve, mode?: GlideMode): Pattern',
             },
             {
                 description:
@@ -301,7 +302,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     'Transpose a pattern by scale degrees (with `.scale`) or by integer semitones in V/Oct (bare `.trans` aligns as `.trans.in`; `.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` also apply)',
                 example: "$`c4 e4 g4`.trans('0 7')",
                 name: 'trans',
-                signature: 'trans(rhs: string): Pattern',
+                signature: 'trans(rhs: string | Pattern): Pattern',
             },
             {
                 description:
@@ -348,7 +349,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
+                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. Each is also a pattern of its own, as in `$`c2`.struct(drums.k.bd)`. A kit has no `.glide`, `.scale` or `.trans`",
                 example: "$`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
                 name: 'kit',
                 signature: 'kit(symbols?: string[]): KitPattern',
@@ -502,6 +503,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     DefaultKit: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
+    KitHits: type('Pattern'),
     KitLanes: type('Pattern'),
     KitOutputs: type('Pattern'),
     KitPattern: type('Pattern'),

@@ -494,7 +494,8 @@ pub enum ScaleKindTag {
 
 /// JSON payload for `pattern.trans(rhs)`: add `rhs` to `pattern`, aligned by
 /// `mode` — as scale degrees on a scale pattern, or as V/Oct semitone offsets
-/// otherwise. `rhs` is its own highlightable source, after `pattern`'s.
+/// otherwise. `rhs` is any [`SeqPatternSource`] of plain offsets, its sources
+/// highlighted after `pattern`'s.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct TransPatternPayload {
     /// Discriminator — TS-side `.trans` sets this so the `SeqPatternSource`
@@ -502,7 +503,7 @@ pub struct TransPatternPayload {
     #[serde(rename = "__kind")]
     pub kind: TransKindTag,
     pub pattern: Box<SeqPatternSource>,
-    pub rhs: ParsedPatternPayload,
+    pub rhs: Box<SeqPatternSource>,
     pub mode: SpAlignmentMode,
 }
 
@@ -651,17 +652,18 @@ pub enum GlideKindTag {
 }
 
 /// A `.fast`/`.slow` factor. A bare number (`.fast(2)`) is a constant speed —
-/// not a highlightable source. A parsed pattern (`.fast("2 4")`) becomes its own
-/// highlightable source, so its active value lights up in the editor as it
-/// drives the speed. A non-positive factor (`0` or negative) yields silence,
-/// matching how the in-string `*`/`/` operators lower the same factors.
+/// not a highlightable source. A pattern (`.fast("2 4")`) is any
+/// [`SeqPatternSource`] of plain numbers, whose active value lights up in the
+/// editor as it drives the speed. A non-positive factor (`0` or negative)
+/// yields silence, matching how the in-string `*`/`/` operators lower the same
+/// factors.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum FactorPayload {
     /// `.fast(2)` — a constant. JSON numbers match this before `Pattern`.
     Const(f64),
-    /// `.fast("2 4")` — a parsed number pattern.
-    Pattern(ParsedPatternPayload),
+    /// `.fast("2 4")` — a number pattern.
+    Pattern(Box<SeqPatternSource>),
 }
 
 /// JSON payload for `$(...).fast(factor)`: speed `pattern` up by `factor`.
@@ -690,8 +692,8 @@ pub struct SlowPatternPayload {
 }
 
 /// JSON payload for `$(...).struct(boolPattern)`: take event timing from a
-/// boolean mini-notation pattern (`"x ~ x x"`, `"1 0 1"`), sampling values
-/// from `pattern`. Falsy and rest slots become rests.
+/// boolean pattern (`"x ~ x x"`, `"1 0 1"`), sampling values from `pattern`.
+/// Falsy and rest slots become rests.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct StructPatternPayload {
     /// Discriminator — TS-side `.struct` sets this so the `SeqPatternSource`
@@ -699,9 +701,9 @@ pub struct StructPatternPayload {
     #[serde(rename = "__kind")]
     pub kind: StructKindTag,
     pub pattern: Box<SeqPatternSource>,
-    /// The boolean structure pattern — always a parsed mini-notation string,
-    /// its own highlightable source.
-    pub bool_pattern: ParsedPatternPayload,
+    /// The boolean structure pattern: any [`SeqPatternSource`], its sources
+    /// highlighted after `pattern`'s.
+    pub bool_pattern: Box<SeqPatternSource>,
 }
 
 /// JSON payload for `$(...).beat(t, div)`: place the sampled source value
@@ -954,7 +956,7 @@ impl SeqPatternParam {
 
     /// Each source the haps at `indices` play from, quoted with their
     /// `symbol` atoms marked `»symbol«`. When fewer atoms than haps are
-    /// marked, an operand such as `.struct("x, x")` stacks them, so its
+    /// marked, an operand such as `.beat("0, 0", 4)` stacks them, so its
     /// atoms are marked too.
     fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
         let mut spans: Vec<(usize, usize, usize)> = indices
@@ -1159,7 +1161,7 @@ mod tests {
         SeqPatternSource::Trans(TransPatternPayload {
             kind: TransKindTag::TransPattern,
             pattern: Box::new(inner),
-            rhs,
+            rhs: Box::new(SeqPatternSource::Single(rhs)),
             mode,
         })
     }
@@ -1632,7 +1634,7 @@ mod tests {
         FastPatternPayload {
             kind: FastKindTag::FastPattern,
             pattern: Box::new(pattern),
-            factor: FactorPayload::Pattern(ParsedPatternPayload::parse_for_test(factor)),
+            factor: factor_str(factor),
         }
     }
 
@@ -1640,7 +1642,7 @@ mod tests {
         SlowPatternPayload {
             kind: SlowKindTag::SlowPattern,
             pattern: Box::new(pattern),
-            factor: FactorPayload::Pattern(ParsedPatternPayload::parse_for_test(factor)),
+            factor: factor_str(factor),
         }
     }
 
@@ -1982,7 +1984,7 @@ mod tests {
         StructPatternPayload {
             kind: StructKindTag::StructPattern,
             pattern: Box::new(pattern),
-            bool_pattern: ParsedPatternPayload::parse_for_test(bool_pattern),
+            bool_pattern: Box::new(single_source(bool_pattern)),
         }
     }
 
@@ -2000,7 +2002,7 @@ mod tests {
     }
 
     fn factor_str(source: &str) -> FactorPayload {
-        FactorPayload::Pattern(ParsedPatternPayload::parse_for_test(source))
+        FactorPayload::Pattern(Box::new(single_source(source)))
     }
 
     #[test]

@@ -1,6 +1,7 @@
 /** Patterns play through the $cycle they build, with the settings they carry. */
 
-import { isKind } from '../miniNotation/__tests__/kinds';
+import { validatePatchGraph } from '@modular/core';
+import { isKind, parsedSource } from '../miniNotation/__tests__/kinds';
 import { describe, expect, test } from 'vitest';
 import { execPatch, findModules } from './patchQueries';
 
@@ -252,7 +253,7 @@ describe('sequencing', () => {
         expect(isKind(pattern, 'StructPattern')).toBe(true);
         if (!isKind(pattern, 'StructPattern')) return;
         expect(isKind(pattern.pattern, 'ParsedPattern')).toBe(true);
-        expect(pattern.bool_pattern.source).toBe('x ~ x x');
+        expect(parsedSource(pattern.bool_pattern).source).toBe('x ~ x x');
     });
 
     test('$(...).beat(t, div) builds end-to-end', () => {
@@ -263,12 +264,45 @@ describe('sequencing', () => {
         expect(isKind(pattern, 'BeatPattern')).toBe(true);
         if (!isKind(pattern, 'BeatPattern')) return;
         expect(isKind(pattern.pattern, 'ParsedPattern')).toBe(true);
-        if (typeof pattern.t === 'number') {
-            throw new Error('expected a pattern t, got a number');
-        }
-        expect(pattern.t.source).toBe('0,7,10');
+        expect(parsedSource(pattern.t).source).toBe('0,7,10');
         // A number div is a raw constant on the wire.
         expect(pattern.div).toBe(16);
+    });
+
+    test.each([
+        '$`c4`.struct($`x ~ x`.fast(2))',
+        "$`c4`.struct($`0 ~ 2`.scale('c(maj)'))",
+        '$`c4`.struct($`bd ~ sd`.kit())',
+        '$`bd sd`.kit().struct($`x x`)',
+        '$`c2`.struct($`bd*4, ~ sd, ch*8`.kit())',
+        '$`bd sd`.kit().struct($`bd*4, ~ sd, ch*8`.kit())',
+        '$`c4 e4`.fast($`1 2`.slow(2)).slow($`2`)',
+        '$`c4`.beat($`0,7`, $`<16 8>`)',
+        '$`c4 e4`.glide($`0 0.1`)',
+        "$`0 2`.scale('c(maj)').trans.out($`0 2`.trans('1'))",
+        '$`c4 e4`.trans($arrange([1, $`0`], [1, $`7`]))',
+    ])('the engine plays %s', (pattern) => {
+        const patch = execPatch(`out: ${pattern}`);
+        expect(validatePatchGraph(patch)).toEqual([]);
+        expect(findModules(patch, '$cycle')).toHaveLength(1);
+    });
+
+    test('the engine refuses notes where a pattern of numbers goes', () => {
+        expect(() =>
+            execPatch("out: $`c4`.fast($`1`.scale('c(maj)'))"),
+        ).toThrow(/line 1: .*takes a pattern of numbers/);
+    });
+
+    test.each([
+        '$`c4`.fast("c e g")',
+        '$`c4`.fast($`c e g`)',
+        '$`c4`.slow("440hz")',
+        '$`c4`.beat("x", 4)',
+        '$`c4`.glide($`c4`)',
+    ])('the engine refuses %s, whose argument is no number', (pattern) => {
+        expect(() => execPatch(`out: ${pattern}`)).toThrow(
+            /line 1: .*take numbers/,
+        );
     });
 
     test('.struct / .beat compose with the other pattern builders', () => {
