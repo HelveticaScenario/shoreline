@@ -187,8 +187,11 @@ fn line_fs(beam: Beam) -> @location(0) vec4f {
  */
 export const FRAME_WGSL = /* wgsl */ `
 struct Filter {
-    // One texel of the source along the blur's direction, in texture coordinates.
+    // One texel of the source along the blur's direction, or where a moved
+    // frame's corner lies, in the source's texture coordinates.
     offset: vec2f,
+    // A moved frame's size in the source.
+    scale: vec2f,
 }
 
 @group(0) @binding(0) var linear: sampler;
@@ -220,6 +223,14 @@ fn fade_floor_fs() -> @location(0) vec4f {
 @fragment
 fn fade_fs() -> @location(0) vec4f {
     return vec4f(0.0);
+}
+
+// The source as a frame that covers another part of it, dark beyond its edges.
+@fragment
+fn move_fs(q: Quad) -> @location(0) vec4f {
+    let at = f.offset + q.uv * f.scale;
+    let inside = all(at >= vec2f(0.0)) && all(at <= vec2f(1.0));
+    return select(vec4f(0.0), textureSampleLevel(source, linear, at, 0.0), inside);
 }
 
 @fragment

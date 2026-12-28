@@ -1,4 +1,4 @@
-import { MAX_FEEDBACK_BUFFERS } from '../../../shared/video/videoGraph';
+import { MAX_FRAME_DELAYS } from '../../../shared/video/videoGraph';
 import { VideoBuffer } from './VideoBuffer';
 import { VideoOutput } from './VideoOutput';
 import {
@@ -7,30 +7,18 @@ import {
     type VideoFeedbackConfig,
 } from './videoBuilderTypes';
 
-/** The most frames `$v.frameDelay` can hold back: it costs a buffer per frame. */
-const MAX_DELAY = MAX_FEEDBACK_BUFFERS;
-
 /**
  * The `$v` functions that keep frames from one moment to the next: feedback
- * loops, frame buffers and frame delays. They share the patch's frame
- * buffers, of which there are {@link MAX_FEEDBACK_BUFFERS}.
+ * loops, frame buffers and frame delays. Each frame kept is a store of its own,
+ * named by the call and how many frames back it reaches, so it keeps its
+ * picture from one patch update to the next.
  */
 export function memoryMethods(core: VideoCore) {
-    let bufferCount = 0;
-    const written = new Set<number>();
+    const written = new Set<string>();
 
-    const allocate = (fn: string): number => {
-        if (bufferCount >= MAX_FEEDBACK_BUFFERS) {
-            throw new Error(
-                `${fn}: a patch can use at most ${MAX_FEEDBACK_BUFFERS} feedback loops, counting frame buffers and frame delays`,
-            );
-        }
-        return bufferCount++;
-    };
-
-    /** The previous frame of buffer `index`, resampled through the transform in `config`. */
+    /** The previous frame of store `key`, resampled through the transform in `config`. */
     const read = (
-        index: number,
+        key: string,
         config?: VideoFeedbackConfig,
         fn = '$v.buffer',
     ): VideoOutput =>
@@ -43,16 +31,16 @@ export function memoryMethods(core: VideoCore) {
                 shiftY: config?.shiftY ?? 0,
             }),
             {
-                buffer: index,
+                resource: { kind: 'delay', key },
                 ...(config?.edge !== undefined && {
                     params: { edge: config.edge },
                 }),
             },
         );
 
-    /** Stores `input` in buffer `index` for the next frame, and returns it. */
+    /** Keeps `input` in store `key` for the next frame, and returns it. */
     const write = (
-        index: number,
+        key: string,
         input: VideoOutput,
         fn = '$v.buffer',
     ): VideoOutput => {
@@ -61,15 +49,11 @@ export function memoryMethods(core: VideoCore) {
                 `${fn}: write takes a video signal, got ${describe(input)}`,
             );
         }
-        if (written.has(index)) {
+        if (written.has(key)) {
             throw new Error(`${fn}: a buffer can be written only once`);
         }
-        written.add(index);
-        core.addNode(
-            'feedbackWrite',
-            { input: input.value },
-            { buffer: index },
-        );
+        written.add(key);
+        core.storeDelay(key, input.value);
         return input;
     };
 
@@ -88,14 +72,14 @@ export function memoryMethods(core: VideoCore) {
                     `$v.feedback: update must be a function, got ${describe(update)}`,
                 );
             }
-            const index = allocate('$v.feedback');
-            const next = update(read(index, config, '$v.feedback'));
+            const key = `${core.callKey('delay')}/1`;
+            const next = update(read(key, config, '$v.feedback'));
             if (!(next instanceof VideoOutput)) {
                 throw new Error(
                     `$v.feedback: update must return a video signal, got ${describe(next)}`,
                 );
             }
-            return write(index, next, '$v.feedback');
+            return write(key, next, '$v.feedback');
         },
 
         /**
@@ -103,19 +87,24 @@ export function memoryMethods(core: VideoCore) {
          * the previous frame, so buffers can feed themselves or each other.
          */
         buffer: (): VideoBuffer =>
-            new VideoBuffer(allocate('$v.buffer'), {
-                readBuffer: (index, config) => read(index, config),
-                writeBuffer: (index, input) => write(index, input),
+            new VideoBuffer(`${core.callKey('delay')}/1`, {
+                readBuffer: (key, config) => read(key, config),
+                writeBuffer: (key, input) => write(key, input),
             }),
 
         /**
          * `input` as it was `frames` frames ago; before then it is transparent
-         * black. Each frame held back costs one frame buffer.
+         * black. Each frame held back is a store of its own, so changing
+         * `frames` keeps those both lengths have.
          */
         frameDelay: (input: VideoOutput, frames = 1): VideoOutput => {
-            if (!Number.isInteger(frames) || frames < 1 || frames > MAX_DELAY) {
+            if (
+                !Number.isInteger(frames) ||
+                frames < 1 ||
+                frames > MAX_FRAME_DELAYS
+            ) {
                 throw new Error(
-                    `$v.frameDelay: frames must be a whole number from 1 to ${MAX_DELAY}, got ${describe(frames)}`,
+                    `$v.frameDelay: frames must be a whole number from 1 to ${MAX_FRAME_DELAYS}, got ${describe(frames)}`,
                 );
             }
             if (!(input instanceof VideoOutput)) {
@@ -123,11 +112,12 @@ export function memoryMethods(core: VideoCore) {
                     `$v.frameDelay: input must be a video signal, got ${describe(input)}`,
                 );
             }
+            const call = core.callKey('delay');
             let delayed = input;
-            for (let held = 0; held < frames; held++) {
-                const index = allocate('$v.frameDelay');
-                write(index, delayed, '$v.frameDelay');
-                delayed = read(index, undefined, '$v.frameDelay');
+            for (let back = 1; back <= frames; back++) {
+                const key = `${call}/${back}`;
+                write(key, delayed, '$v.frameDelay');
+                delayed = read(key, undefined, '$v.frameDelay');
             }
             return delayed;
         },

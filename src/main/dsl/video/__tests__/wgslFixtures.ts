@@ -1,4 +1,7 @@
-import type { VideoGraph } from '../../../../shared/video/videoGraph';
+import type {
+    VideoGraph,
+    VideoNode,
+} from '../../../../shared/video/videoGraph';
 
 /** Identity transform: the ramp compiles to the bare frame coordinate. */
 export const rampInputs = {
@@ -8,9 +11,31 @@ export const rampInputs = {
     shiftY: { kind: 'const', value: 0 },
 } as const;
 
-export const stripes: VideoGraph = {
-    hasOutput: true,
-    nodes: [
+/** A patch showing `output`, one of `nodes`. */
+export const showing = (
+    nodes: VideoNode[],
+    output: string,
+    patch: Partial<VideoGraph> = {},
+): VideoGraph => ({
+    screen: {
+        delays: [],
+        label: 'the picture',
+        nodes,
+        output: { kind: 'node', id: output },
+    },
+    delays: null,
+    previews: [],
+    histories: [],
+    playheads: [],
+    sampledSourceCount: 0,
+    scopes: [],
+    sources: [],
+    uniforms: [],
+    ...patch,
+});
+
+export const stripes = showing(
+    [
         { id: 'x', kind: 'ramp', inputs: rampInputs },
         {
             id: 'wave',
@@ -33,20 +58,10 @@ export const stripes: VideoGraph = {
                 a: { kind: 'const', value: 1 },
             },
         },
-        {
-            id: 'out',
-            kind: 'out',
-            inputs: { input: { kind: 'node', id: 'rgb' } },
-        },
     ],
-    histories: [],
-    output: 'out',
-    playheads: [],
-    sources: [],
-    scopes: [],
-    previews: [],
-    uniforms: [{ kind: 'control', slot: 0, moduleId: 'knob', value: 3 }],
-};
+    'rgb',
+    { uniforms: [{ kind: 'control', slot: 0, moduleId: 'knob', value: 3 }] },
+);
 
 export const slots = (n: number) =>
     Array.from({ length: n }, (_, slot) => ({

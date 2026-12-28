@@ -1002,7 +1002,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         name: 'frameDelay',
         group: 'Memory',
         description:
-            '`input` as it was `frames` frames ago; until that many frames have passed it is transparent black. Add it back to the live picture for echoes and trails. Each frame held back takes one of the seven frame buffers that feedback loops and `$v.buffer` also use, so a long delay leaves fewer for them.',
+            '`input` as it was `frames` frames ago; until that many frames have passed it is transparent black. Add it back to the live picture for echoes and trails. Each frame held back is one of the seven the picture can store, which feedback loops and `$v.buffer` also use, so a long delay leaves fewer for them. Frames that only previews and `$v.toCV` read are counted apart, up to seven more.',
         params: [
             {
                 name: 'frames',
@@ -1671,7 +1671,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         name: 'buffer',
         group: 'Memory',
         description:
-            "A frame store that persists from one frame to the next. `write` stores a color, each channel clipped to 0..1; `read` returns what the buffer held on the previous frame, resampled through a zoom, rotation, shift and edge mode (see `$v.feedback`). Any number of signals can read a buffer, and buffers can read each other, which `$v.feedback`'s single loop cannot express. A buffer that is read must be written, and can be written once. A patch can use seven buffers and feedback loops together.",
+            "A frame store that persists from one frame to the next. `write` stores a color, each channel clipped to 0..1; `read` returns what the buffer held on the previous frame, resampled through a zoom, rotation, shift and edge mode (see `$v.feedback`). Any number of signals can read a buffer, and buffers can read each other, which `$v.feedback`'s single loop cannot express. A buffer that is read must be written, and can be written once. The picture can store seven frames, counting feedback loops, buffers and the frames of each `$v.frameDelay`; those that only previews and `$v.toCV` read are counted apart, up to seven more.",
         params: [],
         examples: [
             'const trail = $v.buffer(); $v.osc(8, $v.time).hsv().mult(0.2).add(trail.read({ zoom: 1.01, rotate: 0.002 }).mult(0.96)).write(trail).out()',

@@ -4,7 +4,7 @@ import { exec } from './videoExec';
 
 describe('$v media sources', () => {
     describe('image and video', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('samples a workspace image at the coordinate being drawn', () => {
             const { video } = exec(
@@ -13,13 +13,13 @@ describe('$v media sources', () => {
             expect(video!.sources).toEqual([
                 { kind: 'image', path: 'pictures/photo.png' },
             ]);
-            expect(video!.wgsl).toContain(
-                '@group(0) @binding(1) var fb_sampler: sampler;',
+            expect(video!.screen!.wgsl).toContain(
+                '@group(0) @binding(1) var tex_sampler: sampler;',
             );
-            expect(video!.wgsl).toContain(
-                '@group(0) @binding(2) var src_0: texture_2d<f32>;',
+            expect(video!.screen!.wgsl).toContain(
+                '@group(0) @binding(2) var tex_0: texture_2d<f32>;',
             );
-            expect(video!.wgsl).toContain('video_source(src_0, uv, 1)');
+            expect(video!.screen!.wgsl).toContain('video_source(tex_0, uv, 1)');
         });
 
         it('shares a binding between uses of one file and numbers different files', () => {
@@ -32,8 +32,8 @@ describe('$v media sources', () => {
                 { kind: 'image', path: 'a.png' },
                 { kind: 'video', path: 'b.mp4' },
             ]);
-            expect(video!.wgsl).toContain('video_source(src_1, uv, 2)');
-            expect(video!.wgsl).toContain('video_source(src_0, uv, 0)');
+            expect(video!.screen!.wgsl).toContain('video_source(tex_1, uv, 2)');
+            expect(video!.screen!.wgsl).toContain('video_source(tex_0, uv, 0)');
         });
 
         it('gives a video its speed and loop points', () => {
@@ -107,17 +107,20 @@ describe('$v media sources', () => {
             ).toThrow(/\$v\.image: speed and loop apply only to video/);
         });
 
-        it('binds media after the feedback and audio history textures', () => {
+        it('binds stored frames, audio history and media in the order the picture reads them', () => {
             const { video } = exec(`
                 const trail = $v.buffer();
                 const wave = $v.fromAudio($sine('110hz'));
                 const v = $v.image('/a.png').add(trail.read().mult(0.9)).write(trail).mult($v.hsv(wave)).out();
             `);
-            expect(video!.wgsl).toContain('var fb_0: texture_2d<f32>');
-            expect(video!.wgsl).toContain(
-                '@group(0) @binding(3) var history_tex',
-            );
-            expect(video!.wgsl).toContain('@group(0) @binding(4) var src_0');
+            const { textures, wgsl } = video!.screen!;
+            expect(textures).toEqual([
+                { kind: 'history', row: 0 },
+                { index: 0, kind: 'source' },
+                { key: 'trail/1/1', kind: 'delay' },
+            ]);
+            expect(wgsl).toContain('@group(0) @binding(4) var tex_2');
+            expect(wgsl).not.toContain('tex_3');
         });
 
         it('moves with the warps like any other pattern', () => {
@@ -125,14 +128,13 @@ describe('$v media sources', () => {
                 `const v = $v.image('/a.png').kaleid(6).out();`,
             );
             expect(wgsl).toMatch(
-                /fn node0\(uv: vec2f\) -> vec4f \{\n    return video_source\(src_0/,
+                /fn node0\(uv: vec2f\) -> vec4f \{\n    return video_source\(tex_0/,
             );
         });
 
         it('declares no media for a patch without any', () => {
             const wgsl = wgslOf(`const v = $v.out($v.hsv(0.5));`);
-            expect(wgsl).not.toContain('src_0');
-            expect(wgsl).not.toContain('fb_sampler');
+            expect(wgsl).not.toContain('tex_0');
         });
 
         it('rejects a bad path, extension or fit', () => {
@@ -367,7 +369,7 @@ describe('$v media sources', () => {
             `);
             expect(modules).toHaveLength(1);
             expect(video).not.toBeNull();
-            expect(video!.hasOutput).toBe(false);
+            expect(video!.screen).toBeNull();
             expect(video!.sampledSourceCount).toBe(0);
             expect(video!.sources).toEqual([
                 { kind: 'video', path: 'clips/silent.mp4' },
@@ -375,7 +377,6 @@ describe('$v media sources', () => {
             expect(video!.playheads).toEqual([
                 { id: '__videoPlayhead_0', source: 0 },
             ]);
-            expect(video!.wgsl).not.toContain('src_0');
         });
 
         it('closes the loop: playhead drives video', () => {
@@ -413,7 +414,7 @@ describe('$v media sources', () => {
         it('draws a camera as a color source with no file', () => {
             const { video } = exec(`const v = $v.camera().out();`);
             expect(video!.sources).toEqual([{ kind: 'camera', path: '' }]);
-            expect(video!.wgsl).toContain('video_source(src_0, uv, 1)');
+            expect(video!.screen!.wgsl).toContain('video_source(tex_0, uv, 1)');
         });
 
         it('chooses a camera by name and a display by number', () => {
@@ -444,8 +445,8 @@ describe('$v media sources', () => {
         it('takes the fit option as images do', () => {
             expect(
                 exec(`const v = $v.camera({ fit: 'stretch' }).out();`).video!
-                    .wgsl,
-            ).toContain('video_source(src_0, uv, 0)');
+                    .screen!.wgsl,
+            ).toContain('video_source(tex_0, uv, 0)');
             expect(() => exec(`const v = $v.screen({ fit: 'zoom' });`)).toThrow(
                 /\$v\.screen: fit must be one of cover, contain, stretch/,
             );

@@ -12,7 +12,7 @@ const FIT_CODES: Record<string, number> = { cover: 1, contain: 2, stretch: 0 };
  */
 export const source: VideoModuleDef = {
     inputs: {},
-    source: true,
+    resource: 'source',
     output: 'rgba',
     params: {
         fit: { values: ['cover', 'contain', 'stretch'], default: 'cover' },
@@ -39,9 +39,9 @@ export const source: VideoModuleDef = {
             return vec4f(0.0);
         }
     }
-    return textureSampleLevel(media, fb_sampler, vec2f(p.x, 1.0 - p.y), 0.0);
+    return textureSampleLevel(media, tex_sampler, vec2f(p.x, 1.0 - p.y), 0.0);
 }`,
     ],
-    emit: (_args, { fit }, indices) =>
-        `video_source(src_${indices.source}, uv, ${FIT_CODES[fit]})`,
+    emit: (_args, { fit }, { texture }) =>
+        `video_source(${texture}, uv, ${FIT_CODES[fit]})`,
 };

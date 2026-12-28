@@ -116,9 +116,9 @@ editor and in the mixer.
 
 ### …a patch draws video
 
-The run also gives a shader (`src/shared/video/videoGraph.ts`), which the
-renderer draws with WebGPU (`src/renderer/video/VideoRenderer.ts`). It keeps
-drawing the old one until the engine reports the update applied
+The run also gives the picture's shaders (`src/shared/video/videoGraph.ts`), which
+the renderer draws with WebGPU (`src/renderer/video/VideoRenderer.ts`). It keeps
+drawing the old picture until the engine reports the update applied
 (`src/main/videoBridge.ts`), so picture and sound change together.
 
 ### …someone joins your session

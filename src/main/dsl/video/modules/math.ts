@@ -240,13 +240,6 @@ export const solid: VideoModuleDef = {
     emit: ({ r, g, b, a }) => `vec4f(${r}, ${g}, ${b}, ${a})`,
 };
 
-/** Final stage before the display. */
-export const out: VideoModuleDef = {
-    inputs: { input: 'rgba' },
-    output: 'rgba',
-    emit: ({ input }) => input,
-};
-
 /**
  * Hydra's `posterize`: each channel is raised to `gamma`, cut into `bins`
  * steps, and raised back, so the steps crowd toward whichever end `gamma`

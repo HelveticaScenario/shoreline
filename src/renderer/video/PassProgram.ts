@@ -1,0 +1,90 @@
+/// <reference types="@webgpu/types" />
+import type {
+    CompiledVideoPass,
+    VideoResource,
+} from '../../shared/video/videoGraph';
+import {
+    FIRST_TEXTURE_BINDING,
+    SAMPLER_BINDING,
+} from '../../shared/video/uniformLayout';
+import type { PassPipeline } from './PipelineCache';
+
+const CLEAR_COLOR: GPUColor = { a: 1, b: 0, g: 0, r: 0 };
+
+/** A color target cleared to black. */
+export const cleared = (
+    view: GPUTextureView,
+): GPURenderPassColorAttachment => ({
+    clearValue: CLEAR_COLOR,
+    loadOp: 'clear',
+    storeOp: 'store',
+    view,
+});
+
+/** The textures passes read this frame. */
+export interface PassTextures {
+    /** Changes whenever a texture is replaced. */
+    generation: string;
+    /** Which side of the frame delays holds the previous frame. */
+    parity: 0 | 1;
+    sampler: GPUSampler;
+    view: (resource: VideoResource) => GPUTextureView;
+}
+
+/** One pass of a program: its pipeline, and the uniforms and textures it binds. */
+export class PassProgram {
+    /** The keys of the frame delays it stores, in the order of its last targets. */
+    readonly delays: readonly string[];
+    private readonly textures: VideoResource[];
+    /** A bind group per parity of the frame delays, made when first drawn. */
+    private groups: [GPUBindGroup | null, GPUBindGroup | null] = [null, null];
+    private generation = '';
+
+    constructor(
+        private readonly device: GPUDevice,
+        compiled: CompiledVideoPass,
+        readonly pipeline: PassPipeline,
+        private readonly uniforms: GPUBufferBinding,
+    ) {
+        this.delays = compiled.delays;
+        this.textures = compiled.textures;
+    }
+
+    /** Draws into `targets`: the picture, when the pass has one, then its delays. */
+    draw(
+        encoder: GPUCommandEncoder,
+        targets: GPUTextureView[],
+        textures: PassTextures,
+    ): void {
+        const pass = encoder.beginRenderPass({
+            colorAttachments: targets.map(cleared),
+        });
+        pass.setPipeline(this.pipeline.pipeline);
+        pass.setBindGroup(0, this.group(textures));
+        pass.draw(3);
+        pass.end();
+    }
+
+    private group({
+        generation,
+        parity,
+        sampler,
+        view,
+    }: PassTextures): GPUBindGroup {
+        if (generation !== this.generation) {
+            this.groups = [null, null];
+            this.generation = generation;
+        }
+        return (this.groups[parity] ??= this.device.createBindGroup({
+            entries: [
+                { binding: 0, resource: this.uniforms },
+                { binding: SAMPLER_BINDING, resource: sampler },
+                ...this.textures.map((resource, k) => ({
+                    binding: FIRST_TEXTURE_BINDING + k,
+                    resource: view(resource),
+                })),
+            ],
+            layout: this.pipeline.layout,
+        }));
+    }
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { exec } from './videoExec';
 import { callWgsl, shade } from './wgslEval';
 
-const wgslOf = (source: string) => exec(source).video!.wgsl;
+const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 const near = (actual: unknown, expected: number[]) =>
     (actual as number[]).forEach((v, k) =>
         expect(v).toBeCloseTo(expected[k], 5),

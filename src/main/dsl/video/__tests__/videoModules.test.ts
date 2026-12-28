@@ -4,7 +4,7 @@ import { callWgsl, shade } from './wgslEval';
 
 describe('$v modules', () => {
     describe('math and keying modules', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('combines whole signals through one helper per operation', () => {
             const wgsl = wgslOf(`
@@ -69,7 +69,7 @@ describe('$v modules', () => {
     });
 
     describe('coordinate ramps and waveshaping', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('compiles an untransformed ramp to the bare frame coordinate', () => {
             const wgsl = wgslOf(`const v = $v.out($v.solid($v.ramp(), 0, 0));`);
@@ -258,22 +258,23 @@ describe('$v modules', () => {
     describe('noise', () => {
         it('compiles to simplex noise of the pixel position by default', () => {
             const { video } = exec(`const v = $v.out($v.noise(4, $v.time));`);
-            expect(video!.wgsl).toContain('fn noise_simplex(');
-            expect(video!.wgsl).not.toContain('fn noise_value(');
-            expect(video!.wgsl).toMatch(
+            expect(video!.screen!.wgsl).toContain('fn noise_simplex(');
+            expect(video!.screen!.wgsl).not.toContain('fn noise_value(');
+            expect(video!.screen!.wgsl).toMatch(
                 /noise_simplex\(vec3f\(video_frame_point\(vec2f\(video_luma\(v\d\), video_luma\(v\d\)\)\) \* 4\.0, u\.time\)\)/,
             );
         });
 
         it('keeps the default position in proportion, measured from the center in frame heights', () => {
-            const { wgsl } = exec(`const v = $v.out($v.noise());`).video!;
+            const { wgsl } = exec(`const v = $v.out($v.noise());`).video!
+                .screen!;
             expect(wgsl).toContain(
                 'return (p - vec2f(0.5)) * vec2f(u.resolution.x / u.resolution.y, 1.0);',
             );
             expect(wgsl).toContain('video_frame_point(vec2f(');
             expect(
                 exec(`const v = $v.out($v.noise(5, 0, { mapX: $v.ramp() }));`)
-                    .video!.wgsl,
+                    .video!.screen!.wgsl,
             ).not.toContain('video_frame_point');
         });
 
@@ -281,7 +282,7 @@ describe('$v modules', () => {
             const { video } = exec(
                 `const v = $v.out($v.hsv($v.noise(2, 0, { mapX: 0.5, mapY: 0.25 })));`,
             );
-            expect(video!.wgsl).toContain(
+            expect(video!.screen!.wgsl).toContain(
                 'noise_simplex(vec3f(vec2f(0.5, 0.25) * 2.0, 0.0))',
             );
         });
@@ -290,7 +291,7 @@ describe('$v modules', () => {
             const wgslOf = (type: string) =>
                 exec(
                     `const v = $v.out($v.noise(1, 0, { type: '${type}', mapX: 0.5, mapY: 0.5 }));`,
-                ).video!.wgsl;
+                ).video!.screen!.wgsl;
             expect(wgslOf('value')).toContain('noise_value(vec3f(');
             expect(wgslOf('value')).not.toContain('fn noise_grad(');
             expect(wgslOf('perlin')).toContain('noise_perlin(vec3f(');
@@ -319,7 +320,7 @@ describe('$v modules', () => {
     });
 
     describe('voronoi, polygon and color ops', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('shares the point hash between noise and voronoi', () => {
             const wgsl = wgslOf(`
@@ -390,7 +391,7 @@ describe('$v modules', () => {
     });
 
     describe('filters', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('blur reads its whole input at sixteen nearby coordinates', () => {
             const wgsl = wgslOf(`
@@ -436,7 +437,7 @@ describe('$v modules', () => {
     });
 
     describe('post effects', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
         const near = (actual: unknown, expected: number[]) =>
             (actual as number[]).forEach((v, k) =>
                 expect(v).toBeCloseTo(expected[k], 5),
@@ -521,7 +522,7 @@ describe('$v modules', () => {
     });
 
     describe('bloom', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('adds a blurred copy back on top of the input', () => {
             const bloomed = wgslOf(`
@@ -550,7 +551,7 @@ describe('$v modules', () => {
 });
 
 describe('Hydra color adjustments', () => {
-    const wgslOf = (source: string) => exec(source).video!.wgsl;
+    const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
     const near = (actual: unknown, expected: number[]) => {
         (actual as number[]).forEach((v, k) =>
             expect(v).toBeCloseTo(expected[k], 5),
@@ -607,7 +608,7 @@ describe('Hydra color adjustments', () => {
 });
 
 describe('Hydra color functions', () => {
-    const wgslOf = (source: string) => exec(source).video!.wgsl;
+    const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
     const near = (actual: unknown, expected: number[]) => {
         (actual as number[]).forEach((v, k) =>
             expect(v).toBeCloseTo(expected[k], 5),

@@ -1,316 +1,252 @@
 import { describe, expect, it } from 'vitest';
-import type { VideoGraph } from '../../../../shared/video/videoGraph';
+import type {
+    VideoGraph,
+    VideoNode,
+    VideoPass,
+    VideoValue,
+} from '../../../../shared/video/videoGraph';
 import { compileVideoGraph } from '../wgslCompiler';
-import { rampInputs, stripes } from './wgslFixtures';
+import { rampInputs, showing, stripes } from './wgslFixtures';
 
-describe('compileVideoGraph feedback', () => {
-    const constant = (value: number) => ({ kind: 'const', value }) as const;
+const constant = (value: number) => ({ kind: 'const', value }) as const;
+const node = (id: string) => ({ kind: 'node', id }) as const;
+
+const screenOf = (graph: VideoGraph) => compileVideoGraph(graph).screen!;
+
+/** `graph` with the screen's node `id` changed. */
+const withNode = (
+    graph: VideoGraph,
+    id: string,
+    change: Partial<VideoNode>,
+): VideoGraph => ({
+    ...graph,
+    screen: {
+        ...graph.screen!,
+        nodes: graph.screen!.nodes.map((n) =>
+            n.id === id ? { ...n, ...change } : n,
+        ),
+    },
+});
+
+const prev: VideoNode = {
+    id: 'prev',
+    kind: 'feedbackRead',
+    inputs: {
+        zoom: constant(1.01),
+        rotate: constant(0),
+        shiftX: constant(0),
+        shiftY: constant(0),
+    },
+    params: { edge: 'mirror' },
+    resource: { kind: 'delay', key: 'v/1/1' },
+};
+
+const mixed: VideoNode = {
+    id: 'frame',
+    kind: 'mix',
+    inputs: { a: node('prev'), b: node('prev'), amount: constant(0.5) },
+};
+
+describe('compileVideoGraph frame delays', () => {
+    const base = showing([prev, mixed], 'frame');
     const loop: VideoGraph = {
-        hasOutput: true,
-        nodes: [
-            {
-                id: 'prev',
-                kind: 'feedbackRead',
-                inputs: {
-                    zoom: constant(1.01),
-                    rotate: constant(0),
-                    shiftX: constant(0),
-                    shiftY: constant(0),
-                },
-                params: { edge: 'mirror' },
-                buffer: 0,
-            },
-            {
-                id: 'frame',
-                kind: 'mix',
-                inputs: {
-                    a: { kind: 'node', id: 'prev' },
-                    b: { kind: 'node', id: 'prev' },
-                    amount: constant(0.5),
-                },
-            },
-            {
-                id: 'store',
-                kind: 'feedbackWrite',
-                inputs: { input: { kind: 'node', id: 'frame' } },
-                buffer: 0,
-            },
-            {
-                id: 'out',
-                kind: 'out',
-                inputs: { input: { kind: 'node', id: 'frame' } },
-            },
-        ],
-        histories: [],
-        output: 'out',
-        playheads: [],
-        previews: [],
-        sources: [],
-        scopes: [],
-        uniforms: [],
+        ...base,
+        screen: {
+            ...base.screen!,
+            delays: [{ input: node('frame'), key: 'v/1/1' }],
+        },
     };
 
-    it('reads and writes buffers through extra bindings and render targets', () => {
-        const shader = compileVideoGraph(loop);
-        expect(shader.feedbackBufferCount).toBe(1);
-        expect(shader.wgsl).toContain('@group(0) @binding(1) var fb_sampler');
-        expect(shader.wgsl).toContain(
-            '@group(0) @binding(2) var fb_0: texture_2d<f32>;',
+    it('reads and stores a delay through a texture and a color target', () => {
+        const { delays, textures, wgsl } = screenOf(loop);
+        expect(delays).toEqual(['v/1/1']);
+        expect(textures).toEqual([{ kind: 'delay', key: 'v/1/1' }]);
+        expect(wgsl).toContain('@group(0) @binding(1) var tex_sampler');
+        expect(wgsl).toContain(
+            '@group(0) @binding(2) var tex_0: texture_2d<f32>;',
         );
-        expect(shader.wgsl).toContain('@location(1) fb0: vec4f');
-        expect(shader.wgsl).toContain(
-            'feedback_mirror(video_transform(uv, 1.01',
-        );
-        expect(shader.wgsl).toMatch(
-            /return FragOut\(video_display\(v3\), clamp\(v2, vec4f\(0\.0\), vec4f\(1\.0\)\)\);/,
+        expect(wgsl).toContain('@location(0) picture: vec4f');
+        expect(wgsl).toContain('@location(1) delay_0: vec4f');
+        expect(wgsl).toContain('feedback_mirror(video_transform(uv, 1.01');
+        expect(wgsl).toContain(
+            'return FragOut(video_display(v1), clamp(v1, vec4f(0.0), vec4f(1.0)));',
         );
     });
 
-    it('declares no buffers for a graph without feedback', () => {
-        const shader = compileVideoGraph(stripes);
-        expect(shader.feedbackBufferCount).toBe(0);
-        expect(shader.wgsl).not.toContain('fb_sampler');
-    });
-
-    it('rejects a buffer that is read but never written', () => {
-        const graph = {
+    it('stores delays alone in a pass without a picture', () => {
+        const { delays, screen } = compileVideoGraph({
             ...loop,
-            nodes: loop.nodes.filter((n) => n.id !== 'store'),
-        };
-        expect(() => compileVideoGraph(graph)).toThrow(
-            /feedback buffer 0 is read but never written/,
-        );
-    });
-
-    it('rejects a buffer written twice', () => {
-        const store = loop.nodes.find((n) => n.id === 'store')!;
-        const graph = {
-            ...loop,
-            nodes: [...loop.nodes, { ...store, id: 'store2' }],
-        };
-        expect(() => compileVideoGraph(graph)).toThrow(/written twice/);
-    });
-
-    it('rejects an out-of-range buffer and a buffer on a plain module', () => {
-        const bad = (buffer: number) => ({
-            ...loop,
-            nodes: loop.nodes.map((n) =>
-                n.id === 'prev' ? { ...n, buffer } : n,
-            ),
+            delays: { ...loop.screen!, output: null },
+            screen: null,
         });
-        expect(() => compileVideoGraph(bad(7))).toThrow(/integer from 0 to 6/);
+        expect(screen).toBeNull();
+        expect(delays!.wgsl).toContain('-> @location(0) vec4f');
+        expect(delays!.wgsl).toContain(
+            'return clamp(v1, vec4f(0.0), vec4f(1.0));',
+        );
+        expect(delays!.wgsl).not.toContain('video_display');
+    });
+
+    it('writes the same shader whatever the delay is called', () => {
+        const renamed = withNode(loop, 'prev', {
+            resource: { kind: 'delay', key: 'other/2/1' },
+        });
+        expect(screenOf(renamed).wgsl).toBe(screenOf(loop).wgsl);
+    });
+
+    it('binds no textures for a pass that reads none', () => {
+        const { delays, textures, wgsl } = screenOf(stripes);
+        expect(delays).toEqual([]);
+        expect(textures).toEqual([]);
+        expect(wgsl).not.toContain('texture_2d');
+    });
+});
+
+describe('compileVideoGraph resources', () => {
+    it('rejects a node without the resource its module reads', () => {
         expect(() =>
-            compileVideoGraph({
-                ...stripes,
-                nodes: stripes.nodes.map((n) =>
-                    n.id === 'x' ? { ...n, buffer: 0 } : n,
-                ),
-            }),
-        ).toThrow(/module has no feedback buffer/);
+            compileVideoGraph(
+                withNode(showing([prev, mixed], 'frame'), 'prev', {
+                    resource: undefined,
+                }),
+            ),
+        ).toThrow(/video node "prev".*module reads delay, got none/);
+    });
+
+    it('rejects a resource of another kind, and one on a module that reads none', () => {
+        const resource = { kind: 'source', index: 0 } as const;
+        expect(() =>
+            compileVideoGraph(
+                withNode(showing([prev, mixed], 'frame'), 'prev', { resource }),
+            ),
+        ).toThrow(/module reads delay, got source/);
+        expect(() =>
+            compileVideoGraph(withNode(stripes, 'x', { resource })),
+        ).toThrow(/module reads no texture, got source/);
     });
 });
 
 describe('compileVideoGraph previews', () => {
-    const withPreviews = (previews: VideoGraph['previews']): VideoGraph => ({
+    const previewing = (
+        output: VideoValue,
+        nodes = stripes.screen!.nodes,
+    ): VideoGraph => ({
         ...stripes,
-        previews,
+        previews: [
+            {
+                pass: {
+                    delays: [],
+                    label: 'a preview',
+                    nodes,
+                    output,
+                } satisfies VideoPass,
+            },
+        ],
     });
 
-    it('adds one fragment entry point per preview', () => {
-        const shader = compileVideoGraph(
-            withPreviews([
-                { value: { kind: 'node', id: 'wave' } },
-                { value: { kind: 'node', id: 'rgb' } },
-            ]),
+    it('compiles each preview to a shader of its own, keeping its alpha', () => {
+        const { previews, screen } = compileVideoGraph(
+            previewing(node('wave')),
         );
-        expect(shader.previewCount).toBe(2);
-        expect(shader.wgsl).toContain('fn preview_0(');
-        expect(shader.wgsl).toContain('fn preview_1(');
-        expect(shader.wgsl).toContain(
+        expect(previews).toHaveLength(1);
+        expect(previews[0].pass.wgsl).toContain(
             'return clamp(v1, vec4f(0.0), vec4f(1.0));',
         );
-        expect(shader.wgsl).toContain(
-            'return clamp(v2, vec4f(0.0), vec4f(1.0));',
-        );
-    });
-
-    it('evaluates only the nodes a preview depends on', () => {
-        const shader = compileVideoGraph(
-            withPreviews([{ value: { kind: 'node', id: 'x' } }]),
-        );
-        const entry = shader.wgsl.slice(shader.wgsl.indexOf('fn preview_0('));
-        expect(entry).toContain('let v0: vec4f = vec4f(vec3f(uv.x), 1.0);');
-        expect(entry).not.toContain('let v1');
-        expect(entry).not.toContain('let v2');
+        expect(previews[0].pass.wgsl).not.toContain('video_display');
+        expect(screen!.wgsl).toBe(screenOf(stripes).wgsl);
     });
 
     it('previews a constant or a time input directly', () => {
-        const shader = compileVideoGraph(
-            withPreviews([
-                { value: { kind: 'time' } },
-                { value: { kind: 'const', value: 0.25 } },
-            ]),
-        );
-        expect(shader.wgsl).toContain(
+        const wgslOf = (value: VideoValue) =>
+            compileVideoGraph(previewing(value, [])).previews[0].pass.wgsl;
+        expect(wgslOf({ kind: 'time' })).toContain(
             'return clamp(vec4f(vec3f(u.time), 1.0), vec4f(0.0), vec4f(1.0));',
         );
-        expect(shader.wgsl).toContain(
+        expect(wgslOf(constant(0.25))).toContain(
             'return clamp(vec4f(vec3f(0.25), 1.0), vec4f(0.0), vec4f(1.0));',
         );
     });
 
-    it('declares no previews by default', () => {
-        const shader = compileVideoGraph(stripes);
-        expect(shader.previewCount).toBe(0);
-        expect(shader.wgsl).not.toContain('preview_');
-    });
-
-    it('rejects a preview of a node that does not exist', () => {
-        expect(() =>
-            compileVideoGraph(
-                withPreviews([{ value: { kind: 'node', id: 'nope' } }]),
-            ),
-        ).toThrow(/unknown or forward node "nope"/);
+    it('rejects a preview of a node its pass does not have', () => {
+        expect(() => compileVideoGraph(previewing(node('nope')))).toThrow(
+            /unknown or forward node "nope"/,
+        );
     });
 });
 
 describe('compileVideoGraph audio history', () => {
-    const history: VideoGraph = {
-        ...stripes,
-        histories: [{ samples: 512, tap: 3, trigger: true }],
-        nodes: [
-            { id: 'x', kind: 'ramp', inputs: rampInputs },
-            {
-                id: 'wave',
-                kind: 'audioHistory',
-                history: 0,
-                inputs: {
-                    position: { kind: 'node', id: 'x' },
-                    samples: { kind: 'const', value: 512 },
-                },
-            },
-            {
-                id: 'rgb',
-                kind: 'solid',
-                inputs: {
-                    r: { kind: 'node', id: 'wave' },
-                    g: { kind: 'const', value: 0 },
-                    b: { kind: 'const', value: 0 },
-                    a: { kind: 'const', value: 1 },
-                },
-            },
-            {
-                id: 'out',
-                kind: 'out',
-                inputs: { input: { kind: 'node', id: 'rgb' } },
-            },
-        ],
-    };
+    const wave = (id: string, row: number): VideoNode => ({
+        id,
+        kind: 'audioHistory',
+        resource: { kind: 'history', row },
+        inputs: { position: node('x'), samples: constant(512) },
+    });
+    const ramp: VideoNode = { id: 'x', kind: 'ramp', inputs: rampInputs };
+    const histories = [
+        { samples: 512, tap: 3, trigger: true },
+        { samples: 512, tap: 4, trigger: false },
+    ];
+    const history = showing([ramp, wave('wave', 1)], 'wave', { histories });
 
-    it('reads a row of the history texture', () => {
-        const shader = compileVideoGraph(history);
-        expect(shader.wgsl).toContain(
-            '@group(0) @binding(2) var history_tex: texture_2d<f32>;',
+    it('reads a row of the history texture, as the patch numbers it', () => {
+        const { textures, wgsl } = screenOf(history);
+        expect(textures).toEqual([{ kind: 'history', row: 1 }]);
+        expect(wgsl).toContain(
+            'history_sample(tex_0, 1, video_luma(v0), 512.0)',
         );
-        expect(shader.wgsl).toContain(
-            'history_sample(0, video_luma(v0), 512.0)',
-        );
-        expect(shader.histories).toEqual(history.histories);
+        expect(compileVideoGraph(history).histories).toEqual(histories);
     });
 
-    it('binds the history texture after the feedback textures', () => {
-        const withFeedback: VideoGraph = {
-            ...history,
-            nodes: [
-                ...history.nodes.slice(0, 3),
-                {
-                    id: 'prev',
-                    kind: 'feedbackRead',
-                    buffer: 0,
-                    inputs: {
-                        zoom: { kind: 'const', value: 1 },
-                        rotate: { kind: 'const', value: 0 },
-                        shiftX: { kind: 'const', value: 0 },
-                        shiftY: { kind: 'const', value: 0 },
+    it('binds one texture for every row, after those read before it', () => {
+        const { textures, wgsl } = screenOf(
+            showing(
+                [
+                    prev,
+                    ramp,
+                    wave('left', 0),
+                    wave('right', 1),
+                    {
+                        ...mixed,
+                        inputs: {
+                            a: node('left'),
+                            b: node('right'),
+                            amount: node('prev'),
+                        },
                     },
-                },
-                {
-                    id: 'store',
-                    kind: 'feedbackWrite',
-                    buffer: 0,
-                    inputs: { input: { kind: 'node', id: 'prev' } },
-                },
-                history.nodes[3],
-            ],
-        };
-        expect(compileVideoGraph(withFeedback).wgsl).toContain(
-            '@group(0) @binding(3) var history_tex',
+                ],
+                'frame',
+                { histories },
+            ),
         );
-    });
-
-    it('declares no history texture for a graph without audio history', () => {
-        expect(compileVideoGraph(stripes).wgsl).not.toContain('history_tex');
+        expect(textures.map(({ kind }) => kind)).toEqual(['delay', 'history']);
+        expect(wgsl).toContain('history_sample(tex_1, 0,');
+        expect(wgsl).toContain('history_sample(tex_1, 1,');
+        expect(wgsl).not.toContain('tex_2');
     });
 
     it('rejects a row beyond the declared histories', () => {
-        const bad = {
-            ...history,
-            nodes: history.nodes.map((n) =>
-                n.id === 'wave' ? { ...n, history: 1 } : n,
-            ),
-        };
-        expect(() => compileVideoGraph(bad)).toThrow(
-            /audio history row must be an integer from 0 to 0/,
-        );
-    });
-
-    it('rejects a history row on a module that does not read one', () => {
-        const bad = {
-            ...stripes,
-            nodes: stripes.nodes.map((n) =>
-                n.id === 'x' ? { ...n, history: 0 } : n,
-            ),
-        };
-        expect(() => compileVideoGraph(bad)).toThrow(
-            /module has no audio history/,
-        );
+        const resource = { kind: 'history', row: 2 } as const;
+        expect(() =>
+            compileVideoGraph(withNode(history, 'wave', { resource })),
+        ).toThrow(/history 2 is out of range/);
     });
 });
 
 describe('compileVideoGraph warped inputs', () => {
-    const warpGraph: VideoGraph = {
-        ...stripes,
-        nodes: [
+    const warpGraph = showing(
+        [
             { id: 'x', kind: 'ramp', inputs: rampInputs },
             {
                 id: 'shifted',
                 kind: 'pixelate',
-                inputs: {
-                    input: { kind: 'node', id: 'x' },
-                    x: { kind: 'const', value: 8 },
-                    y: { kind: 'const', value: 8 },
-                },
-            },
-            {
-                id: 'rgb',
-                kind: 'solid',
-                inputs: {
-                    r: { kind: 'node', id: 'shifted' },
-                    g: { kind: 'const', value: 0 },
-                    b: { kind: 'const', value: 0 },
-                    a: { kind: 'const', value: 1 },
-                },
-            },
-            {
-                id: 'out',
-                kind: 'out',
-                inputs: { input: { kind: 'node', id: 'rgb' } },
+                inputs: { input: node('x'), x: constant(8), y: constant(8) },
             },
         ],
-    };
+        'shifted',
+    );
 
     it('hands a warped input to the module as a function name', () => {
-        const wgsl = compileVideoGraph(warpGraph).wgsl;
+        const { wgsl } = screenOf(warpGraph);
         expect(wgsl).toContain(
             'fn node0(uv: vec2f) -> vec4f {\n    return vec4f(vec3f(uv.x), 1.0);',
         );
@@ -320,6 +256,6 @@ describe('compileVideoGraph warped inputs', () => {
     });
 
     it('writes no functions for a graph without warps', () => {
-        expect(compileVideoGraph(stripes).wgsl).not.toMatch(/fn node\d+\(/);
+        expect(screenOf(stripes).wgsl).not.toMatch(/fn node\d+\(/);
     });
 });

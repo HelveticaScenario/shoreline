@@ -12,9 +12,11 @@ describe('$v memory and previews', () => {
                 );
                 const v = $v.out(trail);
             `);
-            expect(video!.feedbackBufferCount).toBe(1);
-            expect(video!.wgsl).toContain('fb_0');
-            expect(video!.wgsl).toContain('feedback_mirror');
+            expect(video!.screen!.delays).toHaveLength(1);
+            expect(video!.screen!.wgsl).toContain(
+                'textureSampleLevel(tex_0, tex_sampler',
+            );
+            expect(video!.screen!.wgsl).toContain('feedback_mirror');
         });
 
         it('numbers independent loops separately', () => {
@@ -23,7 +25,7 @@ describe('$v memory and previews', () => {
                 const b = $v.feedback((prev) => $v.mix($v.hsv(0.6), prev, 0.5));
                 const v = $v.out($v.mix(a, b));
             `);
-            expect(video!.feedbackBufferCount).toBe(2);
+            expect(video!.screen!.delays).toHaveLength(2);
         });
 
         it('lets a slider drive the transform', () => {
@@ -40,19 +42,27 @@ describe('$v memory and previews', () => {
             ).toEqual(['__slider_v/Zoom']);
         });
 
-        it('keeps a loop whose result is never read from the output', () => {
+        it('drops a loop nothing reads', () => {
             const { video } = exec(`
                 const unused = $v.feedback((prev) => $v.mix($v.hsv(0.3), prev, 0.9));
                 const v = $v.out($v.hsv(0.5));
             `);
-            expect(video!.feedbackBufferCount).toBe(1);
+            expect(video!.screen!.delays).toEqual([]);
+            expect(video!.delays).toBeNull();
         });
 
-        it('accepts an update that returns a field, as gray', () => {
-            const video = exec(
+        it('stores no frame for an update that ignores the one before', () => {
+            const { video } = exec(
                 `const v = $v.feedback((prev) => $v.ramp()).out();`,
-            ).video;
-            expect(video!.feedbackBufferCount).toBe(1);
+            );
+            expect(video!.screen!.delays).toEqual([]);
+        });
+
+        it('accepts an update that returns a gray signal', () => {
+            const { video } = exec(
+                `const v = $v.feedback((prev) => prev.r).out();`,
+            );
+            expect(video!.screen!.delays).toHaveLength(1);
         });
 
         it('rejects an update that returns something else', () => {
@@ -70,10 +80,14 @@ describe('$v memory and previews', () => {
         it('rejects more loops than there are render targets', () => {
             const loops = Array.from(
                 { length: 8 },
-                (_, i) =>
-                    `const l${i} = $v.feedback((p) => $v.mix($v.hsv(0), p, 0.5));`,
-            ).join('\n');
-            expect(() => exec(loops)).toThrow(/at most 7 feedback loops/);
+                () => `$v.feedback((p) => $v.mix($v.hsv(0), p, 0.5))`,
+            ).reduce((a, b) => `$v.add(${a}, ${b})`);
+            expect(() => exec(`const v = $v.out(${loops});`)).toThrow(
+                /: the picture stores 8 frames and can store at most 7;/,
+            );
+            expect(() => exec(`const v = $v.preview(${loops});`)).toThrow(
+                /: a delay outside the picture stores 8 frames/,
+            );
         });
     });
 
@@ -82,45 +96,45 @@ describe('$v memory and previews', () => {
             const { video } = exec(`
                 const v = $v.out($v.frameDelay($v.hsv($v.ramp()), 3));
             `);
-            expect(video!.feedbackBufferCount).toBe(3);
+            expect(video!.screen!.delays).toHaveLength(3);
         });
 
         it('delays by a frame by default, and shifts each stage into the next', () => {
             const wgsl = exec(
                 `const v = $v.out($v.frameDelay($v.hsv($v.ramp())));`,
-            ).video!.wgsl;
-            expect(wgsl).toContain('textureSampleLevel(fb_0');
+            ).video!.screen!.wgsl;
+            expect(wgsl).toContain('textureSampleLevel(tex_0');
             expect(
                 exec(`const v = $v.out($v.frameDelay($v.hsv($v.ramp())));`)
-                    .video!.feedbackBufferCount,
-            ).toBe(1);
+                    .video!.screen!.delays,
+            ).toHaveLength(1);
         });
 
         it('turns a field into a gray color', () => {
             const { video } = exec(
                 `const v = $v.out($v.frameDelay($v.ramp(), 2));`,
             );
-            expect(video!.feedbackBufferCount).toBe(2);
+            expect(video!.screen!.delays).toHaveLength(2);
         });
 
         it('chains the way the function is called', () => {
             const chained = exec(
                 `const v = $v.hsv($v.ramp()).frameDelay(2).out();`,
-            ).video!.wgsl;
+            ).video!.screen!.wgsl;
             const called = exec(
                 `const v = $v.out($v.frameDelay($v.hsv($v.ramp()), 2));`,
-            ).video!.wgsl;
+            ).video!.screen!.wgsl;
             expect(chained).toBe(called);
         });
 
-        it('shares the frame buffers with feedback loops and buffers', () => {
+        it('counts together with feedback loops and buffers', () => {
             expect(() =>
                 exec(`
                     const a = $v.frameDelay($v.hsv($v.ramp()), 6);
-                    const v = $v.out($v.feedback((prev) => $v.mix(a, prev, 2.5)));
                     const b = $v.buffer();
+                    const v = $v.out($v.feedback((prev) => $v.mix(a, prev, 2.5)).add(b.read()).write(b));
                 `),
-            ).toThrow(/at most 7 feedback loops/);
+            ).toThrow(/: the picture stores 8 frames/);
         });
 
         it('rejects a delay that is not a whole number from 1 to 7', () => {
@@ -153,20 +167,20 @@ describe('$v memory and previews', () => {
             expect(second.sourceLocation!.line).toBe(
                 first.sourceLocation!.line + 1,
             );
-            expect(result.video!.previewCount).toBe(2);
+            expect(result.video!.previews).toHaveLength(2);
         });
 
         it('returns the signal it previews', () => {
             const { video } = exec(`
                 const v = $v.out($v.solid($v.preview($v.ramp()), 0, 0));
             `);
-            expect(video!.previewCount).toBe(1);
+            expect(video!.previews).toHaveLength(1);
         });
 
         it('shows black for a patch that only previews', () => {
             const { video } = exec(`const v = $v.preview($v.hsv($v.ramp()));`);
             expect(video).not.toBeNull();
-            expect(video!.previewCount).toBe(1);
+            expect(video!.previews).toHaveLength(1);
         });
 
         it('keeps the nodes a preview reads even when the output ignores them', () => {
@@ -174,8 +188,9 @@ describe('$v memory and previews', () => {
                 const p = $v.preview($v.osc(9));
                 const v = $v.out($v.hsv(0.5));
             `);
-            expect(video!.wgsl).toContain('fn preview_0(');
-            expect(video!.wgsl).toContain('fract(');
+            const [{ pass }] = video!.previews;
+            expect(pass.wgsl).toContain('9.0');
+            expect(video!.screen!.wgsl).not.toContain('9.0');
         });
 
         it('rejects an unknown view', () => {

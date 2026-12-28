@@ -8,10 +8,10 @@ import type { PatchLocation } from '@shoreline/lang';
 export type VideoInputKind = 'rgba' | 'number';
 
 /**
- * Most feedback buffers a graph can use: the screen takes one of the eight
+ * Most frame delays one pass can store: its picture takes one of the eight
  * color attachments WebGPU guarantees.
  */
-export const MAX_FEEDBACK_BUFFERS = 7;
+export const MAX_FRAME_DELAYS = 7;
 
 /** Where a module input reads its value from. */
 export type VideoValue =
@@ -22,23 +22,58 @@ export type VideoValue =
     /** Seconds since the audio engine last started running. */
     | { kind: 'time' };
 
+/** A value the shader reads once per frame: a constant or a uniform slot. */
+export type VideoSetting = Extract<
+    VideoValue,
+    { kind: 'const' } | { kind: 'uniform' }
+>;
+
+/** What a node reads from a texture. */
+export type VideoResource =
+    /** A row of the audio history texture. */
+    | { kind: 'history'; row: number }
+    /** The media at `index` in the patch's `sources`. */
+    | { kind: 'source'; index: number }
+    /** The XY scope at `index` in the patch's `scopes`. */
+    | { kind: 'scope'; index: number }
+    /** What the frame delay `key` stored on the previous frame. */
+    | { kind: 'delay'; key: string };
+
 export interface VideoNode {
     id: string;
     kind: string;
     inputs: Record<string, VideoValue>;
     /** Enumerated module options; omitted entries take the module default. */
     params?: Record<string, string>;
-    /** Row of the audio history texture an `audioHistory` node reads. */
-    history?: number;
-    /** Index into the graph's `sources` of the media a `source` node samples. */
-    source?: number;
-    /**
-     * Feedback buffer a `feedbackRead` or `feedbackWrite` node uses. A buffer
-     * holds what its write node saw on the previous frame.
-     */
-    buffer?: number;
-    /** Index into the graph's `scopes` of the XY scope a `scopeXY` node shows. */
-    scope?: number;
+    /** The texture a node of a module that reads one samples. */
+    resource?: VideoResource;
+}
+
+/**
+ * One full-frame draw. `nodes` is in dependency order: a node only references
+ * nodes that precede it.
+ */
+export interface VideoPass {
+    /** What the pass draws, as error messages name it. */
+    label: string;
+    nodes: VideoNode[];
+    /** The picture; null for the pass that only stores delays. */
+    output: VideoValue | null;
+    /** The frame delays the pass stores, and what each holds for the next frame. */
+    delays: { key: string; input: VideoValue }[];
+}
+
+/** A {@link VideoPass} as a shader of its own. */
+export interface CompiledVideoPass {
+    label: string;
+    /** One WGSL module with the entry points `vs` and `fs`. */
+    wgsl: string;
+    /** The patch's uniform slot behind each slot of the shader. */
+    slots: number[];
+    /** What each texture binding reads, from `FIRST_TEXTURE_BINDING` up. */
+    textures: VideoResource[];
+    /** The keys of the delays the pass stores, in the order it writes them. */
+    delays: string[];
 }
 
 /** Samples per row of the audio history texture; matches `VIDEO_HISTORY_LEN` in Rust. */
@@ -168,32 +203,47 @@ export interface VideoUniformUpdate {
 }
 
 /**
- * A video patch. `nodes` is in dependency order: a node only references
- * nodes that precede it. `output` names the `color` node shown on screen.
+ * A video patch, its passes as `P`. The lists of uniforms, audio signals,
+ * media and scopes belong to the whole patch, and every pass indexes into them.
  */
-export interface VideoGraph {
-    nodes: VideoNode[];
-    output: string;
+interface VideoPlan<P> {
+    /** What the patch shows; null when it only previews or tracks playheads. */
+    screen: P | null;
+    /** Stores the frame delays that only previews and `$v.toCV` read. */
+    delays: P | null;
+    /**
+     * Signals drawn into small targets, in call order. The editor shows each
+     * beside the code or, where `cv` is set, the renderer averages a region of
+     * it into an audio control signal.
+     */
+    previews: { pass: P; cv?: VideoCvSample }[];
     /** Slot `i` is `uniforms[i]`. */
     uniforms: VideoUniform[];
-    /** Signals drawn as small previews for the editor, in call order. */
-    previews: VideoPreview[];
     /** Row `i` of the audio history texture is `histories[i]`. */
     histories: VideoHistory[];
     /**
-     * Media the picture samples (`0..sampledSourceCount`) followed by any
-     * playhead-only videos whose frames are not sampled by the shader.
+     * Media the passes sample (`0..sampledSourceCount`) followed by any
+     * playhead-only videos, whose frames no shader reads.
      */
     sources: VideoSourceDef[];
-    /** Number of leading `sources` entries bound as WGSL textures. */
-    sampledSourceCount?: number;
+    /** Number of leading `sources` entries that passes sample. */
+    sampledSourceCount: number;
     /** Videos whose playback positions feed `_videoPlayhead` modules. */
     playheads: VideoPlayhead[];
-    /** XY scopes the picture samples; `scopes[i]` is what `scopeXY` nodes with `scope: i` read. */
+    /** The XY scopes the passes sample, drawn before them. */
     scopes: VideoScope[];
-    /** True when the patch calls `$v.out`; without it the picture is black and only previews draw. */
-    hasOutput: boolean;
 }
+
+export type VideoGraph = VideoPlan<VideoPass>;
+
+export type CompiledVideoShader = VideoPlan<CompiledVideoPass> & {
+    /**
+     * A stamp per tap slot, set by the main process: a slot whose stamp is the
+     * same in two shaders carries the same signal, unbroken, through the patch
+     * update between them; 0 marks a slot the shader does not use.
+     */
+    tapStamps?: number[];
+};
 
 /** How a picture or scope of another shape fills the frame. */
 export type VideoFit = 'cover' | 'contain' | 'stretch';
@@ -206,6 +256,8 @@ export const VIDEO_FITS: readonly VideoFit[] = ['cover', 'contain', 'stretch'];
  * beam fades by `persistence` each frame, so it leaves a trail.
  */
 export interface VideoScope {
+    /** Names the scope from one patch update to the next, so it keeps its trail. */
+    key: string;
     /** Each trace's horizontal and vertical signal, as rows of `histories`. */
     traces: { x: number; y: number }[];
     /** Samples of each signal drawn per frame, newest last; at most {@link VIDEO_HISTORY_LEN}. */
@@ -217,23 +269,14 @@ export interface VideoScope {
     /** How the source voltage box fills the frame, matching `$v.video`'s fit rules. */
     fit: VideoFit;
     /** Brightness of the beam, 0 to 1. */
-    intensity: VideoScopeSetting;
+    intensity: VideoSetting;
     /** How much of the trail survives each frame, 0 (none) to 1 (all). */
-    persistence: VideoScopeSetting;
+    persistence: VideoSetting;
     /** Thickness of the beam relative to the standard width, which is 1. */
-    lineWidth: VideoScopeSetting;
+    lineWidth: VideoSetting;
     /** Draw a smooth curve between samples instead of straight segments. */
     upsample: boolean;
 }
-
-/**
- * A scope setting: a constant, or a uniform slot read once per frame, held
- * within its range in {@link SCOPE_SETTING_RANGES}.
- */
-export type VideoScopeSetting = Extract<
-    VideoValue,
-    { kind: 'const' } | { kind: 'uniform' }
->;
 
 /** The range each scope setting is held in, and its default. */
 export const SCOPE_SETTING_RANGES = {
@@ -281,48 +324,4 @@ export interface VideoCvSample {
     y: number;
     /** Half-width and half-height of the region, as fractions of the frame. */
     size: number;
-}
-
-/**
- * A signal drawn into a small target each frame. The editor shows it beside
- * the code, or, when `cv` is set, the renderer averages a region of it into an
- * audio control signal.
- */
-export interface VideoPreview {
-    value: VideoValue;
-    cv?: VideoCvSample;
-}
-
-export interface CompiledVideoShader {
-    wgsl: string;
-    /** Total uniform buffer size in floats, a multiple of 4. */
-    uniformFloatCount: number;
-    uniforms: VideoUniform[];
-    /** Feedback buffers the shader reads (bindings 2..) and writes (locations 1..). */
-    feedbackBufferCount: number;
-    /** Fragment entry points `preview_0`.. that each draw one preview. */
-    previewCount: number;
-    /** The previews that feed audio control signals, by preview index. */
-    cvSamples: ({ index: number } & VideoCvSample)[];
-    /** Audio history rows the shader reads; see `bindingSlots` for where they bind. */
-    histories: VideoHistory[];
-    /**
-     * Media the shader tracks: `0..sampledSourceCount` bind as WGSL textures
-     * (see `bindingSlots`); any trailing entries are playhead-only videos.
-     */
-    sources: VideoSourceDef[];
-    /** Number of leading `sources` entries bound as WGSL textures. */
-    sampledSourceCount: number;
-    /** Videos whose playback positions feed `_videoPlayhead` modules. */
-    playheads: VideoPlayhead[];
-    /** XY scopes drawn before the picture, one texture each; see `bindingSlots`. */
-    scopes: VideoScope[];
-    /** True when the patch calls `$v.out`, so the picture is worth showing. */
-    hasOutput: boolean;
-    /**
-     * A stamp per tap slot, set by the main process: a slot whose stamp is the
-     * same in two shaders carries the same signal, unbroken, through the patch
-     * update between them; 0 marks a slot the shader does not use.
-     */
-    tapStamps?: number[];
 }

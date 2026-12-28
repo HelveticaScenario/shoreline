@@ -3,8 +3,8 @@ import type { VideoFeedbackConfig } from './videoBuilderTypes';
 
 /** The builder functions a buffer forwards to. */
 interface BufferOps {
-    readBuffer(index: number, config?: VideoFeedbackConfig): VideoOutput;
-    writeBuffer(index: number, input: VideoOutput): VideoOutput;
+    readBuffer(key: string, config?: VideoFeedbackConfig): VideoOutput;
+    writeBuffer(key: string, input: VideoOutput): VideoOutput;
 }
 
 /**
@@ -14,15 +14,15 @@ interface BufferOps {
  */
 export class VideoBuffer {
     constructor(
-        private readonly index: number,
+        private readonly key: string,
         private readonly ops: BufferOps,
     ) {}
 
     /** The previous frame of this buffer, resampled through the transform in `config`. */
     read = (config?: VideoFeedbackConfig): VideoOutput =>
-        this.ops.readBuffer(this.index, config);
+        this.ops.readBuffer(this.key, config);
 
     /** Stores `color` for the next frame to read, and returns it. */
     write = (color: VideoOutput): VideoOutput =>
-        this.ops.writeBuffer(this.index, color);
+        this.ops.writeBuffer(this.key, color);
 }

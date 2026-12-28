@@ -32,7 +32,7 @@ export function VideoBackdrop({
     const [shown, setShown] = useState(false);
     /** Whether the latest patch has any video shader (picture, previews, CV or playheads). */
     const [active, setActive] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [errors, setErrors] = useState<readonly string[]>([]);
     const [open, setOpen] = useState(performanceOutput.isOpen);
     const [size, setSize] = useState(performanceOutput.size);
 
@@ -47,6 +47,13 @@ export function VideoBackdrop({
         const controls = new Map<string, number>();
         let pushed = false;
 
+        const addError = (message: string) =>
+            setErrors((shownErrors) =>
+                shownErrors.includes(message)
+                    ? shownErrors
+                    : [...shownErrors, message],
+            );
+
         // The renderer is made when the first shader arrives, so a window
         // that never runs video never opens a GPU device.
         const apply = () => {
@@ -56,10 +63,10 @@ export function VideoBackdrop({
             setActive(update.shader !== null);
             if (created !== null) {
                 created.setShader(update).then(
-                    (current) => {
-                        if (current) setError(null);
+                    (built) => {
+                        if (built.current) setErrors(built.errors);
                     },
-                    (e: unknown) => setError(errorText(e)),
+                    (e: unknown) => addError(errorText(e)),
                 );
                 for (const [moduleId, value] of controls) {
                     created.setControl(moduleId, value);
@@ -75,7 +82,7 @@ export function VideoBackdrop({
                     made.setPullSource((restart) =>
                         electronAPI.video.pull(restart),
                     );
-                    made.setErrorSink(setError);
+                    made.setErrorSink(addError);
                     made.setLiveSink(setShown);
                     // A lost GPU device takes the renderer with it; a new
                     // one starts over from the latest shader.
@@ -98,7 +105,7 @@ export function VideoBackdrop({
                 },
                 (e: unknown) => {
                     creating = false;
-                    if (!abort.signal.aborted) setError(errorText(e));
+                    if (!abort.signal.aborted) addError(errorText(e));
                 },
             );
         };
@@ -177,8 +184,8 @@ export function VideoBackdrop({
                     visibility: shown ? 'visible' : 'hidden',
                 }}
             />
-            {(shown || active) && error !== null && (
-                <pre className="video-backdrop-error">{error}</pre>
+            {(shown || active) && errors.length > 0 && (
+                <pre className="video-backdrop-error">{errors.join('\n')}</pre>
             )}
         </>
     );

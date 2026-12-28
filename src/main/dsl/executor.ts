@@ -836,6 +836,7 @@ export function executePatchScript(
             }
             return _mediaAudio(wavRef(info), playback) as Collection;
         },
+        bindingName: () => builder.currentBinding,
         captureBinding: () => {
             const captured = builder.currentBinding;
             return <T>(fn: () => T): T => builder.withBinding(captured, fn);

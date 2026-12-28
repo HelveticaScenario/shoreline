@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { VideoGraph } from '../../../../shared/video/videoGraph';
+import type {
+    VideoGraph,
+    VideoNode,
+} from '../../../../shared/video/videoGraph';
 import { compileVideoGraph } from '../wgslCompiler';
-import { rampInputs, stripes, slots } from './wgslFixtures';
+import { rampInputs, showing, slots, stripes } from './wgslFixtures';
+
+const screenOf = (graph: VideoGraph) => compileVideoGraph(graph).screen!;
 
 describe('compileVideoGraph', () => {
-    it('emits one fused fragment shader for the whole graph', () => {
-        expect(compileVideoGraph(stripes).wgsl).toMatchInlineSnapshot(`
+    it('emits one fused fragment shader for the whole pass', () => {
+        expect(screenOf(stripes).wgsl).toMatchInlineSnapshot(`
           "struct Uniforms {
               time: f32,
               resolution: vec2f,
@@ -13,6 +18,7 @@ describe('compileVideoGraph', () => {
           }
 
           @group(0) @binding(0) var<uniform> u: Uniforms;
+          @group(0) @binding(1) var tex_sampler: sampler;
 
           fn video_transform(uv: vec2f, zoom: f32, rotate: f32, shift: vec2f) -> vec2f {
               let aspect = vec2f(u.resolution.x / u.resolution.y, 1.0);
@@ -62,74 +68,89 @@ describe('compileVideoGraph', () => {
               let v0: vec4f = vec4f(vec3f(uv.x), 1.0);
               let v1: vec4f = vec4f(vec3f(osc_triangle(fract(video_luma(v0) * u.slots[0][0] + u.time))), 1.0);
               let v2: vec4f = vec4f(video_luma(v1), 0.5, 1.0, 1.0);
-              let v3: vec4f = v2;
-              return video_display(v3);
+              return video_display(v2);
           }
           "
         `);
     });
 
-    it('sizes the uniform buffer to header plus whole vec4 slots', () => {
-        expect(compileVideoGraph(stripes).uniformFloatCount).toBe(8);
-        expect(
-            compileVideoGraph({ ...stripes, uniforms: slots(5) })
-                .uniformFloatCount,
-        ).toBe(12);
+    /** Scopes whose oscillator frequencies read the patch's `used` slots, in order. */
+    const reading = (used: number[], count: number) =>
+        showing(
+            [
+                { id: 'x', kind: 'ramp', inputs: rampInputs },
+                ...used.map((slot, i): VideoNode => ({
+                    id: `w${i}`,
+                    kind: 'osc',
+                    inputs: {
+                        input: {
+                            kind: 'node',
+                            id: i === 0 ? 'x' : `w${i - 1}`,
+                        },
+                        freq: { kind: 'uniform', slot },
+                        phase: { kind: 'const', value: 0 },
+                        offset: { kind: 'const', value: 0 },
+                    },
+                })),
+            ],
+            `w${used.length - 1}`,
+            { uniforms: slots(count) },
+        );
+
+    it('numbers its slots by first use and says which of the patch each reads', () => {
+        const { slots: read, wgsl } = screenOf(reading([6, 2, 6], 9));
+        expect(read).toEqual([6, 2]);
+        expect(wgsl).toContain('slots: array<vec4f, 1>');
+        expect(wgsl).toContain('video_luma(v0) * u.slots[0][0]');
+        expect(wgsl).toContain('video_luma(v1) * u.slots[0][1]');
+        expect(wgsl).toContain('video_luma(v2) * u.slots[0][0]');
     });
 
-    it('addresses uniform slots by vec4 row and component', () => {
-        const graph: VideoGraph = {
-            ...stripes,
-            nodes: stripes.nodes.map((n) =>
-                n.id === 'wave'
-                    ? {
-                          ...n,
-                          inputs: {
-                              ...n.inputs,
-                              freq: { kind: 'uniform', slot: 6 },
-                          },
-                      }
-                    : n,
-            ),
-            uniforms: slots(7),
-        };
-        expect(compileVideoGraph(graph).wgsl).toContain('u.slots[1][2]');
+    it('addresses slots by vec4 row and component', () => {
+        const { wgsl } = screenOf(reading([0, 1, 2, 3, 4, 5, 6], 7));
+        expect(wgsl).toContain('slots: array<vec4f, 2>');
+        expect(wgsl).toContain('video_luma(v6) * u.slots[1][2]');
+    });
+
+    it('writes the same shader wherever the patch keeps its slots', () => {
+        expect(screenOf(reading([5, 3], 6)).wgsl).toBe(
+            screenOf(reading([0, 1], 2)).wgsl,
+        );
     });
 
     it('formats integer constants as WGSL floats', () => {
-        expect(compileVideoGraph(stripes).wgsl).toContain(
+        expect(screenOf(stripes).wgsl).toContain(
             'vec4f(video_luma(v1), 0.5, 1.0, 1.0)',
         );
     });
 
     it('reads a node as its luma where a number is wanted, and whole where a color is', () => {
-        const { wgsl } = compileVideoGraph(stripes);
+        const { wgsl } = screenOf(stripes);
         expect(wgsl).toContain('fn video_luma(c: vec4f) -> f32');
         expect(wgsl).toContain(
             'let v1: vec4f = vec4f(vec3f(osc_triangle(fract(video_luma(v0)',
         );
-        expect(wgsl).toContain('let v3: vec4f = v2;');
+        expect(wgsl).toContain('return video_display(v2);');
     });
 
     it('gives a number to a color input as an opaque gray', () => {
-        const { wgsl } = compileVideoGraph({
+        const graph = {
             ...stripes,
-            nodes: [
-                {
-                    id: 'o',
-                    kind: 'out',
-                    inputs: { input: { kind: 'const', value: 0.25 } },
-                },
-            ],
-            output: 'o',
-        });
-        expect(wgsl).toContain('let v0: vec4f = vec4f(vec3f(0.25), 1.0);');
+            screen: {
+                ...stripes.screen!,
+                nodes: [],
+                output: { kind: 'const', value: 0.25 } as const,
+            },
+        };
+        expect(screenOf(graph).wgsl).toContain(
+            'return video_display(vec4f(vec3f(0.25), 1.0));',
+        );
     });
 
     it('shows the output laid over black by its alpha', () => {
-        const { wgsl } = compileVideoGraph(stripes);
+        const { wgsl } = screenOf(stripes);
         expect(wgsl).toContain('return vec4f(clipped.rgb * clipped.a, 1.0);');
-        expect(wgsl).toContain('return video_display(v3);');
+        expect(wgsl).toContain('return video_display(v2);');
     });
 
     it.each([
@@ -149,8 +170,11 @@ describe('compileVideoGraph', () => {
                 nodes: [
                     {
                         id: 'o',
-                        kind: 'out',
-                        inputs: { input: { kind: 'node', id: 'later' } },
+                        kind: 'hue',
+                        inputs: {
+                            input: { kind: 'node', id: 'later' },
+                            amount: { kind: 'const', value: 0 },
+                        },
                     },
                     { id: 'later', kind: 'ramp', inputs: rampInputs },
                 ],
@@ -179,7 +203,7 @@ describe('compileVideoGraph', () => {
                 nodes: [{ id: 'x', kind: 'ramp', inputs: rampInputs }],
                 output: 'y',
             },
-            /video output "y" is not a node/,
+            /unknown or forward node "y"/,
         ],
         [
             'slot out of range',
@@ -241,16 +265,9 @@ describe('compileVideoGraph', () => {
             },
             /within the f32 range/,
         ],
-    ] as const)('rejects %s', (_name, partial, message) => {
-        const graph = {
-            histories: [],
-            playheads: [],
-            sources: [],
-            scopes: [],
-            previews: [],
-            uniforms: [],
-            ...partial,
-        } as unknown as VideoGraph;
-        expect(() => compileVideoGraph(graph)).toThrow(message);
+    ])('rejects %s', (_name, { nodes, output }, message) => {
+        expect(() =>
+            compileVideoGraph(showing(nodes as VideoNode[], output)),
+        ).toThrow(message);
     });
 });

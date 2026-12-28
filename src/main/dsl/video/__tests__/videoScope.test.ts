@@ -33,6 +33,7 @@ describe('$v.scopeXY', () => {
             {
                 fit: 'stretch',
                 intensity: { kind: 'const', value: 0.6 },
+                key: 'v/1',
                 lineWidth: { kind: 'const', value: 1 },
                 persistence: { kind: 'const', value: 0.6 },
                 samples: 2048,
@@ -47,8 +48,8 @@ describe('$v.scopeXY', () => {
             { samples: 2048, tap: 1, trigger: false },
         ]);
         expect(taps(patch)).toHaveLength(2);
-        expect(video!.wgsl).toContain('var scope_0: texture_2d<f32>');
-        expect(video!.wgsl).toContain('video_scope(scope_0, uv)');
+        expect(video!.screen!.wgsl).toContain('var tex_0: texture_2d<f32>');
+        expect(video!.screen!.wgsl).toContain('video_scope(tex_0, uv)');
     });
 
     it('draws one trace per lane, each side through its own tap', () => {
@@ -202,7 +203,7 @@ describe('$v.scopeXY', () => {
             const v = $v.out($v.mult($v.scopeXY($stereo($sine('c4'), $sine('g4'))).kaleid(4), $v.hsv(0.9, 1, 1)))
         `);
         expect(video!.scopes).toHaveLength(1);
-        expect(video!.wgsl).toContain('video_scope(scope_0, uv)');
+        expect(video!.screen!.wgsl).toContain('video_scope(tex_0, uv)');
     });
 
     it('numbers several scopes and their history rows densely', () => {
@@ -215,7 +216,7 @@ describe('$v.scopeXY', () => {
             [{ x: 0, y: 1 }],
             [{ x: 2, y: 3 }],
         ]);
-        expect(video!.wgsl).toContain('var scope_1: texture_2d<f32>');
+        expect(video!.screen!.wgsl).toContain('var tex_1: texture_2d<f32>');
     });
 });
 
@@ -224,7 +225,7 @@ describe('$scopeXY', () => {
         const { video } = exec(
             `const v = $scopeXY($stereo($sine('440hz'), $sine('330hz')))`,
         );
-        expect(video!.hasOutput).toBe(true);
+        expect(video!.screen).not.toBeNull();
         expect(video!.scopes).toHaveLength(1);
     });
 

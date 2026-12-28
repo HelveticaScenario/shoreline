@@ -11,7 +11,7 @@ import {
     saturate,
     shift,
 } from './color';
-import { feedbackRead, feedbackWrite } from './feedback';
+import { feedbackRead } from './feedback';
 import { blur, edges } from './filter';
 import {
     add,
@@ -28,7 +28,6 @@ import {
     min,
     mix,
     mult,
-    out,
     posterize,
     range,
     solid,
@@ -63,7 +62,6 @@ export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
     displace,
     edges,
     feedbackRead,
-    feedbackWrite,
     fold,
     grain,
     hsv,
@@ -80,7 +78,6 @@ export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
     mult,
     noise,
     osc,
-    out,
     pixelate,
     polygon,
     posterize,

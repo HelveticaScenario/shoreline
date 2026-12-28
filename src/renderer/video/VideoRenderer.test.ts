@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
     CompiledVideoShader,
+    VideoCvSample,
     VideoPreviewFrame,
     VideoPull,
     VideoRestart,
@@ -10,11 +11,11 @@ import type {
 const gpu = vi.hoisted(() => ({
     builds: [] as {
         resolve: (program: unknown) => void;
-        reject: (error: Error) => void;
     }[],
     previewFrame: null as
-        ((frame: VideoPreviewFrame, drawnBy: number) => void) | null,
-    delivered: [] as number[],
+        ((frame: VideoPreviewFrame, drawnBy: unknown) => void) | null,
+    /** The program that drew each batch of previews read back. */
+    delivered: [] as unknown[],
     /** What the audio inputs forget on the next reset. */
     forgotten: [] as number[],
     /** Each push of samples into the audio inputs, by tap. */
@@ -28,11 +29,11 @@ const gpu = vi.hoisted(() => ({
     sourceTimes: new Map<number, number>(),
 }));
 
-vi.mock('./ShaderProgram', () => ({
-    ShaderProgram: {
+vi.mock('./VideoProgram', () => ({
+    VideoProgram: {
         build: () =>
-            new Promise((resolve, reject) => {
-                gpu.builds.push({ reject, resolve });
+            new Promise((resolve) => {
+                gpu.builds.push({ resolve });
             }),
     },
 }));
@@ -63,15 +64,18 @@ vi.mock('./ScopeBeams', () => ({
         destroy() {}
     },
 }));
-vi.mock('./FeedbackBuffers', () => ({
-    FeedbackBuffers: class {
-        currentParity = 0;
+vi.mock('./FrameStore', () => ({
+    FrameStore: class {
+        parity = 0;
+        sync() {}
         resize() {}
-        writeView() {
-            return {};
-        }
         flip() {}
         destroy() {}
+    },
+}));
+vi.mock('./PipelineCache', () => ({
+    PipelineCache: class {
+        keep() {}
     },
 }));
 vi.mock('./AudioInputs', () => ({
@@ -95,17 +99,18 @@ vi.mock('./AudioInputs', () => ({
     },
 }));
 vi.mock('./PreviewCapture', () => ({
+    previewSize: () => ({ height: 1, width: 1 }),
     PreviewCapture: class {
         constructor(
             _device: unknown,
-            onFrame: (frame: VideoPreviewFrame, drawnBy: number) => void,
+            onFrame: (frame: VideoPreviewFrame, drawnBy: unknown) => void,
         ) {
             gpu.previewFrame = onFrame;
         }
         draw() {
             return [0];
         }
-        deliver(indices: number[], drawnBy: number) {
+        deliver(indices: number[], drawnBy: unknown) {
             if (indices.length > 0) gpu.delivered.push(drawnBy);
         }
         resize() {}
@@ -116,25 +121,30 @@ vi.mock('./PreviewCapture', () => ({
 const { VideoRenderer } = await import('./VideoRenderer');
 
 /** A built shader that records the controls set on it. */
-function fakeProgram(previewCount = 0) {
+function fakeProgram(previews: { cv?: VideoCvSample }[] = []) {
     return {
-        bindGroups: () => ({ main: [{}, {}], preview: [{}, {}] }),
-        bufferCount: 0,
-        cvSamples: new Map(),
+        delays: null,
         destroy: vi.fn(),
+        draws: true,
+        errors: [] as string[],
         hasOutput: true,
         histories: [],
-        pipeline: {},
+        pipelines: [],
         playheads: [] as { id: string; source: number }[],
-        previewCount,
+        previews,
         sampledSourceCount: 0,
-        setControl: vi.fn(),
-        sources: [],
         scopes: [],
+        screen: { delays: [], draw: vi.fn() } as {
+            delays: string[];
+            draw: () => void;
+        } | null,
+        setControl: vi.fn(),
+        slotValues: new Float32Array(8),
+        sources: [],
+        storedDelays: [],
         tapSlots: [],
         tapStamps: undefined as number[] | undefined,
-        uniformBuffer: {},
-        uniforms: new Float32Array(8),
+        writeUniforms: vi.fn(),
     };
 }
 
@@ -142,17 +152,11 @@ function fakeDevice() {
     const listeners = new Map<string, (event: unknown) => void>();
     let lose: (info: { message: string; reason: string }) => void = () =>
         undefined;
-    const pass = {
-        draw() {},
-        end() {},
-        setBindGroup() {},
-        setPipeline() {},
-    };
     const device = {
         addEventListener: (type: string, listener: (event: unknown) => void) =>
             listeners.set(type, listener),
         createCommandEncoder: vi.fn(() => ({
-            beginRenderPass: () => pass,
+            beginRenderPass: () => ({ end() {} }),
             finish: () => ({}),
         })),
         createSampler: () => ({}),
@@ -170,7 +174,7 @@ function fakeDevice() {
     };
 }
 
-const shader = { hasOutput: true } as CompiledVideoShader;
+const shader = {} as CompiledVideoShader;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('VideoRenderer', () => {
@@ -247,17 +251,20 @@ describe('VideoRenderer', () => {
         await frame();
     }
 
-    it('resolves a build that a newer update superseded quietly, even when it fails', async () => {
+    it('returns no errors for a build that a newer update superseded', async () => {
         const renderer = await makeRenderer();
         const stale = renderer.setShader({ shader, updateId: 1 });
         const current = renderer.setShader({ shader, updateId: 2 });
-        gpu.builds[0].reject(new Error('stale error'));
+        gpu.builds[0].resolve({
+            ...fakeProgram(),
+            errors: ['the picture: stale error'],
+        });
         gpu.builds[1].resolve(fakeProgram());
-        await expect(stale).resolves.toBe(false);
-        await expect(current).resolves.toBe(true);
+        await expect(stale).resolves.toEqual({ current: false, errors: [] });
+        await expect(current).resolves.toEqual({ current: true, errors: [] });
     });
 
-    it('keeps the live shader until a failed update applies, then clears the picture', async () => {
+    it('keeps the live shader until an update without a valid picture applies, then clears it', async () => {
         const renderer = await makeRenderer();
         const live = vi.fn();
         renderer.setLiveSink(live);
@@ -266,8 +273,17 @@ describe('VideoRenderer', () => {
         expect(live).toHaveBeenLastCalledWith(true);
 
         const failed = renderer.setShader({ shader, updateId: 2 });
-        gpu.builds[1].reject(new Error('bad wgsl'));
-        await expect(failed).rejects.toThrow('bad wgsl');
+        gpu.builds[1].resolve({
+            ...fakeProgram(),
+            draws: false,
+            errors: ['the picture: bad wgsl'],
+            hasOutput: false,
+            screen: null,
+        });
+        await expect(failed).resolves.toEqual({
+            current: true,
+            errors: ['the picture: bad wgsl'],
+        });
         await frame();
         expect(first.destroy).not.toHaveBeenCalled();
 
@@ -308,25 +324,25 @@ describe('VideoRenderer', () => {
         const renderer = await makeRenderer();
         const sink = vi.fn();
         renderer.setPreviewSink(sink);
-        await goLive(renderer, fakeProgram(1), 1);
+        await goLive(renderer, fakeProgram([{}]), 1);
         await frame();
         await frame();
         const drawnByFirst = gpu.delivered.at(-1);
         expect(drawnByFirst).toBeDefined();
 
-        await goLive(renderer, fakeProgram(1), 2);
+        await goLive(renderer, fakeProgram([{}]), 2);
         const preview = {
             data: new Uint8Array(4),
             height: 1,
             index: 0,
             width: 1,
         };
-        gpu.previewFrame?.(preview, drawnByFirst!);
+        gpu.previewFrame?.(preview, drawnByFirst);
         expect(sink).not.toHaveBeenCalled();
 
         await frame();
         await frame();
-        gpu.previewFrame?.(preview, gpu.delivered.at(-1)!);
+        gpu.previewFrame?.(preview, gpu.delivered.at(-1));
         expect(sink).toHaveBeenCalledWith(preview);
     });
 
@@ -334,12 +350,13 @@ describe('VideoRenderer', () => {
         const renderer = await makeRenderer();
         const cv = vi.fn();
         renderer.setCvSink(cv);
-        const live = fakeProgram(1);
-        live.cvSamples.set(0, { id: 'cv', size: 0.5, x: 0.5, y: 0.5 });
+        const live = fakeProgram([
+            { cv: { id: 'cv', size: 0.5, x: 0.5, y: 0.5 } },
+        ]);
         await goLive(renderer, live, 1);
         await frame();
         await frame();
-        const drawnBy = gpu.delivered.at(-1)!;
+        const drawnBy = gpu.delivered.at(-1);
         const region = {
             data: new Uint8Array([255, 255, 255, 255]),
             height: 1,
@@ -358,6 +375,50 @@ describe('VideoRenderer', () => {
         await frame();
         gpu.previewFrame?.(region, drawnBy);
         expect(cv).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends each preview after a $v.toCV to its own site, and the average to its signal', async () => {
+        const renderer = await makeRenderer();
+        const cv = vi.fn();
+        const sink = vi.fn();
+        renderer.setCvSink(cv);
+        renderer.setPreviewSink(sink);
+        const live = fakeProgram([
+            { cv: { id: 'cv', size: 0.5, x: 0.5, y: 0.5 } },
+            {},
+        ]);
+        await goLive(renderer, live, 1);
+        const pixel = (index: number) => ({
+            data: new Uint8Array([255, 255, 255, 255]),
+            height: 1,
+            index,
+            width: 1,
+        });
+        gpu.previewFrame?.(pixel(0), live);
+        gpu.previewFrame?.(pixel(1), live);
+        expect(sink.mock.calls).toEqual([[pixel(1)]]);
+        expect(cv.mock.calls).toEqual([
+            [[{ id: 'cv', kind: 'cv', value: 1 }], 1],
+        ]);
+    });
+
+    it('keeps the picture up when only a preview was rejected', async () => {
+        const renderer = await makeRenderer();
+        const live = vi.fn();
+        renderer.setLiveSink(live);
+        const program = fakeProgram([{}]);
+        program.errors = ['a preview: bad wgsl'];
+        const built = renderer.setShader({ shader, updateId: 1 });
+        gpu.builds[0].resolve(program);
+        await expect(built).resolves.toEqual({
+            current: true,
+            errors: ['a preview: bad wgsl'],
+        });
+        engine.applied = 1;
+        await frame();
+        await frame();
+        expect(live).toHaveBeenLastCalledWith(true);
+        expect(program.screen!.draw).toHaveBeenCalled();
     });
 
     describe('video playheads', () => {
@@ -444,7 +505,9 @@ describe('VideoRenderer', () => {
         const cv = vi.fn();
         renderer.setCvSink(cv);
         const program = fakeProgram();
+        program.draws = false;
         program.hasOutput = false;
+        program.screen = null;
         program.playheads = [{ id: '__videoPlayhead_0', source: 0 }];
         gpu.sourceTimes.set(0, 1.25);
         await goLive(renderer, program, 1);
@@ -475,6 +538,20 @@ describe('VideoRenderer', () => {
 
         gpu.builds.at(-1)?.resolve(fakeProgram());
         await built;
+        expect(gpu.sourceEvents).toEqual(['sync', 'restart']);
+    });
+
+    it('plays video sources again after resuming into an update without video', async () => {
+        const renderer = await makeRenderer();
+        await goLive(renderer, fakeProgram(), 1);
+        engine.running = false;
+        await frame();
+
+        gpu.sourceEvents = [];
+        await renderer.setShader({ shader: null, updateId: 2 });
+        engine.running = true;
+        engine.applied = 2;
+        await frame();
         expect(gpu.sourceEvents).toEqual(['sync', 'restart']);
     });
 

@@ -18,7 +18,7 @@ describe('$v inputs from the audio graph', () => {
                     value: 4,
                 },
             ]);
-            expect(video!.wgsl).toContain('u.slots[0][0]');
+            expect(video!.screen!.wgsl).toContain('u.slots[0][0]');
         });
 
         it('shares one slot between every use of a control', () => {
@@ -62,7 +62,7 @@ describe('$v inputs from the audio graph', () => {
             expect(result.video!.uniforms).toEqual([
                 { kind: 'tap', slot: 0, tap: 0, value: 0 },
             ]);
-            expect(result.video!.wgsl).toContain('u.slots[0][0]');
+            expect(result.video!.screen!.wgsl).toContain('u.slots[0][0]');
             const [tap] = result.patch.modules.filter(
                 (m) => m.moduleType === '_videoTap',
             );
@@ -167,7 +167,7 @@ describe('$v inputs from the audio graph', () => {
             expect(video!.histories).toEqual([
                 { samples: 256, tap: 0, trigger: true },
             ]);
-            expect(video!.wgsl).toContain('history_sample(0, ');
+            expect(video!.screen!.wgsl).toContain('history_sample(tex_0, 0, ');
             expect(
                 patch.modules.filter((m) => m.moduleType === '_videoTap'),
             ).toHaveLength(1);
@@ -181,7 +181,7 @@ describe('$v inputs from the audio graph', () => {
                 samples: 512,
                 trigger: true,
             });
-            expect(video!.wgsl).toContain(
+            expect(video!.screen!.wgsl).toContain(
                 'let v0: vec4f = vec4f(vec3f(uv.x), 1.0);',
             );
         });
@@ -248,8 +248,8 @@ describe('$v inputs from the audio graph', () => {
                 out: $sine(level.range(100, 200));
                 const v = $v.out($v.hsv(0.5));
             `);
-            expect(result.video!.cvSamples).toEqual([
-                { id: '__videoCV_0', index: 0, size: 0.1, x: 0.25, y: 0.75 },
+            expect(result.video!.previews.map((p) => p.cv)).toEqual([
+                { id: '__videoCV_0', size: 0.1, x: 0.25, y: 0.75 },
             ]);
             const cv = result.patch.modules.find((m) => m.id === '__videoCV_0');
             expect(cv?.moduleType).toBe('$signal');
@@ -260,7 +260,7 @@ describe('$v inputs from the audio graph', () => {
                 const cv = $v.toCV($v.ramp());
                 const v = $v.out($v.hsv(0.5));
             `);
-            expect(video!.cvSamples[0]).toMatchObject({
+            expect(video!.previews[0].cv).toMatchObject({
                 size: 0.5,
                 x: 0.5,
                 y: 0.5,
@@ -274,8 +274,11 @@ describe('$v inputs from the audio graph', () => {
                 const v = $v.out($v.preview($v.hsv(0.5), { view: 'vectorscope' }));
             `);
             expect(videoPreviews.map((p) => p.index)).toEqual([0, 2]);
-            expect(video!.cvSamples.map((c) => c.index)).toEqual([1]);
-            expect(video!.previewCount).toBe(3);
+            expect(video!.previews.map((p) => p.cv?.id)).toEqual([
+                undefined,
+                '__videoCV_0',
+                undefined,
+            ]);
         });
 
         it('closes the loop: video drives audio drives video', () => {
@@ -284,7 +287,9 @@ describe('$v inputs from the audio graph', () => {
                 const v = $v.out($v.solid(level, level, level));
             `);
             expect(video!.uniforms.map((u) => u.kind)).toEqual(['tap']);
-            expect(video!.cvSamples).toHaveLength(1);
+            expect(video!.previews.map((p) => p.cv !== undefined)).toEqual([
+                true,
+            ]);
         });
 
         it('rejects a region that is empty or not finite', () => {

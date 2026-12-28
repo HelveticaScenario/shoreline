@@ -1,7 +1,8 @@
 /// <reference types="@webgpu/types" />
 import type { VideoPreviewFrame } from '../../shared/video/videoGraph';
-import { UNIFORM_RESOLUTION_OFFSET } from '../../shared/video/uniformLayout';
-import type { ShaderProgram } from './ShaderProgram';
+import type { PassTextures } from './PassProgram';
+import type { PixelSize } from './SlotBank';
+import type { VideoProgram } from './VideoProgram';
 
 export const PREVIEW_FORMAT: GPUTextureFormat = 'rgba8unorm';
 
@@ -12,6 +13,15 @@ const ROW_ALIGNMENT = 256;
 const PREVIEW_HEIGHT = 144;
 const PREVIEW_MIN_WIDTH = 64;
 const PREVIEW_MAX_WIDTH = 512;
+
+/** The size previews are drawn at beside an output of aspect ratio `aspect`. */
+export const previewSize = (aspect: number): PixelSize => ({
+    height: PREVIEW_HEIGHT,
+    width: Math.min(
+        PREVIEW_MAX_WIDTH,
+        Math.max(PREVIEW_MIN_WIDTH, Math.round(PREVIEW_HEIGHT * aspect)),
+    ),
+});
 
 interface Target {
     texture: GPUTexture;
@@ -36,7 +46,7 @@ export class PreviewCapture {
         private readonly device: GPUDevice,
         private readonly onFrame: (
             frame: VideoPreviewFrame,
-            drawnBy: number,
+            drawnBy: VideoProgram,
         ) => void,
     ) {}
 
@@ -75,56 +85,23 @@ export class PreviewCapture {
     }
 
     /**
-     * Draws every preview of `program` at the output's `aspect` ratio and
-     * records copies of the targets not still being read back. Returns the
-     * targets copied, for {@link deliver}.
+     * Draws the previews of `program` at `size`, and records copies of them.
+     * One still being read back, or whose pass was rejected, is skipped.
+     * Returns the previews copied, for {@link deliver}.
      */
     draw(
         encoder: GPUCommandEncoder,
-        program: ShaderProgram,
-        group: GPUBindGroup,
-        aspect: number,
+        program: VideoProgram,
+        textures: PassTextures,
+        size: PixelSize,
     ): number[] {
-        const width = Math.min(
-            PREVIEW_MAX_WIDTH,
-            Math.max(PREVIEW_MIN_WIDTH, Math.round(PREVIEW_HEIGHT * aspect)),
-        );
-        this.resize(program.previewCount, width, PREVIEW_HEIGHT);
-
-        program.previewUniforms.set(program.uniforms);
-        program.previewUniforms[UNIFORM_RESOLUTION_OFFSET] = width;
-        program.previewUniforms[UNIFORM_RESOLUTION_OFFSET + 1] = PREVIEW_HEIGHT;
-        this.device.queue.writeBuffer(
-            program.previewUniformBuffer,
-            0,
-            program.previewUniforms,
-        );
-
-        for (let k = 0; k < program.previewCount; k++) {
-            const pass = encoder.beginRenderPass({
-                colorAttachments: [
-                    {
-                        clearValue: { a: 1, b: 0, g: 0, r: 0 },
-                        loadOp: 'clear',
-                        storeOp: 'store',
-                        view: this.targets[k].view,
-                    },
-                ],
-            });
-            pass.setPipeline(program.previewPipelines[k]);
-            pass.setBindGroup(0, group);
-            pass.draw(3);
-            pass.end();
-        }
-        return this.encodeReadback(encoder);
-    }
-
-    /** Records a copy of every target that is not still being read back. */
-    private encodeReadback(encoder: GPUCommandEncoder): number[] {
+        this.resize(program.previews.length, size.width, size.height);
         const copied: number[] = [];
-        this.targets.forEach((target, k) => {
-            if (target.busy) return;
+        program.previews.forEach(({ pass }, k) => {
+            const target = this.targets[k];
+            if (pass === null || target.busy) return;
             target.busy = true;
+            pass.draw(encoder, [target.view], textures);
             encoder.copyTextureToBuffer(
                 { texture: target.texture },
                 { buffer: target.staging, bytesPerRow: this.bytesPerRow },
@@ -137,10 +114,10 @@ export class PreviewCapture {
 
     /**
      * Reads back the targets `draw` copied. Call after submitting. Each frame
-     * reaches `onFrame` with `drawnBy`, which names the program that drew it,
-     * since a readback can land after another program has gone live.
+     * reaches `onFrame` with `drawnBy`, the program that drew it, since a
+     * readback can land after another program has gone live.
      */
-    deliver(indices: number[], drawnBy: number): void {
+    deliver(indices: number[], drawnBy: VideoProgram): void {
         const { width, height, bytesPerRow } = this;
         for (const index of indices) {
             const target = this.targets[index];

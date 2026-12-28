@@ -14,10 +14,9 @@ describe('$v in the DSL executor', () => {
             ${unused}
             const v = $v.out($v.solid(wave, 0.5, 1));
         `;
-        const { wgsl } = exec(
-            patch(`const unused = $v.ramp('vertical');`),
-        ).video!;
-        expect(wgsl).toBe(exec(patch('')).video!.wgsl);
+        const { wgsl } = exec(patch(`const unused = $v.ramp('vertical');`))
+            .video!.screen!;
+        expect(wgsl).toBe(exec(patch('')).video!.screen!.wgsl);
         const red = (x: number, y: number, time = 0) =>
             (shade(wgsl, [x, y], { time }) as number[])[0];
         expect(red(0.25, 0.2)).toBeCloseTo(1, 6);
@@ -30,10 +29,10 @@ describe('$v in the DSL executor', () => {
     });
 
     it('draws a generator at the position of each pixel unless told otherwise', () => {
-        const implicit = exec(`const v = $v.osc(4).out();`).video!.wgsl;
+        const implicit = exec(`const v = $v.osc(4).out();`).video!.screen!.wgsl;
         const explicit = exec(
             `const v = $v.osc(4, 0, 0, { input: $v.ramp('horizontal') }).out();`,
-        ).video!.wgsl;
+        ).video!.screen!.wgsl;
         expect(implicit).toBe(explicit);
         expect(implicit).toContain('vec4f(vec3f(uv.x), 1.0)');
     });
@@ -78,20 +77,20 @@ describe('$v in the DSL executor', () => {
 
     describe('output', () => {
         it('has an output when the patch calls $v.out', () => {
-            expect(exec(`const v = $v.ramp().out();`).video!.hasOutput).toBe(
-                true,
-            );
+            expect(
+                exec(`const v = $v.ramp().out();`).video!.screen,
+            ).not.toBeNull();
         });
 
         it('has no output when a patch only previews', () => {
             const { video } = exec(`const v = $v.ramp().preview();`);
             expect(video).not.toBeNull();
-            expect(video!.hasOutput).toBe(false);
+            expect(video!.screen).toBeNull();
         });
     });
 
     describe('range', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('maps each channel from 0 to 1 onto min to max', () => {
             const wgsl = wgslOf(`

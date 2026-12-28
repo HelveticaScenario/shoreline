@@ -1,25 +1,25 @@
-import type { VideoInputKind } from '../../../../shared/video/videoGraph';
+import type {
+    VideoInputKind,
+    VideoResource,
+} from '../../../../shared/video/videoGraph';
 
 export interface VideoParamSpec {
     values: readonly string[];
     default: string;
 }
 
-/** The resources a node uses, by index into each kind. */
-export interface VideoNodeIndices {
-    buffer: number;
-    history: number;
-    source: number;
-    scope: number;
+/** Where the shader finds a node's resource. */
+export interface BoundResource {
+    /** WGSL name of the texture that holds it. */
+    texture: string;
+    /** The node's row, when the texture is the audio history. */
+    row: number;
 }
 
 export interface VideoModuleDef {
     inputs: Record<string, VideoInputKind>;
-    /**
-     * Marks a node that reads (`feedbackRead`) or writes (`feedbackWrite`)
-     * the feedback buffer named by its `buffer` field.
-     */
-    buffer?: 'read' | 'write';
+    /** The kind of texture a node reads, which its `resource` names. */
+    resource?: VideoResource['kind'];
     /**
      * Inputs evaluated at coordinates the module chooses rather than at the
      * pixel being drawn. `emit` receives such an input as the name of a
@@ -28,12 +28,6 @@ export interface VideoModuleDef {
      * always `rgba`.
      */
     warped?: readonly string[];
-    /** Marks a node that reads the audio history row named by its `history` field. */
-    history?: boolean;
-    /** Marks a node that samples the media named by its `source` field. */
-    source?: boolean;
-    /** Marks a node that samples the XY scope named by its `scope` field. */
-    scope?: boolean;
     /**
      * What `emit` returns: an RGBA `vec4f`, or for `gray` an `f32` that is
      * shown as an opaque gray of that level.
@@ -54,12 +48,11 @@ export interface VideoModuleDef {
     /**
      * WGSL expression for the module's value. `args` holds one WGSL
      * expression per input, `params` the resolved option per param, and
-     * `indices` the node's feedback buffer, audio history row, media source
-     * and XY scope (0 for modules without one).
+     * `resource` where the node's texture is bound, for modules that read one.
      */
     emit(
         args: Record<string, string>,
         params: Record<string, string>,
-        indices: VideoNodeIndices,
+        resource: BoundResource,
     ): string;
 }

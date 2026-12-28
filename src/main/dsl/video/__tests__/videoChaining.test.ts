@@ -11,7 +11,7 @@ describe('$v chaining', () => {
     });
 
     describe('chaining', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('compiles a chain to the same shader as nested calls', () => {
             const chained = wgslOf(`
@@ -56,7 +56,10 @@ describe('$v chaining', () => {
                 const v = wave.hsv().out();
             `);
             expect(videoPreviews.map((p) => p.view)).toEqual(['waveform']);
-            expect(video!.cvSamples).toHaveLength(1);
+            expect(video!.previews.map((p) => p.cv !== undefined)).toEqual([
+                false,
+                true,
+            ]);
         });
 
         it('reports errors with the $v function that failed', () => {
@@ -134,7 +137,9 @@ describe('$v chaining', () => {
                     const v = $v.out(layers.reduce((sum, layer) => sum.add(layer.mult(0.3))));
                 `);
                 expect(
-                    video!.wgsl.match(/video_kaleid\(uv, [357]\.0, 0\.0\)/g),
+                    video!.screen!.wgsl.match(
+                        /video_kaleid\(uv, [357]\.0, 0\.0\)/g,
+                    ),
                 ).toHaveLength(3);
             });
 
@@ -164,7 +169,7 @@ describe('$v chaining', () => {
                 const { video } = exec(`
                     const v = $v.hsv($v.ramp()).pipeMix((c) => c.invert(), $v.time.osc(0.2)).out();
                 `);
-                expect(video!.wgsl).toContain('mix(');
+                expect(video!.screen!.wgsl).toContain('mix(');
             });
 
             it('rejects something that is not a function', () => {
@@ -176,7 +181,7 @@ describe('$v chaining', () => {
     });
 
     describe('osc and out in a chain', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('chains osc to the same shader as the nested call', () => {
             expect(
@@ -210,7 +215,7 @@ describe('$v chaining', () => {
                 const a = $v.out($v.solid(5, 0, 0));
                 const v = $v.out(a.invert());
             `);
-            expect(video!.wgsl).toContain('1.0 - ');
+            expect(video!.screen!.wgsl).toContain('1.0 - ');
         });
     });
 
@@ -220,7 +225,7 @@ describe('$v chaining', () => {
                 const c = $v.hsv($v.ramp());
                 const v = $v.out($v.solid(c.b, c.r, c.g, $v.ramp().a));
             `);
-            expect(video!.wgsl).toMatch(
+            expect(video!.screen!.wgsl).toMatch(
                 /let v\d: vec4f = vec4f\(vec3f\(v\d\.a\), 1\.0\);/,
             );
         });
@@ -229,23 +234,23 @@ describe('$v chaining', () => {
     describe('tint', () => {
         it('colors a mask with a fixed hue, using the field as brightness', () => {
             const tinted = exec(`const v = $v.ramp().tint(0.3, 0.8).out();`)
-                .video!.wgsl;
+                .video!.screen!.wgsl;
             const long = exec(`const v = $v.out($v.hsv(0.3, 0.8, $v.ramp()));`)
-                .video!.wgsl;
+                .video!.screen!.wgsl;
             expect(tinted).toBe(long);
         });
 
         it('differs from hsv, which uses the field as the hue', () => {
             const tinted = exec(`const v = $v.ramp().tint(0.3).out();`).video!
-                .wgsl;
+                .screen!.wgsl;
             const hued = exec(`const v = $v.ramp().hsv(0.3).out();`).video!
-                .wgsl;
+                .screen!.wgsl;
             expect(tinted).not.toBe(hued);
         });
 
         it('defaults to a red of full saturation', () => {
             const tinted = exec(`const v = $v.ramp().tint().out();`).video!
-                .wgsl;
+                .screen!.wgsl;
             expect(tinted).toContain('hsv_to_rgb(0.0, 1.0, video_luma(v0))');
         });
 
@@ -257,7 +262,7 @@ describe('$v chaining', () => {
     });
 
     describe('channels and swizzles', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('exposes the channels of a color as r, g and b', () => {
             const props = wgslOf(`

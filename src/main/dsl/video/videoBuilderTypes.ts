@@ -26,6 +26,12 @@ export type AudioSignal = AnyCollection;
  */
 export type VideoSource = number | VideoOutput | AudioSignal;
 
+/** What a frame delay holds for the next frame, and where the patch stores it. */
+export interface StoredDelay {
+    input: VideoValue;
+    sourceLocation: PatchLocation | undefined;
+}
+
 /** What the builder needs from the patch it is building inside. */
 export interface VideoGraphHost {
     /**
@@ -66,6 +72,8 @@ export interface VideoGraphHost {
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
     /** Where the patch script is calling from, as V8 reports it. */
     sourceLocation(): PatchLocation | undefined;
+    /** The top-level binding running now, or null between bindings. */
+    bindingName(): string | null;
     /** Captures the active top-level binding so lazy getters run under it. */
     captureBinding?(): <T>(fn: () => T) => T;
     /**
@@ -189,11 +197,8 @@ export interface VideoShapeConfig extends VideoEdgeConfig {
 
 export type VideoInputs = Record<string, VideoValue>;
 
-/** A node's options and the buffer, audio history row or media it uses. */
-export type VideoNodeExtra = Pick<
-    VideoNode,
-    'params' | 'buffer' | 'history' | 'source' | 'scope'
->;
+/** A node's options and the texture it reads. */
+export type VideoNodeExtra = Pick<VideoNode, 'params' | 'resource'>;
 
 export function describe(value: unknown): string {
     if (value instanceof VideoOutput) return 'a video signal';
@@ -234,6 +239,14 @@ export interface VideoCore {
     ): VideoOutput;
     /** The index of `def` among the media the graph samples, adding it on first use. */
     sourceIndex(def: VideoSourceDef): number;
+    /**
+     * Names this call among the calls of `kind` in the top-level binding it
+     * runs in. The name is the same in the next patch update, wherever that
+     * binding has moved, which is how stored frames and trails carry over.
+     */
+    callKey(kind: 'delay' | 'scope'): string;
+    /** Makes frame delay `key` store `input` for the next frame. */
+    storeDelay(key: string, input: VideoValue): void;
     /** Whether a workspace file exists. */
     mediaExists(path: string): boolean;
     /** The audio of a workspace video, as an audio signal. */

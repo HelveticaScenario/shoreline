@@ -4,7 +4,7 @@ import { callWgsl } from './wgslEval';
 
 describe('$v warps and modulators', () => {
     describe('coordinate warps', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
 
         it('re-evaluates the whole input at the moved coordinates', () => {
             const wgsl = wgslOf(`
@@ -71,8 +71,8 @@ describe('$v warps and modulators', () => {
                 const trail = $v.feedback((prev) => $v.mix($v.hsv(0.2, 1, $v.shape(0.1)), prev, 0.9));
                 const v = $v.out($v.warp(trail, { rotate: 0.05 }));
             `);
-            expect(video!.feedbackBufferCount).toBe(1);
-            expect(video!.wgsl).toContain('textureSampleLevel(fb_0');
+            expect(video!.screen!.delays).toHaveLength(1);
+            expect(video!.screen!.wgsl).toContain('textureSampleLevel(tex_0');
         });
 
         it('moves a color the same way as a gray signal', () => {
@@ -103,7 +103,7 @@ describe('$v warps and modulators', () => {
     });
 
     describe('modulators', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) => exec(source).video!.screen!.wgsl;
         const names = [
             ['modulate', 'uv + v'],
             ['modulateScale', 'video_mod_scale('],

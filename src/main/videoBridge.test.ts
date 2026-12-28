@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS } from '../shared/ipcTypes';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
 
-const shader = { hasOutput: true } as CompiledVideoShader;
+const shader = {} as CompiledVideoShader;
 
 /** The bridge with none of the state an earlier test left behind. */
 async function freshBridge() {

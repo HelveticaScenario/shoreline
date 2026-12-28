@@ -116,7 +116,10 @@ export function sourceMethods(core: VideoCore) {
         core.addNode(
             'source',
             {},
-            { params: { fit }, source: core.sourceIndex(def) },
+            {
+                params: { fit },
+                resource: { kind: 'source', index: core.sourceIndex(def) },
+            },
         );
     const make =
         (fn: string, kind: 'image' | 'video') =>
@@ -138,7 +141,10 @@ export function sourceMethods(core: VideoCore) {
             const output = core.addNode(
                 'source',
                 {},
-                { params: { fit }, source: sourceIndex },
+                {
+                    params: { fit },
+                    resource: { kind: 'source', index: sourceIndex },
+                },
             );
             return kind === 'video'
                 ? withVideoFile(core, output, normalized, timing, sourceIndex)
