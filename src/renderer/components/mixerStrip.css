@@ -1,0 +1,168 @@
+/* The parts every mixer strip shares: its frame and header, its mute and solo
+   buttons, and its knobs. */
+
+/* One mixer strip: a label header over its controls. */
+.vu-meter {
+    display: flex;
+    flex-direction: column;
+    width: 88px;
+    flex-shrink: 0;
+    padding: var(--space-1) var(--space-1) var(--space-1);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.vu-meter-header {
+    overflow: hidden;
+    padding: 0 1px var(--space-0-5);
+}
+
+.vu-meter-label {
+    display: block;
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.jump-armed .vu-meter:not(.vu-meter--main) .vu-meter-header:hover {
+    cursor: pointer;
+}
+
+.jump-armed
+    .vu-meter:not(.vu-meter--main)
+    .vu-meter-header:hover
+    .vu-meter-label {
+    color: var(--accent-primary);
+    text-decoration: underline;
+}
+
+/* Two concentric sections: the button's own face (outer ring) shows the
+   state the source code holds, the inner core the running audio's. They
+   only differ while a Ctrl/Cmd (code-only) edit awaits a patch update. */
+.vu-btn {
+    align-self: stretch;
+    padding: var(--space-0-5);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-xs);
+    color: var(--text-meter);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    line-height: var(--leading-none);
+    cursor: pointer;
+}
+
+.vu-btn:hover {
+    filter: brightness(1.15);
+}
+
+.vu-btn-inner {
+    display: block;
+    padding: 1px 0;
+    border-radius: var(--radius-xs);
+}
+
+/* Activator semantics like a DAW track button: lit while audible. */
+.vu-btn-mute[data-code-pressed='false'] {
+    background: var(--status-warning);
+    border-color: var(--viz-meter-mute-border);
+    color: var(--text-inverse);
+    font-weight: 600;
+}
+
+.vu-btn-mute[aria-pressed='false'] .vu-btn-inner {
+    background: var(--status-warning);
+    color: var(--text-inverse);
+    font-weight: 600;
+}
+
+.vu-btn-mute[aria-pressed='true'] .vu-btn-inner {
+    background: var(--bg-surface);
+    color: var(--text-meter);
+    font-weight: 400;
+}
+
+.vu-btn-solo[data-code-pressed='true'] {
+    background: var(--accent-secondary);
+    border-color: var(--viz-meter-solo-border);
+    color: var(--text-inverse);
+    font-weight: 600;
+}
+
+.vu-btn-solo[aria-pressed='true'] .vu-btn-inner {
+    background: var(--accent-secondary);
+    color: var(--text-inverse);
+    font-weight: 600;
+}
+
+.vu-btn-solo[aria-pressed='false'] .vu-btn-inner {
+    background: var(--bg-surface);
+    color: var(--text-meter);
+    font-weight: 400;
+}
+
+/* A knob, sized by the class each kind of knob adds. */
+.vu-knob {
+    color: var(--text-meter);
+    cursor: ns-resize;
+    touch-action: none;
+}
+
+.vu-knob:hover {
+    color: var(--text-primary);
+}
+
+.vu-knob:focus-visible {
+    outline: 1.5px solid var(--focus-ring);
+    outline-offset: 1px;
+    border-radius: var(--radius-sm);
+}
+
+.vu-knob svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke-linecap: round;
+}
+
+.vu-knob-detent {
+    fill: currentColor;
+}
+
+.vu-knob-track {
+    stroke: var(--border-strong);
+    stroke-width: 2.5;
+}
+
+.vu-knob-value {
+    stroke: currentColor;
+    stroke-width: 2.5;
+}
+
+.vu-knob-pointer {
+    stroke: currentColor;
+    stroke-width: 1.6;
+}
+
+/* Ghost pointer at the code-side value awaiting a patch update. */
+.vu-knob-ghost {
+    stroke: currentColor;
+    stroke-width: 1.6;
+    opacity: 0.35;
+}
+
+.vu-knob--peer-locked {
+    cursor: not-allowed;
+    color: var(--lock-color, var(--accent-primary));
+    opacity: 0.85;
+}
+
+/* Signal-driven: locked, tinted, live-tracking. */
+.vu-knob--locked {
+    color: var(--accent-primary);
+    cursor: default;
+}

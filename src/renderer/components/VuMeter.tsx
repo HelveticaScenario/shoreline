@@ -1,80 +1,52 @@
 import React, { useEffect, useRef } from 'react';
 import { OUT_PAN_RANGE } from '../../shared/dsl/controlRanges';
-import type { VuMeterDef, VuMeterGhost } from '../../shared/dsl/vuMeterTypes';
-import { METER_PAD_CSS, meterNormToDb } from '../app/vuMeter';
-import type { MixerController } from '../mixer/MixerController';
-import { useMixerRemoteLocks } from './useMixerRemoteLocks';
 import {
-    controlTooltip,
-    isJumpGesture,
-    jumpHandlers,
-} from './controlPanel/controlChrome';
+    outGainToDb,
+    type VuMeterDef,
+    type VuMeterGhost,
+} from '../../shared/dsl/vuMeterTypes';
+import {
+    METER_PAD_CSS,
+    meterNormToDb,
+    VU_CEIL_DB,
+    VU_FLOOR_DB,
+} from '../app/vuMeter';
+import type { MixerController } from '../mixer/MixerController';
+import { controlTooltip, jumpHandlers } from './controlPanel/controlChrome';
 import type { KnobRange } from '../mixer/knobPaint';
+import {
+    type ControlScale,
+    useControlGesture,
+} from '../mixer/useControlGesture';
+import { useControlLock } from '../mixer/useControlLock';
+import { StripStateButton } from './StripStateButton';
 import { Knob } from './VuKnob';
 import { type SendBus, VuSendDials } from './VuSendDials';
 
-/**
- * A Ctrl/Cmd gesture on a control edits the DSL source only, leaving the
- * running audio untouched until the next patch update; the control then
- * shows a ghost of the code-side value. On macOS Ctrl+click arrives as a
- * contextmenu event, so the buttons detect the code-only gesture on that path
- * too. On a strip's name the same gesture jumps to its label.
- */
-const isCodeOnly = isJumpGesture;
-
 const MS_BUTTON_HINT = '⌃/⌘-click: edit code only';
+
+/** The fader's dB scale. Its floor is silence. */
+const GAIN_SCALE: ControlScale = {
+    max: VU_CEIL_DB,
+    min: VU_FLOOR_DB,
+    page: 6,
+    step: 0.5,
+};
+
+/** The fader's level, to the nearest tenth of a dB. */
+function gainText(db: number): string {
+    return `${db <= GAIN_SCALE.min ? '-∞' : Number(db.toFixed(1))} dB`;
+}
 
 const PAN_RANGE: KnobRange = { ...OUT_PAN_RANGE, origin: 0 };
 
 /** Map a pointer event on a meter's canvas to a dB position on its scale. */
-function eventToDb(e: React.PointerEvent<HTMLCanvasElement>): number {
+function eventToDb(e: React.PointerEvent): number {
     const rect = e.currentTarget.getBoundingClientRect();
     const norm =
         (e.clientY - rect.top - METER_PAD_CSS) /
         Math.max(1, rect.height - METER_PAD_CSS * 2);
     return meterNormToDb(norm);
-}
-
-/**
- * A track's mute or solo button. The outer ring shows the code's state and
- * the inner core the audio's; they differ only while a code-only edit awaits
- * a patch update.
- */
-function StateButton({
-    mixer,
-    trackKey,
-    prop,
-    pressed,
-    codePressed,
-    title,
-    children,
-}: {
-    mixer: MixerController;
-    trackKey: string;
-    prop: 'mute' | 'solo';
-    pressed: boolean;
-    codePressed: boolean;
-    title: string;
-    children: React.ReactNode;
-}) {
-    return (
-        <button
-            className={`vu-btn vu-btn-${prop}`}
-            aria-pressed={pressed}
-            data-code-pressed={codePressed}
-            title={title}
-            onClick={(e) => mixer.tracks.toggle(trackKey, prop, isCodeOnly(e))}
-            onContextMenu={(e) => {
-                if (e.ctrlKey) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    mixer.tracks.toggle(trackKey, prop, true);
-                }
-            }}
-        >
-            <span className="vu-btn-inner">{children}</span>
-        </button>
-    );
 }
 
 interface VuMeterProps {
@@ -109,9 +81,6 @@ export function VuMeter({
     onJump,
 }: VuMeterProps) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    /** Non-null while a fader drag is live; the modifier state is sampled
-     *  once at pointerdown and holds for the whole drag. */
-    const faderDragRef = useRef<{ codeOnly: boolean } | null>(null);
 
     // Size the backing store to device pixels and keep it matched while the
     // panel is resized. Reassigning canvas.width clears the canvas, so only
@@ -154,54 +123,28 @@ export function VuMeter({
         };
     }, [mixer, output.key, output.moduleId, output.channels]);
 
-    const { gain: gainRemoteLock, pan: panRemoteLock } = useMixerRemoteLocks(
+    const label = output.label ?? output.key;
+    const gainRemoteLock = useControlLock(mixer, output.key, 'gain');
+    const gainLocked = output.gain.moduleId === null;
+    const faderEnabled = !gainLocked && !gainRemoteLock;
+    const gainDb = outGainToDb(output.gain.value ?? 0);
+    const fader = useControlGesture({
+        change: (db, codeOnly) => mixer.gain.change(output.key, db, codeOnly),
+        commit: (_db, codeOnly) => mixer.gain.commit(output.key, codeOnly),
+        control: 'gain',
+        label: `${label}: Gain`,
+        locked: gainLocked,
         mixer,
-        output.key,
-    );
-
-    const faderEnabled = output.gain.moduleId !== null && !gainRemoteLock;
-
-    const handleFaderDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        // Right presses belong to the contextmenu (reset/revert) gesture.
-        if (!faderEnabled || e.button !== 0) {
-            return;
-        }
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        const codeOnly = isCodeOnly(e);
-        faderDragRef.current = { codeOnly };
-        if (!codeOnly) {
-            mixer.edits.setControlLock(output.key, 'gain', true);
-        }
-        mixer.gain.change(output.key, eventToDb(e), codeOnly);
-    };
-
-    const handleFaderMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        const drag = faderDragRef.current;
-        if (drag && !gainRemoteLock) {
-            mixer.gain.change(output.key, eventToDb(e), drag.codeOnly);
-        }
-    };
-
-    // Also bound to pointercancel/lostpointercapture: a drag that loses its
-    // capture must end here, or button-less hover moves keep rewriting the
-    // gain and the final value never flushes to the source. Re-entry after
-    // a normal pointerup is a no-op (the drag ref is already null).
-    const handleFaderUp = () => {
-        const drag = faderDragRef.current;
-        if (!drag) {
-            return;
-        }
-        faderDragRef.current = null;
-        if (gainRemoteLock) {
-            mixer.edits.cancelDrag(output.key, 'gain');
-            return;
-        }
-        mixer.gain.commit(output.key, drag.codeOnly);
-        if (!drag.codeOnly) {
-            mixer.edits.setControlLock(output.key, 'gain', false);
-        }
-    };
+        peerLocked: gainRemoteLock !== null,
+        pointerValue: eventToDb,
+        reset: () => mixer.gain.reset(output.key),
+        revert: () => mixer.gain.revert(output.key),
+        scale: GAIN_SCALE,
+        setsOnPress: true,
+        trackKey: output.key,
+        value: gainDb,
+        valueText: gainText(gainDb),
+    });
 
     const readoutRef = (el: HTMLButtonElement | null) => {
         if (el) {
@@ -245,13 +188,12 @@ export function VuMeter({
                         {fold.folded ? '▸' : '▾'}
                     </button>
                 )}
-                <span className="vu-meter-label">
-                    {output.label ?? output.key}
-                </span>
+                <span className="vu-meter-label">{label}</span>
             </div>
             {sendBuses && (
                 <VuSendDials
                     trackKey={output.key}
+                    label={label}
                     buses={sendBuses}
                     sends={output.sends}
                     ghost={ghost}
@@ -279,6 +221,7 @@ export function VuMeter({
                             mixer={mixer}
                             trackKey={output.key}
                             id="pan"
+                            label={label}
                             className="vu-pan-knob"
                             value={output.pan.value ?? 0}
                             ghost={ghost?.pan}
@@ -286,20 +229,18 @@ export function VuMeter({
                             step={0.1}
                             resetValue={0}
                             locked={output.pan.locked}
-                            remoteLock={panRemoteLock}
                             detent
+                            name="Pan"
                             title={
-                                panRemoteLock
-                                    ? `Pan — being controlled by ${panRemoteLock.name}`
-                                    : output.pan.locked
-                                      ? 'Pan (signal-controlled)'
-                                      : `Pan ${output.pan.value} (drag; ⌃/⌘ drag: edit code only; right-click: center; ⌃/⌘ right-click: revert)`
+                                output.pan.locked
+                                    ? 'Pan (signal-controlled)'
+                                    : `Pan ${output.pan.value} (drag; ⌃/⌘ drag: edit code only; right-click: center; ⌃/⌘ right-click: revert)`
                             }
                         />
                     )}
                     {output.muteModuleId != null && (
                         <>
-                            <StateButton
+                            <StripStateButton
                                 mixer={mixer}
                                 trackKey={output.key}
                                 prop="mute"
@@ -308,7 +249,7 @@ export function VuMeter({
                                 title={`${output.mute ? 'Unmute' : 'Mute'} (${MS_BUTTON_HINT})`}
                             >
                                 {index}
-                            </StateButton>
+                            </StripStateButton>
                             {output.isBus ? (
                                 // A bus has no solo; the gap keeps its
                                 // activator level with the tracks'.
@@ -319,7 +260,7 @@ export function VuMeter({
                                     <span className="vu-btn-inner">S</span>
                                 </div>
                             ) : (
-                                <StateButton
+                                <StripStateButton
                                     mixer={mixer}
                                     trackKey={output.key}
                                     prop="solo"
@@ -328,7 +269,7 @@ export function VuMeter({
                                     title={`Solo (${MS_BUTTON_HINT})`}
                                 >
                                     S
-                                </StateButton>
+                                </StripStateButton>
                             )}
                         </>
                     )}
@@ -359,23 +300,8 @@ export function VuMeter({
                                     ? 'Gain (drag; ⌃/⌘ drag: edit code only; right-click: reset; ⌃/⌘ right-click: revert)'
                                     : undefined
                         }
-                        onPointerDown={handleFaderDown}
-                        onPointerMove={handleFaderMove}
-                        onPointerUp={handleFaderUp}
-                        onPointerCancel={handleFaderUp}
-                        onLostPointerCapture={handleFaderUp}
-                        onContextMenu={
-                            faderEnabled
-                                ? (e) => {
-                                      e.preventDefault();
-                                      if (isCodeOnly(e)) {
-                                          mixer.gain.revert(output.key);
-                                      } else {
-                                          mixer.gain.reset(output.key);
-                                      }
-                                  }
-                                : undefined
-                        }
+                        aria-orientation="vertical"
+                        {...fader}
                     />
                 </div>
             </div>

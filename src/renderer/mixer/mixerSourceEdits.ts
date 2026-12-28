@@ -2,6 +2,7 @@ import type { editor } from 'monaco-editor';
 import { type CodeStyle, type TrackSourceEdit } from '@shoreline/lang';
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
+import type { HistoryCommand } from '../app/hooks/useControls';
 import type { ModelAnchors } from '../app/modelAnchors';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
@@ -11,6 +12,7 @@ import {
     modelUriToSessionBufferPath,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
+import { runBufferHistory } from '../session/sessionBufferHooks';
 import {
     applySessionCodePreview,
     getSessionModelText,
@@ -121,7 +123,7 @@ export class MixerSourceEdits {
     }
 
     /** Whether the editor shows the buffer the tracks were built from. */
-    private showsTracks(): boolean {
+    showsTracks(): boolean {
         return (
             this.tracksSourceId !== null &&
             this.visibleBufferId === this.tracksSourceId
@@ -312,6 +314,17 @@ export class MixerSourceEdits {
         }
     }
 
+    /**
+     * Undo or redo in the tracks' buffer while the editor shows another one.
+     * Does nothing once the tracks' buffer is closed.
+     */
+    runHistoryUnseen(command: HistoryCommand): void {
+        const model = this.tracksModel();
+        if (model) {
+            runBufferHistory(model.uri, command);
+        }
+    }
+
     private sessionBufferPath(): string | null {
         if (this.tracksBufferPath) {
             return activeSessionBufferPath(this.tracksBufferPath);
@@ -407,9 +420,12 @@ export class MixerSourceEdits {
     /** The model that holds the code of the track named `key`, or null when
      *  its buffer is closed. */
     private modelFor(key: string): editor.ITextModel | null {
-        if (this.offsetInSource(key) === null) {
-            return null;
-        }
+        return this.offsetInSource(key) === null ? null : this.tracksModel();
+    }
+
+    /** The model of the buffer the tracks were built from, or null when it
+     *  is closed. */
+    private tracksModel(): editor.ITextModel | null {
         const model = this.showsTracks()
             ? this.editor?.getModel()
             : this.anchors?.model;

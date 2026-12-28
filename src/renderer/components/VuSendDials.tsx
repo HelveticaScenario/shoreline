@@ -1,5 +1,3 @@
-import React, { useSyncExternalStore } from 'react';
-import { mixerControlLockId } from '../../shared/controlLockIds';
 import { SEND_LEVEL_RANGE } from '../../shared/dsl/controlRanges';
 import {
     sendGhostKey,
@@ -8,11 +6,6 @@ import {
 } from '../../shared/dsl/vuMeterTypes';
 import type { MixerController } from '../mixer/MixerController';
 import type { KnobRange } from '../mixer/knobPaint';
-import {
-    getSessionBridgeState,
-    subscribeSessionBridge,
-} from '../session/sessionBridge';
-import { getRemoteControlLock } from '../session/sessionControlDrag';
 import { Knob } from './VuKnob';
 
 /** Height of one row of send dials, letter included. */
@@ -44,22 +37,20 @@ function sendTitle(bus: string, send: VuSendDef): string {
  */
 export function VuSendDials({
     trackKey,
+    label,
     buses,
     sends,
     ghost,
     mixer,
 }: {
     trackKey: string;
+    /** The track's name as its strip shows it. */
+    label: string;
     buses: SendBus[];
     sends: VuSendDef[] | undefined;
     ghost: VuMeterGhost | undefined;
     mixer: MixerController;
 }) {
-    const { snapshot: sessionSnapshot } = useSyncExternalStore(
-        subscribeSessionBridge,
-        getSessionBridgeState,
-    );
-    const sessionBufferPath = mixer.edits.getSessionBufferPath();
     const rows = Math.ceil(buses.length / SENDS_PER_ROW);
     return (
         <div
@@ -74,11 +65,6 @@ export function VuSendDials({
                         return <div key={bus.key} />;
                     }
                     const id = sendGhostKey(bus.key);
-                    const remoteLock = getRemoteControlLock(
-                        sessionSnapshot,
-                        sessionBufferPath,
-                        mixerControlLockId(trackKey, id),
-                    );
                     return (
                         // Remounted when its lock changes, which drops what
                         // the meter loop painted onto it.
@@ -91,6 +77,7 @@ export function VuSendDials({
                                 mixer={mixer}
                                 trackKey={trackKey}
                                 id={id}
+                                label={label}
                                 className="vu-send-knob"
                                 value={send.value ?? 0}
                                 ghost={ghost?.[id]}
@@ -98,12 +85,8 @@ export function VuSendDials({
                                 step={0.01}
                                 resetValue={0}
                                 locked={send.locked}
-                                remoteLock={remoteLock}
-                                title={
-                                    remoteLock
-                                        ? `Send to ${bus.label} — being controlled by ${remoteLock.name}`
-                                        : sendTitle(bus.label, send)
-                                }
+                                name={`Send to ${bus.label}`}
+                                title={sendTitle(bus.label, send)}
                             />
                         </div>
                     );

@@ -1,10 +1,13 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
+import type { HistoryCommand } from '../app/hooks/useControls';
+import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import type { MixerController } from '../mixer/MixerController';
 import { useMixerSnapshot } from '../mixer/mixerStore';
 import { useJumpModifier } from './controlPanel/controlChrome';
 import { VuMeter } from './VuMeter';
 import { SEND_ROW_HEIGHT, SENDS_PER_ROW } from './VuSendDials';
+import './mixerStrip.css';
 import './VuMeterPanel.css';
 
 /** Strip height at which the pan knob appears. */
@@ -24,9 +27,12 @@ function busLetter(index: number): string {
 
 export function VuMeterPanel({
     mixer,
+    onHistory,
     onJump,
 }: {
     mixer: MixerController;
+    /** Undo or redo in the editor. */
+    onHistory: (command: HistoryCommand) => void;
     /** Ctrl/Cmd-click on a strip's name: move the cursor to its label. */
     onJump: (key: string) => void;
 }) {
@@ -60,6 +66,21 @@ export function VuMeterPanel({
     };
     number(null);
     const panelRef = useRef<HTMLDivElement>(null);
+    // A control reached with Tab holds the focus, so the editor hears no keys.
+    // The commands act on the code the controls write to, which the editor may
+    // not show.
+    const runHistory = (command: HistoryCommand) => {
+        if (mixer.edits.showsTracks()) {
+            onHistory(command);
+        } else {
+            mixer.edits.runHistoryUnseen(command);
+        }
+        return true;
+    };
+    useSurfaceCommands(panelRef, {
+        redo: () => runHistory('redo'),
+        undo: () => runHistory('undo'),
+    });
     // A resize re-renders the strips only when it crosses a threshold.
     const [showPan, setShowPan] = useState(false);
     const [showReadout, setShowReadout] = useState(false);

@@ -144,13 +144,20 @@ The mixer (`mixer/MixerController.ts`), the control panel
    keyframe call is found there by the text from before the drag, which is how those
    records still have it.
 
+The mixer's faders and knobs share their gestures (`mixer/useControlGesture.ts`): a
+drag and a key held down each end in one commit. In a session, moving a control
+locks it for the others, and a peer that takes the lock cancels the gesture. The
+keymap and keyboard MIDI mode hear a key first, and one they take never reaches a
+control.
+
 Going back, the control panel reads its sliders and buttons from the visible text
 and pairs them with the running patch's modules (`app/controlBinding.ts`), so
 typing a number moves the slider. The mixer and the inline panels show the patch
 that is playing, and take new values when a run lands.
 
 The mixer writes to the buffer its tracks came from, whichever one the editor
-shows. Once that buffer is closed, a move changes the sound alone.
+shows, and undo from one of its controls acts on that buffer too. Once that
+buffer is closed, a move changes the sound alone.
 
 Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
 **ghost**: the code's value, drawn beside the one you hear.

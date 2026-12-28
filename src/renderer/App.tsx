@@ -522,7 +522,11 @@ function App() {
                     <BottomPanel
                         state={bottomPanel}
                         mixer={
-                            <VuMeterPanel mixer={mixer} onJump={jumpToTrack} />
+                            <VuMeterPanel
+                                mixer={mixer}
+                                onHistory={controlActions.runHistory}
+                                onJump={jumpToTrack}
+                            />
                         }
                     />
                 </div>
