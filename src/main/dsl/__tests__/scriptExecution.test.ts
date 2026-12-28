@@ -1,7 +1,7 @@
 /** How a patch script runs, and the words and lines it is refused with. */
 
 import { describe, expect, test } from 'vitest';
-import { loadWav, runFailure, runPatch } from './runPatch';
+import { argumentTexts, loadWav, runFailure, runPatch } from './runPatch';
 import { execPatch, findModules, heard, liftedSignals } from './patchQueries';
 
 describe('TypeScript syntax', () => {
@@ -107,6 +107,23 @@ describe('script execution environment', () => {
             /timed out after 5s — check for infinite loops/,
         );
     }, 15_000);
+
+    test('a run that times out leaves the places of the next one alone', () => {
+        const source = "\nout: $sine('c4')";
+        const places = () => [...runPatch(source).sourceLocationMap];
+        const placesBefore = places();
+        const textsBefore = argumentTexts(source);
+        expect(textsBefore).toContain("'c4'");
+
+        // Reading the track's value spins while its label's place is pinned.
+        const spinning = 'out: new Proxy({}, { get() { while (true) {} } })';
+        expect(runFailure(spinning, { executionTimeoutMs: 200 })).toMatch(
+            /timed out/,
+        );
+
+        expect(places()).toEqual(placesBefore);
+        expect(argumentTexts(source)).toEqual(textsBefore);
+    });
 
     test.each([
         ["var $input = $sine('c')\nout: $input", '$sine'],
