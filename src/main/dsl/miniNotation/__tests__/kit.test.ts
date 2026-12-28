@@ -134,6 +134,7 @@ describe('.kit', () => {
         const kit = $('bd sd').kit(['bd', 'sd']);
         expect(() => kit.scale('c(major)')).toThrow(/no pitch for .scale/);
         expect(() => kit.trans('1')).toThrow(/no pitch for .trans/);
+        expect(() => kit.shift(1)).toThrow(/no pitch for .shift/);
         expect(() => kit.glide(0.1)).toThrow(/no pitch for .glide/);
         expect(() => kit.fast(2).glide(0.1)).toThrow(/no pitch for .glide/);
         expect(() => kit.kit(['bd', 'sd'])).toThrow(/already a kit/);
@@ -260,6 +261,7 @@ describe('a kit in a pattern', () => {
         for (const [call, error] of [
             ['scale("c(maj)")', /a kit has no pitch for .scale/],
             ['trans("1")', /a kit has no pitch for .trans/],
+            ['shift(1)', /a kit has no pitch for .shift/],
             ['glide(0.1)', /a kit has no pitch for .glide/],
             ['lanes(2)', /lane count is fixed by its symbols/],
         ] as const) {

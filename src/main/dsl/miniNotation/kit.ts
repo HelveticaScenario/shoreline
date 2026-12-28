@@ -178,8 +178,9 @@ function mapSources(
         case 'GlidePattern':
         case 'ScalePattern':
         case 'TransPattern':
+        case 'ShiftPattern':
             throw new MiniParseError(
-                'a kit has no pitch: call .kit before .glide, .scale or .trans, or not at all',
+                'a kit has no pitch: call .kit before .glide, .scale, .trans or .shift, or not at all',
             );
     }
 }

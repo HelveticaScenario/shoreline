@@ -247,7 +247,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
             'Every such use of one pattern shares one sequencer, whichever tracks read it. ' +
-            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by whole semitones otherwise. To change how a pattern plays, use methods like `.groove(...)` and `.ribbon(...)`. To give it a sequencer of its own, pass it to `$cycle` or call `.cycle(...)`.',
+            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by whole semitones otherwise, and `.shift` adds volts. To change how a pattern plays, use methods like `.groove(...)` and `.ribbon(...)`. To give it a sequencer of its own, pass it to `$cycle` or call `.cycle(...)`.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
@@ -306,6 +306,13 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
+                    'Add volts to each note, where `1` is an octave up and `-1` an octave down. It aligns as `.trans` does, with the same `.shift.squeeze` and other modes',
+                example: "$`c4 e4 g4`.shift('0 1')",
+                name: 'shift',
+                signature: 'shift(volts: number | string | Pattern): Pattern',
+            },
+            {
+                description:
                     'Play the pattern from a playhead position in cycles, in place of the global clock',
                 example: '$`c e g b`.playhead($clock._playhead.mul(0.5))',
                 name: 'playhead',
@@ -349,7 +356,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. Each is also a pattern of its own, as in `$`c2`.struct(drums.k.bd)`. A kit has no `.glide`, `.scale` or `.trans`",
+                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. Each is also a pattern of its own, as in `$`c2`.struct(drums.k.bd)`. A kit has no `.glide`, `.scale`, `.trans` or `.shift`",
                 example: "$`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
                 name: 'kit',
                 signature: 'kit(symbols?: string[]): KitPattern',
@@ -517,6 +524,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     Poly: type('Poly<Signal>'),
     RangedCollection: type('CollectionWithRange'),
     SendLevel: type('Send'),
+    Shift: type('Pattern'),
     Transpose: type('Pattern'),
 };
 
