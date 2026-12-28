@@ -1,4 +1,5 @@
 import { act } from 'react';
+import type { editor } from 'monaco-editor';
 import { afterEach, beforeEach, vi } from 'vitest';
 
 vi.mock('../../monaco/slotDiffHighlights.css', () => ({}));
@@ -42,15 +43,28 @@ export const begin = (source: string) =>
 export const land = (run: string | PendingSlotRun) =>
     act(() => recordSlotRun(typeof run === 'string' ? begin(run) : run));
 
+function Highlights({
+    editor,
+    showPlayingCode = true,
+}: {
+    editor: editor.IStandaloneCodeEditor;
+    showPlayingCode?: boolean;
+}) {
+    useSlotDiffHighlights({ editor, monaco, showPlayingCode });
+    return null;
+}
+
+/** Changes the setting that shows the code that plays beside edits. */
+export const setShowPlayingCode = (
+    { editor }: ReturnType<typeof layoutEditor>,
+    showPlayingCode: boolean,
+) => mount(<Highlights editor={editor} showPlayingCode={showPlayingCode} />);
+
 /** An editor that shows `live` of a song of which `playing` plays. */
 export function songEditor(playing: string, live: string, caretLine = 1) {
     const song = layoutEditor(live, SONG);
     song.moveCaret(caretLine);
-    function Highlights() {
-        useSlotDiffHighlights({ editor: song.editor, monaco });
-        return null;
-    }
-    mount(<Highlights />);
+    mount(<Highlights editor={song.editor} />);
     land(playing);
     wait();
     return song;
