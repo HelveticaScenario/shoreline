@@ -17,6 +17,8 @@ const OPTIONS = [
     "l: typeof /'/",
     'm: 1 // n',
 ];
+/** How many of those can be beside any other. */
+const PLAIN = 5;
 const GAPS = [', ', ',', ',\n', ' ', '', '\n', ',,', ' , '];
 const BEFORE = ['f({', '[', '[1,', 'f({ k: 1,', "s(/'/, {", 'f(i++ / 2, {'];
 const AFTER = ['})', ']', ', z: 1 })', ' , 3]', ' }) y'];
@@ -34,6 +36,8 @@ const TEXTS = [
     '\n',
     ')',
 ];
+/** What leaves most code whole. */
+const PLAIN_TEXTS = ['7', '8', ' '];
 
 /** `all` in any order. */
 const shuffled = (all, { below }) =>
@@ -43,12 +47,12 @@ const shuffled = (all, { below }) =>
     );
 
 /** Up to `most` edits to some code that starts at 0. */
-function editsTo(code, most, { below, pick }, owners) {
+function editsTo(code, most, { below, pick }, owners, texts = TEXTS) {
     let at = 0;
     return Array.from({ length: below(most + 1) }, () => {
         const from = at + below(code.length - at + 1);
         at = from + (below(3) > 0 ? 0 : below(code.length - from + 1));
-        return { from, owner: pick(owners), text: pick(TEXTS), to: at };
+        return { from, owner: pick(owners), text: pick(texts), to: at };
     });
 }
 
@@ -102,11 +106,17 @@ export function anyMove(random, read, owners) {
     const author = pick(owners.slice(1));
     // Now and then, some of what is others' is not.
     const others = owners.filter((owner) => owner !== author || !below(4));
+    // Often, plain options with more edits in them, as few others are accepted.
+    const isPlain = below(3) === 0;
     const items = Array.from({ length: below(4) }, () => {
-        const code = pick(OPTIONS);
-        return { code, cs: editsTo(code, pick([0, 0, 1, 2]), random, others) };
+        const code = isPlain ? OPTIONS[below(PLAIN)] : pick(OPTIONS);
+        const most = isPlain ? 3 : pick([0, 0, 1, 2]);
+        const texts = isPlain ? PLAIN_TEXTS : TEXTS;
+        return { code, cs: editsTo(code, most, random, others, texts) };
     });
-    const [before, after] = [pick(BEFORE), pick(AFTER)];
+    const [before, after] = isPlain
+        ? [BEFORE[0], AFTER[0]]
+        : [pick(BEFORE), pick(AFTER)];
     const a = before.length;
     const was = laid(spaced(items, random, others), a);
     const turned = shuffled(items, random).map((item) =>
@@ -122,7 +132,7 @@ export function anyMove(random, read, owners) {
     const [left, right] = [beside(before), beside(after)];
     const isGivenLeft = below(4) === 0;
     const [inWas, inNow] = [was, now].map(({ tiles }) => changesIn(tiles));
-    const given = inWas.filter(() => below(4) === 0);
+    const given = inWas.filter(() => below(isPlain ? 2 : 4) === 0);
     const held = inWas.filter((change) => !given.includes(change));
     // The text is the same, as `author` writes what makes it so on either side.
     const own = (from, to, text) => ({ from, owner: author, text, to });
