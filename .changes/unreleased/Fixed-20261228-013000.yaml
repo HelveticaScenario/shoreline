@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'In a session, moving an option to another place in its module leaves what someone else changed inside it theirs. It became the edit of whoever moved it, and played with their update.'
-time: 2026-12-28T01:30:00.000000-05:00
