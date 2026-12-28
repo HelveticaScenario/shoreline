@@ -25,6 +25,7 @@ import type {
 import { useDrop } from 'react-dnd';
 import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import { toAbsoluteWorkspacePath } from '../../app/buffers';
+import { lastSeparatorIndex } from '../../app/remapPath';
 import { WORKSPACE_PATH_MIME } from '../monaco/workspacePathDrop';
 import { classNames } from '../ui/classNames';
 import { RenameInput } from './RenameInput';
@@ -165,6 +166,10 @@ export function TreeRow({
     const absolutePath = toAbsoluteWorkspacePath(ctx.workspaceRoot, entry.path);
     const isRenaming = ctx.renamingPath === absolutePath;
     const asset = isAsset(entry);
+    const newPath =
+        ctx.renamed?.path === absolutePath ? ctx.renamed.newPath : null;
+    const shownName =
+        newPath?.slice(lastSeparatorIndex(newPath) + 1) ?? entry.name;
 
     // A drop lands in the folder under the pointer, or in the folder of the
     // file there. The frame around this element is a drop target of the
@@ -247,7 +252,7 @@ export function TreeRow({
                     onClick={(e) => e.stopPropagation()}
                 />
             ) : (
-                <span className="tree-name">{entry.name}</span>
+                <span className="tree-name">{shownName}</span>
             )}
         </div>
     );

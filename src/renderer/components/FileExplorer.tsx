@@ -3,7 +3,10 @@ import './FileExplorer.css';
 import type { FileTreeEntry } from '../../shared/ipcTypes';
 import type { EditorBuffer } from '../types/editor';
 import { getBufferId, toAbsoluteWorkspacePath } from '../app/buffers';
-import type { RenamingEntry } from '../app/hooks/useFileRenameDelete';
+import type {
+    RenamedEntry,
+    RenamingEntry,
+} from '../app/hooks/useFileRenameDelete';
 import electronAPI from '../electronAPI';
 import { bindFileExplorerFocus } from '../keybindings/contextKeyBootstrap';
 import { BufferItem } from './fileExplorer/BufferItem';
@@ -16,6 +19,8 @@ interface FileExplorerProps {
     activeBufferId?: string;
     runningBufferId: string | null;
     renaming: RenamingEntry | null;
+    /** An entry shown under its new name before the lists have it. */
+    renamed: RenamedEntry | null;
     formatLabel: (buffer: EditorBuffer) => string;
     onSelectBuffer: (bufferId: string) => void;
     onOpenFile: (relPath: string, options?: { preview?: boolean }) => void;
@@ -67,6 +72,7 @@ export function FileExplorer({
     activeBufferId,
     runningBufferId,
     renaming,
+    renamed,
     formatLabel,
     onSelectBuffer,
     onOpenFile,
@@ -149,7 +155,16 @@ export function FileExplorer({
                                             renaming?.inTree === false &&
                                             renaming.path === bufferId
                                         }
-                                        formatLabel={formatLabel}
+                                        label={formatLabel(
+                                            buffer.kind === 'file' &&
+                                                buffer.filePath ===
+                                                    renamed?.path
+                                                ? {
+                                                      ...buffer,
+                                                      filePath: renamed.newPath,
+                                                  }
+                                                : buffer,
+                                        )}
                                         onSelectBuffer={onSelectBuffer}
                                         onContextMenu={handleBufferContextMenu}
                                         onCloseBuffer={onCloseBuffer}
@@ -181,6 +196,7 @@ export function FileExplorer({
                                 renamingPath={
                                     renaming?.inTree ? renaming.path : null
                                 }
+                                renamed={renamed}
                                 onOpenFile={onOpenFile}
                                 onContextMenu={handleTreeContextMenu}
                                 onRenameCommit={onRenameCommit}

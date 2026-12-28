@@ -10,7 +10,7 @@ interface BufferItemProps {
     isRunning: boolean;
     /** Whether this row shows its name as a field to rename it. */
     isRenaming: boolean;
-    formatLabel: (buffer: EditorBuffer) => string;
+    label: string;
     onSelectBuffer: (id: string) => void;
     onContextMenu: (e: MouseEvent, buffer: EditorBuffer) => void;
     onCloseBuffer: (id: string) => void;
@@ -25,7 +25,7 @@ export function BufferItem({
     isActive,
     isRunning,
     isRenaming,
-    formatLabel,
+    label,
     onSelectBuffer,
     onContextMenu,
     onCloseBuffer,
@@ -36,7 +36,6 @@ export function BufferItem({
     const bufferId = getBufferId(buffer);
     const renamingFilePath =
         isRenaming && buffer.kind === 'file' ? buffer.filePath : null;
-    const label = formatLabel(buffer);
 
     return (
         <li

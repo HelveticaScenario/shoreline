@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { Tree, type NodeApi, type TreeApi } from 'react-arborist';
 import type { FileTreeEntry } from '../../../shared/ipcTypes';
+import type { RenamedEntry } from '../../app/hooks/useFileRenameDelete';
 import { renamedFilePath, toAbsoluteWorkspacePath } from '../../app/buffers';
 import { classNames } from '../ui/classNames';
 import type { RenameDraft } from './RenameInput';
@@ -28,6 +29,8 @@ interface WorkspaceTreeProps extends TreeActions {
     activeFilePath?: string;
     /** Absolute path of the entry whose row shows a name field. */
     renamingPath: string | null;
+    /** An entry shown under its new name before `fileTree` has it. */
+    renamed: RenamedEntry | null;
 }
 
 const childrenOf = (entry: FileTreeEntry) =>
@@ -60,6 +63,7 @@ export function WorkspaceTree({
     fileTree,
     activeFilePath,
     renamingPath,
+    renamed,
     onOpenFile,
     onContextMenu,
     onRenameCommit,
@@ -164,6 +168,7 @@ export function WorkspaceTree({
         aimDrop,
         draft,
         dragInside,
+        renamed,
         renamingPath,
         tree,
         workspaceRoot,

@@ -563,6 +563,7 @@ function App() {
                             activeBufferId={activeBufferId}
                             runningBufferId={patch.runningBufferId}
                             renaming={files.renaming}
+                            renamed={files.renamed}
                             formatLabel={fileName}
                             onSelectBuffer={files.setActiveBufferId}
                             onOpenFile={fileActions.open}

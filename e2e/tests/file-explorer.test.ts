@@ -220,6 +220,48 @@ test.describe('workspace tree', () => {
         expect(fs.existsSync(path.join(root, 'songs', 'intro.js'))).toBe(false);
     });
 
+    test('a renamed file never shows its old name again', async ({
+        electronApp,
+        window,
+    }) => {
+        const root = await workspaceDir(electronApp);
+        await row(window, 'loose.js').dblclick();
+        await electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0].webContents.send(
+                'ui:on-context-menu-command',
+                { command: 'rename', isWorkspaceFile: true, path: 'loose.js' },
+            ),
+        );
+        const input = window.locator('.workspace-tree .rename-input');
+        await input.fill('tight.js');
+        await window.evaluate(() => {
+            const seen = new Set<string>();
+            const note = () => {
+                for (const el of document.querySelectorAll(
+                    '.workspace-tree .tree-name',
+                )) {
+                    seen.add(el.textContent);
+                }
+                requestAnimationFrame(note);
+            };
+            requestAnimationFrame(note);
+            Object.assign(window, { namesSeen: seen });
+        });
+        await input.press('Enter');
+        await expect
+            .poll(() => fs.existsSync(path.join(root, 'tight.js')))
+            .toBe(true);
+        await expect(
+            window.locator('.file-list li', { hasText: 'tight.js' }),
+        ).toHaveCount(1);
+        await expect(row(window, 'tight.js')).toHaveClass(/\bactive\b/);
+        const seen = await window.evaluate(() => [
+            ...(window as unknown as { namesSeen: Set<string> }).namesSeen,
+        ]);
+        expect(seen).toContain('tight.js');
+        expect(seen).not.toContain('loose.js');
+    });
+
     test('a move never overwrites a file of the same name', async ({
         electronApp,
         window,

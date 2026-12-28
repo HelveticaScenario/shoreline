@@ -72,6 +72,7 @@ function renderExplorer({
             renaming: renamingPath
                 ? { inTree: true, path: renamingPath }
                 : null,
+            renamed: null,
             runningBufferId: null,
             workspaceRoot: WORKSPACE,
             ...HANDLERS,
@@ -177,6 +178,31 @@ describe('workspace-tree rename', () => {
         expect(onRenameCommit).toHaveBeenCalledWith(
             `${WORKSPACE}/song.mjs`,
             'renamed.mjs',
+        );
+    });
+
+    test('both lists show the new name before they have the new path', () => {
+        renderExplorer({
+            buffers: [
+                {
+                    content: '',
+                    dirty: false,
+                    filePath: `${WORKSPACE}/song.mjs`,
+                    id: 'song',
+                    kind: 'file' as const,
+                    savedContent: '',
+                },
+            ],
+            formatLabel: (buffer) =>
+                buffer.kind === 'file' ? buffer.filePath : '',
+            renamed: {
+                newPath: `${WORKSPACE}/tune.mjs`,
+                path: `${WORKSPACE}/song.mjs`,
+            },
+        });
+        expect(names()).toEqual(['samples', 'tune.mjs']);
+        expect(container!.querySelector('.file-name')!.textContent).toBe(
+            `${WORKSPACE}/tune.mjs`,
         );
     });
 });

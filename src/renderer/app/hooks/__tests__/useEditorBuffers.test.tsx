@@ -52,12 +52,12 @@ type Hook = ReturnType<typeof useEditorBuffers>;
 
 const WORKSPACE = '/workspace';
 
-function renderBuffersHook() {
+function renderBuffersHook(refreshFileTree = async () => {}) {
     const hookRef = { current: null as unknown as Hook };
     function Probe() {
         const hook = useEditorBuffers({
             quotes: 'single',
-            refreshFileTree: async () => {},
+            refreshFileTree,
             workspaceRoot: WORKSPACE,
         });
         // act() flushes effects, so hookRef is fresh after every act block.
@@ -271,6 +271,36 @@ describe('moving and renaming carry buffers along', () => {
         viewStates.afterShow();
 
         expect(editor!.restoreViewState).toHaveBeenCalledWith(state);
+    });
+
+    test('a renamed entry is told until the file tree has it, or the rename fails', async () => {
+        let listed = () => {};
+        const hookRef = renderBuffersHook(
+            () => new Promise<void>((resolve) => (listed = resolve)),
+        );
+        const entry = {
+            newPath: `${WORKSPACE}/b.js`,
+            path: `${WORKSPACE}/a.js`,
+        };
+        const commit = () =>
+            hookRef.current.handleRenameCommit(entry.path, 'b.js');
+
+        api.filesystem.renameFile.mockResolvedValue({ success: true });
+        let done = Promise.resolve();
+        act(() => void (done = commit()));
+        expect(hookRef.current.renamed).toEqual(entry);
+        await flush();
+        expect(hookRef.current.renamed).toEqual(entry);
+        listed();
+        await act(() => done);
+        expect(hookRef.current.renamed).toBeNull();
+
+        api.filesystem.renameFile.mockResolvedValue({
+            error: 'already exists',
+            success: false,
+        });
+        await act(() => expect(commit()).rejects.toThrow('already exists'));
+        expect(hookRef.current.renamed).toBeNull();
     });
 });
 

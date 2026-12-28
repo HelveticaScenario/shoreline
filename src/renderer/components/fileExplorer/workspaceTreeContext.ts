@@ -2,6 +2,7 @@ import { createContext, type MouseEvent, type RefObject } from 'react';
 import type { NodeApi, TreeApi } from 'react-arborist';
 import type { FileTreeEntry } from '../../../shared/ipcTypes';
 import { toAbsoluteWorkspacePath } from '../../app/buffers';
+import type { RenamedEntry } from '../../app/hooks/useFileRenameDelete';
 import type { RenameDraft } from './RenameInput';
 
 /** What the tree's rows ask the app to do. */
@@ -22,6 +23,8 @@ export interface TreeContextValue {
     activeFilePath: string | undefined;
     /** Absolute path of the entry whose row shows a name field. */
     renamingPath: string | null;
+    /** An entry shown under its new name before the tree has it. */
+    renamed: RenamedEntry | null;
     /** The latest actions. They change on every edit of the patch, so rows
      *  read them only when they run one. */
     actions: RefObject<TreeActions>;

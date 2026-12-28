@@ -24,6 +24,13 @@ export interface RenamingEntry {
     inTree: boolean;
 }
 
+/** The absolute paths of an entry whose new name is on its way to the disk
+ *  and the file tree. */
+export interface RenamedEntry {
+    path: string;
+    newPath: string;
+}
+
 /** Told the absolute paths of an entry whose buffers follow it. */
 type OnCarried = (oldPath: string, newPath: string) => void;
 
@@ -37,6 +44,7 @@ export function useFileRenameDelete({
     viewStates,
 }: UseFileRenameDeleteParams) {
     const [renaming, setRenaming] = useState<RenamingEntry | null>(null);
+    const [renamed, setRenamed] = useState<RenamedEntry | null>(null);
 
     const fileTarget = (targetIdOrPath: string | undefined) =>
         resolveFileTarget(
@@ -96,16 +104,23 @@ export function useFileRenameDelete({
             return;
         }
 
-        const result = await electronAPI.filesystem.renameFile(
-            oldPath,
-            newPath,
-        );
-        if (!result.success) {
-            throw fsError(result, 'Failed to rename file');
-        }
+        const entry = { newPath, path: oldPath };
+        setRenamed(entry);
+        const land = async () => {
+            const result = await electronAPI.filesystem.renameFile(
+                oldPath,
+                newPath,
+            );
+            if (!result.success) {
+                throw fsError(result, 'Failed to rename file');
+            }
 
-        carryBuffers(oldPath, newPath, onCarried);
-        await refreshFileTree();
+            carryBuffers(oldPath, newPath, onCarried);
+            await refreshFileTree();
+        };
+        await land().finally(() =>
+            setRenamed((latest) => (latest === entry ? null : latest)),
+        );
     };
 
     /** Moves the workspace-relative entry `fromPath` to `toPath`. */
@@ -151,6 +166,7 @@ export function useFileRenameDelete({
         handleRenameCommit,
         moveEntry,
         renameFile,
+        renamed,
         renaming,
     };
 }
