@@ -25,6 +25,8 @@ const LIVE_REPARSE_MS = 100;
 interface UseSlotDiffHighlightsParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
+    /** Whether edits have ghosts of the code that plays. */
+    showPlayingCode: boolean;
 }
 
 /** Whether an edit can have moved lines up or down. */
@@ -43,7 +45,8 @@ const movesLines = ({ changes }: editor.IModelContentChangedEvent): boolean =>
  *   one whose owner is not known.
  * - A ghost of the code that plays until each edit is applied: at the end of the
  *   edit's outline, or struck through where nothing replaces it. A statement
- *   that is gone from the text has one on a line of its own.
+ *   that is gone from the text has one on a line of its own. Without
+ *   `showPlayingCode` there are none, and only hovering an outline tells.
  * - Transient 1.8s flash on slots just applied by a patch update, fading out.
  *
  * While a statement does not parse, what is marked in it stays marked until it
@@ -52,6 +55,7 @@ const movesLines = ({ changes }: editor.IModelContentChangedEvent): boolean =>
 export function useSlotDiffHighlights({
     editor,
     monaco,
+    showPlayingCode,
 }: UseSlotDiffHighlightsParams): void {
     const runState = useSyncExternalStore(
         subscribeSlotRunState,
@@ -65,6 +69,7 @@ export function useSlotDiffHighlights({
     const runStateRef = useRef(runState);
     const sessionRef = useRef(sessionSnapshot);
     const schemasRef = useRef(schemas);
+    const showPlayingCodeRef = useRef(showPlayingCode);
     const scheduleLiveRef = useRef<(() => void) | null>(null);
 
     // 1. Transient flash on newly applied slots after each run, which bumps
@@ -121,8 +126,9 @@ export function useSlotDiffHighlights({
         runStateRef.current = runState;
         sessionRef.current = sessionSnapshot;
         schemasRef.current = schemas;
+        showPlayingCodeRef.current = showPlayingCode;
         scheduleLiveRef.current?.();
-    }, [runState, sessionSnapshot, schemas]);
+    }, [runState, sessionSnapshot, schemas, showPlayingCode]);
 
     // 2. Continuous live visualization of dirty facets (self vs others) while typing.
     useEffect(() => {
@@ -171,6 +177,7 @@ export function useSlotDiffHighlights({
             marks.show(
                 dirtyHighlights(dirtyFacets, sharedPath !== null),
                 isUndrawn ? null : caretLine,
+                showPlayingCodeRef.current,
             );
         };
 

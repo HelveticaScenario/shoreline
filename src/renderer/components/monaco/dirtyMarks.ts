@@ -45,13 +45,18 @@ function ghostClass(highlight: DirtyHighlight): string {
     );
 }
 
-/** The decoration of `highlight`, whose ghost is left out if it has its own line. */
+/**
+ * The decoration of `highlight`, whose ghost is left out if it has its own line
+ * or `showGhosts` is false.
+ */
 function decorationOf(
     { editor: { InjectedTextCursorStops, ...ed } }: Monaco,
     highlight: DirtyHighlight,
+    showGhosts: boolean,
 ): editor.IModelDeltaDecoration {
     const { afterLine, group, hover, isRemoved, range } = highlight;
-    const ghost = afterLine === null ? highlight.ghost : null;
+    const playing = afterLine === null ? highlight.ghost : null;
+    const ghost = showGhosts ? playing : null;
     return {
         options: {
             hoverMessage: { value: hover },
@@ -59,14 +64,14 @@ function decorationOf(
                 color: RULER_COLORS[group],
                 position: ed.OverviewRulerLane.Left,
             },
-            // Typing at the end of an edit stays before its ghost.
+            // Typing at the end of an edit is part of it, and stays before its ghost.
             stickiness:
-                ghost === null || isRemoved
+                playing === null || isRemoved
                     ? ed.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
                     : ed.TrackedRangeStickiness.GrowsOnlyWhenTypingAfter,
             ...(isRemoved
                 ? { showIfCollapsed: true }
-                : { className: codeClass(highlight) }),
+                : { className: codeClass({ ...highlight, ghost }) }),
             ...(ghost !== null && {
                 after: {
                     // A space rather than padding, which would shift the caret.
@@ -108,16 +113,18 @@ export function createDirtyMarks(
 
     /**
      * Shows `highlights` in place of those before. Line `heldLine` of the text
-     * stays where it is on the screen, if it is in view.
+     * stays where it is on the screen, if it is in view. Without `showGhosts`
+     * only the outlines are drawn.
      */
     const show = (
         highlights: readonly DirtyHighlight[],
         heldLine: number | null = null,
+        showGhosts = true,
     ) => {
         shown = highlights;
         zones.show(
             shown
-                .filter(({ afterLine }) => afterLine !== null)
+                .filter(({ afterLine }) => showGhosts && afterLine !== null)
                 .map((highlight) => ({
                     afterLine: highlight.afterLine,
                     className: ghostClass(highlight),
@@ -126,7 +133,9 @@ export function createDirtyMarks(
                 })),
             heldLine,
         );
-        decorations.set(shown.map((each) => decorationOf(monaco, each)));
+        decorations.set(
+            shown.map((each) => decorationOf(monaco, each, showGhosts)),
+        );
         statements.set(
             shown.map(({ range, statement }) => ({
                 options: statementOptions,
