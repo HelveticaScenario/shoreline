@@ -4,7 +4,7 @@ import schemasJson from '../../../../crates/modular/schemas.json';
 import { createSessionSim, type SessionSim } from './sessionSim';
 
 /** Code replaced where it is between two `|`, as `by`. */
-type Edit = readonly [who: 'bob' | 'fred', at: string, by: string];
+type Edit = readonly [who: 'bob' | 'cy' | 'fred', at: string, by: string];
 
 interface Case {
     readonly what: string;
@@ -133,7 +133,7 @@ async function edited(
     isTyped: boolean,
 ): Promise<void> {
     sim = createSessionSim({
-        guestPeerIds: ['bob', 'fred'],
+        guestPeerIds: ['bob', 'cy', 'fred'],
         hostPeerId: 'host',
         initialSource: `const [a, b] = [$noise(), $sine('c')]\n${playing}\n`,
         schemas: schemasJson as unknown as ModuleSchema[],
@@ -342,6 +342,144 @@ describe.each([
         expect(plays('fred')).toBe(track(sim.docText()));
     });
 });
+
+/** Values that several edit, and what plays of each's once fred moved them. */
+const SHARED: readonly {
+    readonly what: string;
+    readonly was: string;
+    readonly edits: readonly Edit[];
+    readonly is: string;
+    readonly bob: string;
+    readonly cy?: string;
+    readonly fred?: string;
+}[] = [
+    {
+        bob: "$sine('c').lpf(7).hpf(8)",
+        edits: [
+            ['bob', 'lpf(|2|', '7'],
+            ['bob', 'hpf(|3|', '8'],
+        ],
+        is: "$sine('c').lpf(7).hpf(8)",
+        was: "$sine('c').lpf(2).hpf(3)",
+        what: 'two edits of one performer',
+    },
+    {
+        bob: "$sine('c', { fm: 7, sync: 3 })",
+        cy: "$sine('c', { fm: 2, sync: 8 })",
+        edits: [
+            ['bob', 'fm: |2|', '7'],
+            ['cy', 'sync: |3|', '8'],
+        ],
+        is: "$sine('c', { fm: 7, sync: 8 })",
+        was: "$sine('c', { fm: 2, sync: 3 })",
+        what: 'an edit each of two others',
+    },
+    {
+        bob: "$sine('c', { fm: 7, sync: 3 })",
+        edits: [
+            ['bob', 'fm: |2|', '7'],
+            ['fred', 'sync: |3|', '8'],
+        ],
+        fred: "$sine('c', { fm: 2, sync: 8 })",
+        is: "$sine('c', { fm: 7, sync: 8 })",
+        was: "$sine('c', { fm: 2, sync: 3 })",
+        what: 'an edit of theirs and one of whoever moves it',
+    },
+    {
+        bob: "$sine('c', { fm: 2, sync: 8 })",
+        cy: "$sine('c', { fm: 2, pw: 9 })",
+        edits: [
+            ['bob', 'fm: 2||', ', sync: 8'],
+            ['cy', 'sync: 8||', ', pw: 9'],
+        ],
+        is: "$sine('c', { fm: 2, sync: 8, pw: 9 })",
+        was: "$sine('c', { fm: 2 })",
+        what: 'an option in it from each of two others',
+    },
+    {
+        bob: "$sine('c', { fm: 2, sync: 8 })",
+        edits: [
+            ['bob', 'fm: 2||', ', sync: 8'],
+            ['fred', 'sync: 8||', ', pw: 9'],
+        ],
+        fred: "$sine('c', { fm: 2, pw: 9 })",
+        is: "$sine('c', { fm: 2, sync: 8, pw: 9 })",
+        was: "$sine('c', { fm: 2 })",
+        what: 'an option in it from them and one from whoever moves it',
+    },
+    {
+        bob: "$sine('c', { fm: 7 })",
+        edits: [['bob', "$sine('c'||", ', { fm: 7 }']],
+        is: "$sine('c', { fm: 7 })",
+        was: "$sine('c')",
+        what: 'new options of theirs',
+    },
+    {
+        bob: "$sine('d', { sync: 3 })",
+        edits: [
+            ['bob', "$sine('|c|", 'd'],
+            ['bob', '|fm: 2, |', ''],
+        ],
+        is: "$sine('d', { sync: 3 })",
+        was: "$sine('c', { fm: 2, sync: 3 })",
+        what: 'a changed and a deleted argument of theirs',
+    },
+    {
+        bob: "$sine('c', { fm: 2, sync: 8 })",
+        edits: [
+            ['bob', 'fm: |2|', '7'],
+            ['bob', 'sync: |3|', '8'],
+            ['fred', 'fm: |7|', '7 + 1'],
+        ],
+        fred: "$sine('c', { fm: 7 + 1, sync: 3 })",
+        is: "$sine('c', { fm: 7 + 1, sync: 8 })",
+        was: "$sine('c', { fm: 2, sync: 3 })",
+        what: 'an edit of theirs that whoever moves it took over',
+    },
+    {
+        bob: "$sine('c').lpf(7)",
+        edits: [
+            ['bob', 'lpf(|2|', '7'],
+            ['bob', '|.hpf(3)|', ''],
+        ],
+        is: "$sine('c').lpf(7)",
+        was: "$sine('c').lpf(2).hpf(3)",
+        what: 'a method that they deleted at its end',
+    },
+];
+
+describe.each(SHARED)(
+    'an option with $what',
+    ({ bob, cy, edits, fred, is, was }) => {
+        it.each<[how: string, moves: readonly Edit[]]>([
+            [
+                'cut and pasted',
+                [
+                    ['fred', `|, pw: ${is}|`, ''],
+                    ['fred', '||gate', `pw: ${is}, `],
+                ],
+            ],
+            [
+                'moved at once',
+                [['fred', `|gate: 1, pw: ${is}|`, `pw: ${is}, gate: 1`]],
+            ],
+        ])('stays whose each is when it is %s', async (_, moves) => {
+            const playing = `x: $saw('c', { gate: 1, pw: ${was} })`;
+            await edited(playing, [...edits, ...moves], false);
+            const plays = (who: string) => track(sim.preview(who).source);
+            const moved = (value = was) =>
+                bare(`x: $saw('c', { pw: ${value}, gate: 1 })`);
+            expect({
+                bob: plays('bob'),
+                cy: plays('cy'),
+                fred: plays('fred'),
+            }).toEqual({ bob: moved(bob), cy: moved(cy), fred: moved(fred) });
+            await sim.run('fred');
+            await sim.run('cy');
+            expect(plays('bob')).toBe(moved(is));
+        });
+    },
+);
 
 it('a new entry keeps who wrote it when whoever moved it types beside it', async () => {
     const edits: readonly Edit[] = [

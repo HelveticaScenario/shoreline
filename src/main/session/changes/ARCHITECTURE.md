@@ -187,7 +187,9 @@ in, which nobody else has edited since and no update has played in
   is, so moving one is nobody's edit: `reordering.ts` moves it in what plays too,
   and undoing that puts what plays back in the order it was in.
   What someone else changed in it or added stays theirs, and so does an option
-  that they wrote where others come back by an undo. It is an edit in a list, though
+  that they wrote where others come back by an undo. Where several edits are in
+  its value, `sharing.ts` tells which of them make up what it reads as, and only
+  the rest is held by whoever moved it. Moving is an edit in a list, though
   only of the entry that moves (`diffSlot` in `src/lang/facets/slotDiff.ts`), in an
   object that is no call's options, such as an EQ band or a groove, and in a call
   of the patch's own function. So it is between two options whose code could tell
@@ -242,7 +244,9 @@ and `src/main/session/__tests__/lineFuzz.test.ts` that random ones play as whoev
 made them left them.
 `src/main/session/__tests__/sharedOptions.test.ts` and
 `src/main/session/__tests__/optionsFuzz.test.ts` check options that several
-performers write at once, undo and play in any order.
+performers write at once, undo and play in any order, and
+`src/main/session/__tests__/movedOptionsFuzz.test.ts` options that they move while
+several of them hold parts of one value.
 `src/main/session/__tests__/typedEntries.test.ts` and the `typed` tests beside it
 check that code typed key by key is held as pasted code is, and plays as whoever
 wrote each entry left it, also where code is commented out
