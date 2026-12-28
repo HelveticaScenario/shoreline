@@ -168,15 +168,15 @@ export declare class Synthesizer {
   /**
    * Whether each mixer strip of update `update_id`'s patch is heard, by
    * key, with every mute and solo click it has taken. `null` when that
-   * patch has no mixer or has been replaced.
+   * patch has no mixer or has been replaced, cancelled or stopped.
    */
   mixerGates(updateId: number): Record<string, boolean> | null
   /**
-   * The mute and solo of each mixer strip of update `update_id`'s patch,
-   * by key, with every click it has taken. `null` when that patch has no
-   * mixer or has been replaced.
+   * The mixer of update `update_id`'s patch, with every mute and solo
+   * click it has taken. `null` when that patch has no mixer or has been
+   * replaced, cancelled or stopped.
    */
-  mixerFlags(updateId: number): Record<string, MixerFlags> | null
+  mixerSpec(updateId: number): PatchMixerSpec | null
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean
@@ -530,12 +530,6 @@ export interface MidiInputInfo {
 
 /** Shortest history a piano roll takes, in bars. */
 export const MIN_PIANOROLL_HISTORY: number
-
-/** Whether a mixer strip is muted and whether it is soloed. */
-export interface MixerFlags {
-  mute: boolean
-  solo: boolean
-}
 
 /**
  * Per-module audio-thread profile sample. `self_ns` excludes time spent

@@ -71,7 +71,9 @@ patch from another buffer takes no moves. Only an update can connect a cable.
 
 **Mute and solo** work the same way. `src/mixer_gates.rs` decides from all the
 strips which are heard, and `src/mixer_mute_solo.rs` rebuilds the modules that
-hold their gates open or shut.
+hold their gates open or shut. It also answers for an update's mixer, clicks
+included, from its commit until it is replaced, cancelled or stopped, so main can
+show one that still waits for its first bar.
 
 ## One callback
 

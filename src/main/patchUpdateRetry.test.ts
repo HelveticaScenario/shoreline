@@ -1,4 +1,4 @@
-import type { PatchGraph } from '@modular/core';
+import type { PatchGraph, PatchMixerSpec } from '@modular/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
     isQueued,
@@ -16,13 +16,30 @@ const patchOf = (): PatchGraph => ({
     vuMeters: [],
 });
 
-const engineWith = (params: Record<string, unknown>, nextStamp: number) => ({
+const mixerOf = (mute: boolean): PatchMixerSpec => ({
+    strips: [
+        {
+            key: 'bass',
+            kind: 'track',
+            mute,
+            muteModuleId: '__vuMute_bass',
+            solo: false,
+        },
+    ],
+});
+
+const engineWith = (
+    params: Record<string, unknown>,
+    nextStamp: number,
+    mixer: PatchMixerSpec | null = null,
+) => ({
     beginPatchUpdate: vi.fn(() => nextStamp),
     getModuleParams: vi.fn((ids: string[]) =>
         Object.fromEntries(
             ids.filter((id) => id in params).map((id) => [id, params[id]]),
         ),
     ),
+    mixerSpec: vi.fn(() => mixer),
 });
 
 describe('isQueued', () => {
@@ -56,7 +73,7 @@ describe('prepareRetry', () => {
     it('retries an immediate update from the engine params with a fresh stamp', () => {
         const patch = patchOf();
         const engine = engineWith({ knob: { value: 0.9 } }, 7);
-        expect(prepareRetry(engine, patch, false, 3)).toBe(7);
+        expect(prepareRetry(engine, patch, 5, false, 3)).toBe(7);
         expect(engine.getModuleParams).toHaveBeenCalledWith(['osc', 'knob']);
         expect(patch.modules.map((m) => m.params)).toEqual([
             { freq: 1 },
@@ -77,17 +94,30 @@ describe('prepareRetry', () => {
             vuMeters: [],
         };
         const engine = engineWith({ ROOT_CLOCK: { tempo: 140 } }, 9);
-        expect(prepareRetry(engine, patch, false, 3)).toBe(9);
+        expect(prepareRetry(engine, patch, 5, false, 3)).toBe(9);
         expect(patch.modules[0].params).toEqual({ tempo: 140, tempoSet: true });
     });
 
+    it('retries an immediate update with the mutes made to its first submission', () => {
+        const patch: PatchGraph = { ...patchOf(), mixer: mixerOf(false) };
+        const engine = engineWith({}, 7, mixerOf(true));
+        expect(prepareRetry(engine, patch, 5, false, 3)).toBe(7);
+        expect(engine.mixerSpec).toHaveBeenCalledWith(5);
+        expect(patch.mixer).toEqual(mixerOf(true));
+    });
+
     it('sends an update that waits for a bar again unchanged with its own stamp', () => {
-        const patch = patchOf();
-        const engine = engineWith({ knob: { value: 0.9 } }, 7);
-        expect(prepareRetry(engine, patch, true, 3)).toBe(3);
+        const sent = (): PatchGraph => ({
+            ...patchOf(),
+            mixer: mixerOf(false),
+        });
+        const patch = sent();
+        const engine = engineWith({ knob: { value: 0.9 } }, 7, mixerOf(true));
+        expect(prepareRetry(engine, patch, 5, true, 3)).toBe(3);
         expect(engine.getModuleParams).not.toHaveBeenCalled();
+        expect(engine.mixerSpec).not.toHaveBeenCalled();
         expect(engine.beginPatchUpdate).not.toHaveBeenCalled();
-        expect(patch).toEqual(patchOf());
+        expect(patch).toEqual(sent());
     });
 });
 

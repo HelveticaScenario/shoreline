@@ -18,7 +18,7 @@ export function createStandingRunsReader({
 }: {
     lspSupervisor: Pick<LspSupervisor, 'updateRunRecords'>;
     submittedRuns: SubmittedRuns;
-    synth: Pick<Synthesizer, 'getTransportState' | 'mixerFlags' | 'mixerGates'>;
+    synth: Pick<Synthesizer, 'getTransportState' | 'mixerGates' | 'mixerSpec'>;
 }): (request: StandingRunsRequest) => StandingRun[] {
     return ({ editor }) => {
         const { lastAppliedUpdateId, lastCancelledUpdateId } =
@@ -46,7 +46,14 @@ export function createStandingRunsReader({
                 queued: held && waiting,
                 updateId,
             });
-            const flags = synth.mixerFlags(updateId) ?? {};
+            const flags = new Map(
+                synth
+                    .mixerSpec(updateId)
+                    ?.strips.map(({ key, mute, solo }) => [
+                        key,
+                        { mute, solo },
+                    ]),
+            );
             const meters = (result.appliedPatch?.vuMeters ??
                 []) as VuMeterDef[];
             return {
@@ -56,7 +63,7 @@ export function createStandingRunsReader({
                         ...result.appliedPatch,
                         vuMeters: meters.map((meter) => ({
                             ...meter,
-                            ...flags[meter.key],
+                            ...flags.get(meter.key),
                         })),
                     },
                     mixerGates: synth.mixerGates(updateId) ?? undefined,

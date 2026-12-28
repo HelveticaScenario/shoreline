@@ -25,8 +25,18 @@ function reader({ applied = 0, cancelled = 0, held = true }) {
                     lastAppliedUpdateId: applied,
                     lastCancelledUpdateId: cancelled,
                 }) as TransportSnapshot,
-            mixerFlags: () => ({ bass: { mute: false, solo: true } }),
-            mixerGates: () => ({ bass: true }),
+            mixerGates: (updateId) => ({ bass: updateId === 1 }),
+            mixerSpec: (updateId) => ({
+                strips: [
+                    {
+                        key: 'bass',
+                        kind: 'track',
+                        mute: updateId === 2,
+                        muteModuleId: '__vuMute_bass',
+                        solo: updateId === 1,
+                    },
+                ],
+            }),
         },
     });
     return { read, runs, submittedRuns, updateRunRecords };
@@ -65,12 +75,16 @@ describe('the runs a reloaded window shows', () => {
         expect(read({})).toEqual([]);
     });
 
-    it('carry the mutes and solos the engine plays them with', () => {
-        const [{ result }] = reader({ applied: 2 }).read({});
-        expect(result.appliedPatch?.vuMeters).toEqual([
+    it('each carry the mutes and solos clicked in them', () => {
+        const [playing, waiting] = reader({ applied: 1 }).read({});
+        expect(playing.result.appliedPatch?.vuMeters).toEqual([
             { ...BASS, solo: true },
         ]);
-        expect(result.mixerGates).toEqual({ bass: true });
+        expect(playing.result.mixerGates).toEqual({ bass: true });
+        expect(waiting.result.appliedPatch?.vuMeters).toEqual([
+            { ...BASS, mute: true },
+        ]);
+        expect(waiting.result.mixerGates).toEqual({ bass: false });
     });
 
     it('carry the control edits made since', () => {

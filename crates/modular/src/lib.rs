@@ -63,7 +63,7 @@ use std::{
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
+    types::{PatchMixerSpec, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
@@ -1091,18 +1091,18 @@ impl Synthesizer {
 
     /// Whether each mixer strip of update `update_id`'s patch is heard, by
     /// key, with every mute and solo click it has taken. `null` when that
-    /// patch has no mixer or has been replaced.
+    /// patch has no mixer or has been replaced, cancelled or stopped.
     #[napi]
     pub fn mixer_gates(&self, update_id: f64) -> Option<HashMap<String, bool>> {
         self.state.mixer_gates(update_id as u64)
     }
 
-    /// The mute and solo of each mixer strip of update `update_id`'s patch,
-    /// by key, with every click it has taken. `null` when that patch has no
-    /// mixer or has been replaced.
+    /// The mixer of update `update_id`'s patch, with every mute and solo
+    /// click it has taken. `null` when that patch has no mixer or has been
+    /// replaced, cancelled or stopped.
     #[napi]
-    pub fn mixer_flags(&self, update_id: f64) -> Option<HashMap<String, mixer_gates::MixerFlags>> {
-        self.state.mixer_flags(update_id as u64)
+    pub fn mixer_spec(&self, update_id: f64) -> Option<PatchMixerSpec> {
+        self.state.mixer_spec(update_id as u64)
     }
 
     #[napi]

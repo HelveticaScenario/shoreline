@@ -1,4 +1,4 @@
-import type { PatchGraph, QueuedTrigger } from '@modular/core';
+import type { PatchGraph, PatchMixerSpec, QueuedTrigger } from '@modular/core';
 import { vi } from 'vitest';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
 import type { DslExecuteRequest } from '../../shared/ipcTypes';
@@ -73,6 +73,7 @@ class FakeEngine {
     getWavCacheSnapshot = () => [];
     setWavWorkspace = () => {};
     mixerGates = () => null;
+    mixerSpec = (_updateId: number): PatchMixerSpec | null => null;
 }
 
 /** Slot runs of the workspace `/ws` against a fake engine. */

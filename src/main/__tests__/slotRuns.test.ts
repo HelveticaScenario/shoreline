@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import type { PatchMixerSpec } from '@modular/core';
+import { describe, expect, it, vi } from 'vitest';
 import { sliderText } from './playedRunsFixture';
 import { slotRunsHarness } from './slotRunsHarness';
 
@@ -60,6 +61,38 @@ describe('slot runs against the engine', () => {
             );
         },
     );
+
+    it('keeps a mute the engine made in an update it sends again', async () => {
+        const { engine, run } = slotRunsHarness();
+        await run(['bass: $saw("c2")'], 'NextBar');
+        engine.supersedePrepares = true;
+        const send = engine.updatePatch.bind(engine);
+        const mixers: (PatchMixerSpec | undefined)[] = [];
+        engine.updatePatch = (patch, trigger) => {
+            mixers.push(structuredClone(patch.mixer));
+            const waiting = engine.queued;
+            const sent = send(patch, trigger);
+            // The update held for its bar lands while the first one is sent.
+            if (waiting !== null) {
+                engine.landQueued();
+            }
+            return sent;
+        };
+        const mutedSpec = (): PatchMixerSpec => ({
+            strips: mixers[0]!.strips.map((strip) => ({
+                ...strip,
+                mute: true,
+            })),
+        });
+        engine.mixerSpec = vi.fn(mutedSpec);
+
+        await run(['bass: $saw("c3")']);
+
+        expect(engine.sent).toHaveLength(2);
+        expect(engine.mixerSpec).toHaveBeenCalledWith(engine.sent[0]);
+        expect(mixers[0]!.strips[0].mute).toBe(false);
+        expect(mixers[1]).toEqual(mutedSpec());
+    });
 
     it('plays a run that switches buffers as it was sent', async () => {
         const { engine, moveCut, played, run } = slotRunsHarness();

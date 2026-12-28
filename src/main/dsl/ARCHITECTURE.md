@@ -33,6 +33,9 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
    places and prepares again, up to a limit (`src/main/slotRunCommit.ts`).
 8. **Commit.** The prepared patch goes to the audio thread, to play at once or on
    the next bar or beat.
+   An update that lands while one is sent to play at once makes main send that one
+   again, starting from the parameters and the mixer the engine holds for it, so
+   the moves and clicks it took stay (`src/main/patchUpdateRetry.ts`).
 
 `patchRuns.ts` lets one run wait at a time. A newer run, a stop or a change of
 workspace ends the waiting one.

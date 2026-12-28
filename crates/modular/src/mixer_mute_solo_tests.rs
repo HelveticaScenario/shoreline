@@ -176,10 +176,79 @@ fn a_click_reaches_a_queued_patch_by_that_patchs_own_gates() {
     let queued = state.mixer_gates(2).unwrap();
     assert!(!queued["pad"]);
     assert!(queued["lead"]);
-    let flags = state.mixer_flags(2).unwrap();
-    assert!(flags["lead"].solo);
-    assert!(!flags["pad"].mute, "a gate another's solo shuts is no mute");
-    assert!(state.mixer_flags(3).is_none());
+    let strips = state.mixer_spec(2).unwrap().strips;
+    assert!(strips[1].solo);
+    assert!(!strips[2].mute, "a gate another's solo shuts is no mute");
+    assert!(state.mixer_spec(3).is_none());
+}
+
+/// Submit `graph` as update `update_id` for the next bar while stopped, which
+/// leaves it waiting with no patch playing.
+fn submit_from_stopped(state: &AudioState, graph: PatchGraph, update_id: u64) {
+    state.request_stop();
+    let prepared = state
+        .prepare_patch(submission(graph, update_id))
+        .map_err(|e| e.message)
+        .unwrap();
+    state
+        .commit_prepared_patch(prepared, CommitTiming::on(QueuedTrigger::NextBar))
+        .map_err(|e| e.message)
+        .unwrap();
+}
+
+#[test]
+fn a_patch_waiting_for_its_first_bar_shows_its_mixer_but_takes_no_click() {
+    let state = create_test_audio_state();
+    submit_from_stopped(
+        &state,
+        mixed(&[("bass", true, false), ("lead", false, false)]),
+        1,
+    );
+    let spec = state.mixer_spec(1).unwrap();
+    assert!(spec.strips[0].mute);
+    let gates = state.mixer_gates(1).unwrap();
+    assert_eq!(
+        gates,
+        HashMap::from([("bass".to_string(), false), ("lead".to_string(), true)])
+    );
+    assert!(
+        state
+            .edit_mixer_mute_solo("lead", Some(true), None, SR)
+            .is_err()
+    );
+    assert_eq!(state.mixer_spec(1).unwrap(), spec);
+
+    state.transport_meter.write_applied_update_id(1);
+    assert!(
+        state
+            .edit_mixer_mute_solo("lead", Some(true), None, SR)
+            .is_ok()
+    );
+    assert!(state.mixer_spec(1).unwrap().strips[1].mute);
+}
+
+#[test]
+fn a_patch_that_never_reaches_its_first_bar_shows_no_mixer() {
+    let state = create_test_audio_state();
+    submit_from_stopped(&state, mixed(&[("bass", false, false)]), 1);
+    apply(
+        &state,
+        mixed(&[("lead", false, false)]),
+        2,
+        QueuedTrigger::NextBar,
+    );
+    assert!(state.mixer_spec(1).is_none(), "replaced");
+    assert!(state.mixer_gates(1).is_none());
+    assert!(state.mixer_spec(2).is_some());
+
+    state.transport_meter.write_cancelled_update_id(2);
+    assert!(state.mixer_spec(2).is_none(), "cancelled");
+    assert!(state.mixer_gates(2).is_none());
+
+    submit_from_stopped(&state, mixed(&[("bass", false, false)]), 3);
+    assert!(state.mixer_spec(3).is_some());
+    state.request_stop();
+    assert!(state.mixer_spec(3).is_none(), "stopped");
 }
 
 #[test]
