@@ -150,3 +150,96 @@ describe.each([
         expect(sim.docText()).toBe(playing.replace('2]', '23]'));
     });
 });
+
+describe('code that someone else deleted', () => {
+    const OPTIONS = "x: $saw('c', { gate: 1, fm: 2, pw: 3 })\n";
+    const playsOf = (who: string) => sim.preview(who).source;
+
+    it('stays deleted when a performer undoes an edit of their own', async () => {
+        await begin(OPTIONS);
+        all([['ben', 'fm: |2|', '7'], ['ann', '|, pw: 3|', ''], BEN_UNDOES]);
+        expect(sim.docText()).toBe(OPTIONS.replace(', pw: 3', ''));
+        expect(sim.claimOwners()).toEqual({ 'track:x::saw.pw': 'ann' });
+        expect(playsOf('ben')).toBe(OPTIONS);
+    });
+
+    it('stays deleted when a performer undoes what they had changed in it', async () => {
+        await begin(OPTIONS);
+        all([['ben', 'pw: |3|', '7'], ['ann', '|, pw: 7|', ''], BEN_UNDOES]);
+        expect(sim.docText()).toBe(OPTIONS.replace(', pw: 3', ''));
+        expect(sim.claimOwners()).toEqual({ 'track:x::saw.pw': 'ann' });
+    });
+
+    it('is nobody’s edit once a performer types it as it plays', async () => {
+        await begin(OPTIONS);
+        all([
+            ['ann', '|, pw: 3|', ''],
+            ['ben', 'fm: 2||', ', pw: 3'],
+        ]);
+        expect(sim.claimOwners()).toEqual({});
+        expect(playsOf('ann')).toBe(OPTIONS);
+    });
+
+    it('is of whoever types it again, if it was not playing', async () => {
+        await begin(OPTIONS);
+        all([
+            ['ann', 'pw: 3||', ', sync: 4'],
+            ['ann', '|, sync: 4|', ''],
+            ['ben', 'pw: 3||', ', sync: 4'],
+        ]);
+        expect(sim.claimOwners()).toEqual({ 'track:x::saw.sync': 'ben' });
+        expect(playsOf('ann')).toBe(OPTIONS);
+    });
+
+    describe('after a performer cut it and pasted it elsewhere', () => {
+        /** Ben moves `pw` to the front, cut and pasted in as many steps to undo. */
+        const move = (code: string, steps: 1 | 2) => {
+            all([['ben', `|, ${code}|`, '']], false);
+            if (steps === 2) {
+                pause('ben');
+            }
+            all([['ben', '{ ||gate', `${code}, `]], false);
+        };
+
+        it('comes back as nobody’s edit when they undo the cut', async () => {
+            await begin(OPTIONS);
+            move('pw: 3', 2);
+            all([['ann', '|pw: 3, |', ''], BEN_UNDOES, BEN_UNDOES], false);
+            expect(sim.docText()).toBe(OPTIONS);
+            expect(sim.claimOwners()).toEqual({});
+            expect(playsOf('ann')).toBe(OPTIONS);
+        });
+
+        it('stays deleted beside it when they undo both', async () => {
+            await begin(OPTIONS);
+            move('pw: 3', 2);
+            all([['ann', '|gate: 1, |', ''], BEN_UNDOES, BEN_UNDOES], false);
+            const left = OPTIONS.replace('gate: 1, ', '');
+            expect(sim.docText()).toBe(left);
+            expect(sim.claimOwners()).toEqual({ 'track:x::saw.gate': 'ann' });
+            expect(playsOf('ann')).toBe(left);
+            expect(playsOf('ben')).toBe(OPTIONS);
+        });
+
+        it('stays deleted when both are one step', async () => {
+            await begin(OPTIONS);
+            move('pw: 3', 1);
+            all([['ann', '|pw: 3, |', ''], BEN_UNDOES], false);
+            expect(sim.docText()).toBe(OPTIONS.replace(', pw: 3', ''));
+            expect(sim.claimOwners()).toEqual({ 'track:x::saw.pw': 'ann' });
+        });
+
+        it('comes back as theirs, if whoever deleted it had changed it before', async () => {
+            await begin(OPTIONS);
+            all([['ann', 'pw: |3|', '7']]);
+            pause('ann');
+            move('pw: 7', 2);
+            all([['ann', '|pw: 7, |', ''], BEN_UNDOES, BEN_UNDOES], false);
+            const changed = OPTIONS.replace('pw: 3', 'pw: 7');
+            expect(sim.docText()).toBe(changed);
+            expect(sim.claimOwners()).toEqual({ 'track:x::saw.pw': 'ben' });
+            expect(playsOf('ann')).toBe(OPTIONS.replace(', pw: 3', ''));
+            expect(playsOf('ben')).toBe(changed);
+        });
+    });
+});

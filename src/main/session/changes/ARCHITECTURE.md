@@ -221,8 +221,12 @@ What reads the language:
   that they opened (`settleBeside` in `settle.ts`).
 - **What order options are in.** A module or a method plays the same whatever that
   is, so moving one among them is nobody's edit: it moves in what plays too
-  (rule 12), and undoing that puts what plays back in the order it was in, unless
-  someone deleted one of the options since: that stays their edit.
+  (rule 12), and undoing that puts what plays back in the order it was in. Another
+  option that someone deleted since stays deleted, as their edit. If they deleted
+  the one that moved, undoing the cut puts it back: as nobody's edit if it reads as
+  it plays, or as an edit of whoever undoes if someone had changed it, and then it
+  stays deleted for whoever deleted it. If the cut and the paste are undone at once,
+  it stays deleted.
   What someone else changed in it or added stays theirs, and so does an option
   that they wrote where others come back by an undo. With more than eight people's
   changes in one option, it is an edit. It is an edit in a list, though
