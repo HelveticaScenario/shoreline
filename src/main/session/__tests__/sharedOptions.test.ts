@@ -117,6 +117,43 @@ const EITHER_FIRST: readonly Case[] = [
         playing: "x: $saw('c', { gate: 1, pw: 1 })",
         what: 'an option added where one was that has moved and is deleted',
     },
+    {
+        bob: "x: $saw('c', { pw: $sine('c', { fm: 7 }), gate: 1 })",
+        both: "x: $saw('c', { pw: $sine('c', { fm: 7 }), gate: 1 })",
+        edits: [
+            ['bob', 'fm: |2|', '7'],
+            ['fred', "|, pw: $sine('c', { fm: 7 })|", ''],
+            ['fred', '{ ||gate', "pw: $sine('c', { fm: 7 }), "],
+        ],
+        fred: "x: $saw('c', { pw: $sine('c', { fm: 2 }), gate: 1 })",
+        playing: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
+        what: 'an edit inside an option that moves',
+    },
+    {
+        bob: "x: $saw('c', { fm: 3, pw: $sine('c', { fm: 7 }), gate: 1 })",
+        both: "x: $saw('c', { fm: 3, pw: $sine('c', { fm: 7 }), gate: 1 })",
+        edits: [
+            ['bob', 'fm: |2|', '7'],
+            ['bob', '{ ||gate', 'fm: 3, '],
+            ['fred', "|, pw: $sine('c', { fm: 7 })|", ''],
+            ['fred', '||gate', "pw: $sine('c', { fm: 7 }), "],
+        ],
+        fred: "x: $saw('c', { pw: $sine('c', { fm: 2 }), gate: 1 })",
+        playing: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
+        what: 'an edit inside, as a new one is named',
+    },
+    {
+        bob: "x: $saw('c', { pw: $sine('c', { fm: 2, sync: 3 }), gate: 1 })",
+        both: "x: $saw('c', { pw: $sine('c', { fm: 2, sync: 3 }), gate: 1 })",
+        edits: [
+            ['bob', 'fm: 2||', ', sync: 3'],
+            ['fred', "|, pw: $sine('c', { fm: 2, sync: 3 })|", ''],
+            ['fred', '{ ||gate', "pw: $sine('c', { fm: 2, sync: 3 }), "],
+        ],
+        fred: "x: $saw('c', { pw: $sine('c', { fm: 2 }), gate: 1 })",
+        playing: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
+        what: 'a new option inside one that moves',
+    },
 ];
 
 /** Code by what it says: its commas, but for one at the end, and no space. */

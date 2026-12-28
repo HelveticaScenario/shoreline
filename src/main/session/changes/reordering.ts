@@ -19,7 +19,7 @@ import {
 import { type Patch, readPatch } from './patches';
 import { commasFor } from './commas';
 import { withMoves } from './moving';
-import { type Place, placesOf } from './places';
+import { placesOf } from './places';
 import { settle } from './settle';
 import { withShared } from './sharing';
 
@@ -62,7 +62,7 @@ export function reordered(
     };
     const places = placesOf(state.changes);
     for (const seen of around(textOf(state), written.start)) {
-        const { start: at } = seen;
+        const at = seen.start;
         const prior = places.findLast((place) => place.start <= at);
         if (prior && at < prior.end) {
             continue;
@@ -108,16 +108,16 @@ type OptionsAt = (source: string, at?: number) => Options | undefined;
 
 interface Move {
     readonly before: State;
-    readonly state: State;
     /** The options in the text that everyone sees. */
     readonly seen: Options;
+    readonly state: State;
     readonly paramResolver: FacetParamResolver;
     /** The edit, in the text of `before`. */
     readonly written: Written;
 }
 
 function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
-    const { before, paramResolver, written } = made;
+    const { before, paramResolver, seen, written } = made;
     const { author } = written;
     const { playing } = made.state;
     const was = optionsIn(playing);
@@ -127,29 +127,31 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     const olds = entriesByName(was);
     const isIn = ({ from, to }: Change) => was.start < from && to < was.end;
     const goneIn = ({ from, to }: Change) => codeIn(playing.slice(from, to));
-    // Whether a change only adds code, and none of it in an entry that plays.
-    const isBeside = (change: Change) =>
-        isIn(change) &&
-        goneIn(change) === 0 &&
-        ![...olds.values()].some(
-            ({ end, start }) => start < change.from && change.from < end,
-        );
-    // An entry with a new name is one that was added, with all the code in it.
-    const names = entriesByName(made.seen);
-    const added = [...names].flatMap(([name, entry]) =>
-        olds.has(name) ? [] : [entry],
-    );
-    const isAdded = ({ change, start }: Place) => {
-        const at = start + leadIn(change.text);
-        return (
-            isBeside(change) &&
-            codeIn(change.text) > 0 &&
-            added.some((entry) => entry.start <= at && at < entry.end)
-        );
+    // An entry with a new name is one that was added, unless it is in another.
+    const isNew = (change: Change) => {
+        const name = goneIn(change) === 0 ? nameIn(change.text) : null;
+        return isIn(change) && name !== null && !olds.has(name);
     };
-    const state = withTheirs(made, added, isBeside, optionsIn);
+    const addedIn = ({ changes }: State) =>
+        new Set(
+            placesOf(changes)
+                .filter(
+                    ({ change, start }) =>
+                        isNew(change) && !isInEntry(seen, start),
+                )
+                .map(({ change }) => change),
+        );
+    const othersNew = [...before.taken, ...before.changes].filter(
+        (change) =>
+            change.owner !== author &&
+            isNew(change) &&
+            !isInEntry(was, change.from),
+    );
+    const state = withTheirs(made, addedIn(made.state), othersNew, optionsIn);
     const other = state === made.state ? null : state;
+    const added = addedIn(state);
     // What someone else deleted at the end of an entry moves along with it.
+    const names = entriesByName(seen);
     const gone = [...olds].flatMap(([name, entry]) =>
         names.has(name) && isAllGone(state, entry) ? [entry] : [],
     );
@@ -157,13 +159,13 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
         text === '' &&
         gone.some(({ end, start }) => start <= from && to <= end);
     const own = new Set(
-        placesOf(state.changes).flatMap((place) => {
-            const { change } = place;
-            const isOwn = change.owner === author && isIn(change);
-            return (isOwn && !isAdded(place)) || isAlong(change)
-                ? [change]
-                : [];
-        }),
+        state.changes.filter(
+            (change) =>
+                (change.owner === author &&
+                    isIn(change) &&
+                    !added.has(change)) ||
+                isAlong(change),
+        ),
     );
     if (![...own].some((change) => codeIn(change.text) + goneIn(change) > 0)) {
         return other;
@@ -205,7 +207,7 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
             return entry && codeAt(theirs, entry.value) === value;
         })?.owner ??
         ownerIn(made, optionsIn, name, (each) => each.value, value);
-    const last = optionsIn(textOf(before), made.seen.start);
+    const last = optionsIn(textOf(before), seen.start);
     const lasts = last && entriesByName(last);
     // They took it out, now or before, and it is there.
     const isPutBack = [...olds].some(
@@ -242,6 +244,10 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
 
 const isNone = () => false;
 
+/** Whether `at` is past the start of an entry, and before its end. */
+const isInEntry = (options: Options, at: number): boolean =>
+    options.properties.some(({ end, start }) => start < at && at < end);
+
 const isWithin = (one: SourceSpan | undefined, other: SourceSpan) =>
     one !== undefined && other.start <= one.start && one.end <= other.end;
 
@@ -250,9 +256,6 @@ const codeAt = (source: string, { end, start }: SourceSpan) =>
 
 /** An entry without the commas and the space around it. */
 const entryIn = (text: string) => text.replace(/^[\s,]+|[\s,]+$/g, '');
-
-/** How much space and how many commas a text starts with. */
-const leadIn = (text: string): number => /^[\s,]*/.exec(text)![0].length;
 
 const nameIn = (text: string): string | null =>
     /^(['"]?)([\w$]+)\1\s*:/.exec(entryIn(text))?.[2] ?? null;
@@ -278,37 +281,29 @@ function ownerIn(
 }
 
 /**
- * The state of a move, with each entry of `added` that its author put in as
- * someone else had added it held by whoever that was.
+ * The state of a move, with each entry in `added` that its author put in as
+ * someone else had added it, in `theirs`, held by whoever that was.
  */
 function withTheirs(
     made: Move,
-    added: readonly Property[],
-    isBeside: (change: Change) => boolean,
+    added: ReadonlySet<Change>,
+    theirs: readonly Change[],
     optionsIn: OptionsAt,
 ): State {
     const {
-        before,
         state,
         written: { author },
     } = made;
-    const isStill = (change: Change) => has(state.changes, change);
-    const theirs = [...before.taken, ...before.changes].filter(
-        (change) =>
-            change.owner !== author && isBeside(change) && !isStill(change),
-    );
-    const starts = new Set(added.map(({ start }) => start));
-    return placesOf(state.changes).reduce((next, { change, start }, i) => {
+    const lost = theirs.filter((change) => !has(state.changes, change));
+    return state.changes.reduce((next, change, i) => {
         const { from, owner, text, to } = change;
-        const name = nameIn(text);
-        const isEntry = isBeside(change) && starts.has(start + leadIn(text));
-        if (owner !== author || name === null || !isEntry) {
+        if (owner !== author || !added.has(change)) {
             return next;
         }
         const entry = entryIn(text);
         const holder =
-            ownerIn(made, optionsIn, name, (each) => each, entry) ??
-            theirs.findLast((each) => entryIn(each.text) === entry)?.owner;
+            ownerIn(made, optionsIn, nameIn(text)!, (each) => each, entry) ??
+            lost.findLast((each) => entryIn(each.text) === entry)?.owner;
         if (!holder || holder === author) {
             return next;
         }

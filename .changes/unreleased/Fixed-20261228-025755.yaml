@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'In a session, moving an option leaves what others changed in it theirs, however many edits its value has, such as two in `pw: $sine(''c'', { fm: 2 }).lpf(3)`. Their updates play those edits, and yours does not.'
-time: 2026-12-28T02:57:55.240827323Z
