@@ -2,17 +2,15 @@ import { useEffect, useState } from 'react';
 
 /**
  * A panel size in pixels, remembered in localStorage across launches. `null`
- * means the stylesheet's default size; `clamp` fits a stored size to the
- * current layout when it is read back.
+ * means the panel's default size.
  */
 export function useStoredSize(
     storageKey: string,
-    clamp: (size: number) => number,
 ): [number | null, (size: number | null) => void] {
     const [size, setSize] = useState<number | null>(() => {
         try {
             const stored = Number(window.localStorage.getItem(storageKey));
-            if (stored > 0) return clamp(stored);
+            if (stored > 0) return stored;
         } catch {}
         return null;
     });

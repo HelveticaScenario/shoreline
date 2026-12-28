@@ -47,11 +47,12 @@
 
 /* The editor with the bottom panel beneath it; the sidebar stands beside both. */
 .app-workspace {
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.app-workspace-editor {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-width: 0;
-    border-bottom: 1px solid var(--border-subtle);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

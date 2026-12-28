@@ -1,62 +1,102 @@
-/* A sash covers its panel's editor-facing border and reaches inward, leaving
-   the editor's scrollbar alone. Each panel places it on its own edge. */
+/* A sash is the 1px border between two panels. Its grab strip reaches into
+   the panel it sizes, `into-previous` or `into-next`, leaving the editor's
+   scrollbar alone. */
 .app-sash {
-    position: absolute;
+    position: relative;
     z-index: var(--z-sash);
-    touch-action: none;
 }
 
-.app-sash.x {
-    top: 0;
-    bottom: 0;
+.app-sash[aria-orientation='vertical'] {
     width: 5px;
     cursor: col-resize;
 }
 
-.app-sash.y {
-    left: 0;
-    right: 0;
+.app-sash[aria-orientation='horizontal'] {
     height: 5px;
     cursor: row-resize;
 }
 
+/* Held while the pointer outruns the sash during a drag. */
+body:has(.app-sash[data-separator='active'][aria-orientation='vertical']) * {
+    cursor: col-resize !important;
+}
+
+body:has(.app-sash[data-separator='active'][aria-orientation='horizontal']) * {
+    cursor: row-resize !important;
+}
+
+.app-sash.into-previous[aria-orientation='vertical'] {
+    margin-left: -4px;
+}
+
+.app-sash.into-next[aria-orientation='vertical'] {
+    margin-right: -4px;
+}
+
+.app-sash.into-next[aria-orientation='horizontal'] {
+    margin-bottom: -4px;
+}
+
+.app-sash::before,
 .app-sash::after {
     content: '';
     position: absolute;
+}
+
+.app-sash::before {
+    background: var(--border-subtle);
+}
+
+.app-sash::after {
     background: transparent;
     transition: background-color var(--transition-fast);
 }
 
-.app-sash.x::after {
+.app-sash[aria-orientation='vertical']::before,
+.app-sash[aria-orientation='vertical']::after {
     top: 0;
     bottom: 0;
+}
+
+.app-sash[aria-orientation='horizontal']::before,
+.app-sash[aria-orientation='horizontal']::after {
     left: 0;
+    right: 0;
+    top: 0;
+}
+
+.app-sash.into-previous::before,
+.app-sash.into-previous::after {
+    right: 0;
+}
+
+.app-sash.into-next::before,
+.app-sash.into-next::after {
+    left: 0;
+}
+
+.app-sash[aria-orientation='vertical']::before {
+    width: 1px;
+}
+
+.app-sash[aria-orientation='horizontal']::before {
+    height: 1px;
+}
+
+.app-sash[aria-orientation='vertical']::after {
     width: 2px;
 }
 
-.app-sash.y::after {
-    top: 0;
-    left: 0;
-    right: 0;
+.app-sash[aria-orientation='horizontal']::after {
     height: 2px;
 }
 
-.app-sash:hover::after {
+.app-sash[data-separator='hover']::after {
     transition-delay: 0.3s;
     background: var(--accent-primary);
 }
 
-.app-sash.active::after {
+.app-sash[data-separator='active']::after {
     transition-delay: 0s;
     background: var(--accent-primary);
-}
-
-body.app-sash-resizing-x {
-    cursor: col-resize;
-    user-select: none;
-}
-
-body.app-sash-resizing-y {
-    cursor: row-resize;
-    user-select: none;
 }

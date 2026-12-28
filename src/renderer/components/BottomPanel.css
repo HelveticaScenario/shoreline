@@ -1,18 +1,20 @@
+.app-bottom-panel-frame {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* Positioned so the focus ring of its topmost controls draws over the editor. */
 .app-bottom-panel {
     position: relative;
     display: flex;
     flex-direction: column;
-    flex-shrink: 0;
-    min-height: 84px;
+    flex: 1;
+    min-height: 0;
     background: var(--bg-secondary);
-    border-top: 1px solid var(--border-subtle);
     font-size: var(--text-base);
 }
 
 .app-bottom-panel[hidden] {
     display: none;
-}
-
-.app-bottom-panel-sash {
-    top: -1px;
 }

@@ -1,10 +1,22 @@
-import React, { memo, useCallback, useLayoutEffect, useRef } from 'react';
+import React, {
+    memo,
+    useCallback,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 import { measureElement, useVirtualizer } from '@tanstack/react-virtual';
 import referenceCategories from '@modular/core/referenceCategories.json';
-import { ReferenceCard } from './ReferenceCard';
-import { Sash } from './Sash';
-import { TextInput } from './ui';
+import {
+    Group,
+    Panel,
+    type PanelImperativeHandle,
+} from 'react-resizable-panels';
+import { usePanelSize } from '../hooks/usePanelSize';
 import { useStoredSize } from '../hooks/useStoredSize';
+import { ReferenceCard } from './ReferenceCard';
+import { Sash, SASH_GROUP_PROPS } from './Sash';
+import { TextInput } from './ui';
 import type { DslTypeName } from '../../shared/dsl/typeDocs';
 import type { ReferenceEntry } from '../../shared/dsl/referenceDocs';
 import { allExamples } from '../../shared/dsl/referenceDocs';
@@ -13,18 +25,11 @@ const CARD_GAP_PX = 15;
 const ESTIMATED_CARD_HEIGHT_PX = 320;
 
 const INDEX_ID = 'docs-reference-index';
-const INDEX_WIDTH_STORAGE_KEY = 'modular_docs_index_width';
+const WIDTH_STORAGE_KEY = 'modular_docs_index_width';
+const INDEX_DEFAULT_WIDTH = 216;
 const INDEX_MIN_WIDTH = 120;
 /** Room kept for the cards when the index grows. */
 const CARDS_MIN_WIDTH = 240;
-
-function indexMaxWidth(): number {
-    const reference = document.getElementById(INDEX_ID)?.parentElement;
-    const width = reference?.getBoundingClientRect().width ?? 0;
-    return Math.max(INDEX_MIN_WIDTH, width - CARDS_MIN_WIDTH);
-}
-
-const clampIndexWidth = (width: number) => Math.max(width, INDEX_MIN_WIDTH);
 
 interface ReferenceBrowserProps {
     /** Already sorted in display order. */
@@ -72,10 +77,28 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
     onCategoryChange,
     onTypeClick,
 }) => {
-    const [indexWidth, setIndexWidth] = useStoredSize(
-        INDEX_WIDTH_STORAGE_KEY,
-        clampIndexWidth,
-    );
+    const [indexWidth, setIndexWidth] = useStoredSize(WIDTH_STORAGE_KEY);
+    const [stacked, setStacked] = useState(false);
+    const { groupRef, panelRef, onLayoutChanged } = usePanelSize({
+        size: indexWidth ?? INDEX_DEFAULT_WIDTH,
+        onSizeChange: setIndexWidth,
+        layoutKey: stacked ? 'stacked' : 'beside',
+    });
+
+    // Side by side only where both have room; the stylesheet places the index
+    // above the cards at the same width, with no divider to drag.
+    useLayoutEffect(() => {
+        const group = groupRef.current;
+        if (!group) return;
+        const observer = new ResizeObserver(([entry]) => {
+            const { width } = entry.contentRect;
+            // Hidden docs have no width, and keep their layout.
+            if (width > 0)
+                setStacked(width < INDEX_MIN_WIDTH + CARDS_MIN_WIDTH);
+        });
+        observer.observe(group);
+        return () => observer.disconnect();
+    }, [groupRef]);
 
     const used = new Set(entries.flatMap((e) => e.docs.categories));
     const categories = referenceCategories.filter((c) => used.has(c.name));
@@ -97,7 +120,14 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
     );
 
     return (
-        <div className="reference-browser">
+        <Group
+            className="reference-browser"
+            orientation="horizontal"
+            {...SASH_GROUP_PROPS}
+            elementRef={groupRef}
+            onLayoutChanged={onLayoutChanged}
+            disabled={stacked}
+        >
             <ReferenceIndex
                 noun={noun}
                 entries={filteredEntries}
@@ -106,10 +136,21 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
                 searchQuery={searchQuery}
                 onSearchQueryChange={onSearchQueryChange}
                 category={category}
-                width={indexWidth}
-                onWidthChange={setIndexWidth}
+                panelRef={panelRef}
             />
-            <div className="reference-browser-main">
+            {!stacked && (
+                <Sash
+                    label={`Resize ${noun} index`}
+                    into="previous"
+                    onReset={() => setIndexWidth(null)}
+                />
+            )}
+            <Panel
+                style={{ overflow: 'hidden' }}
+                id="docs-reference-cards"
+                className="reference-browser-main"
+                minSize={CARDS_MIN_WIDTH}
+            >
                 {categories.length > 0 && (
                     <ReferenceCategories
                         categories={categories}
@@ -126,8 +167,8 @@ export const ReferenceBrowser: React.FC<ReferenceBrowserProps> = ({
                     )}
                     {list}
                 </div>
-            </div>
-        </div>
+            </Panel>
+        </Group>
     );
 };
 
@@ -140,8 +181,7 @@ interface ReferenceIndexProps {
     searchQuery: string;
     onSearchQueryChange: (query: string) => void;
     category: string | null;
-    width: number | null;
-    onWidthChange: (width: number | null) => void;
+    panelRef: React.RefObject<PanelImperativeHandle | null>;
 }
 
 /**
@@ -157,8 +197,7 @@ const ReferenceIndex = memo(function ReferenceIndex({
     searchQuery,
     onSearchQueryChange,
     category,
-    width,
-    onWidthChange,
+    panelRef,
 }: ReferenceIndexProps) {
     const listRef = useRef<HTMLUListElement>(null);
 
@@ -189,24 +228,14 @@ const ReferenceIndex = memo(function ReferenceIndex({
     }, [topName, entries]);
 
     return (
-        <div
+        <Panel
+            style={{ overflow: 'hidden' }}
             id={INDEX_ID}
             className="reference-index"
-            style={{
-                width: width ?? undefined,
-                maxWidth: `calc(100% - ${CARDS_MIN_WIDTH}px)`,
-            }}
+            panelRef={panelRef}
+            minSize={INDEX_MIN_WIDTH}
+            groupResizeBehavior="preserve-pixel-size"
         >
-            <Sash
-                panelId={INDEX_ID}
-                axis="x"
-                grow={1}
-                min={INDEX_MIN_WIDTH}
-                max={indexMaxWidth}
-                label={`Resize ${noun} index`}
-                className="reference-index-sash"
-                onSizeChange={onWidthChange}
-            />
             <TextInput
                 type="text"
                 placeholder={`Search ${noun}...`}
@@ -232,7 +261,7 @@ const ReferenceIndex = memo(function ReferenceIndex({
                     </li>
                 ))}
             </ul>
-        </div>
+        </Panel>
     );
 });
 

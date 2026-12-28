@@ -473,59 +473,6 @@ function App() {
             />
 
             <main className="app-main">
-                <div className="app-workspace">
-                    {!workspace.root ? (
-                        <div className="empty-state">
-                            <Button
-                                variant="primary-soft"
-                                onClick={() => void switchWorkspace()}
-                            >
-                                Open Folder
-                            </Button>
-                        </div>
-                    ) : (
-                        <div className="editor-panel">
-                            <VideoBackdrop
-                                codeBackdropOpacity={codeBackdropOpacity}
-                                performanceScale={performanceScale}
-                            />
-                            <PatchEditor
-                                value={patchCode}
-                                runningBufferId={patch.runningBufferId}
-                                currentFile={activeBufferId}
-                                viewStates={files.viewStates}
-                                openFiles={buffers.map(getBufferId)}
-                                onChange={handleEditorChange}
-                                onEditorChange={setEditorInstance}
-                                scopeViews={patchUi.scopeViews}
-                                scopeDecorations={patchUi.scopeDecorations}
-                                videoPreviewDecorations={
-                                    patchUi.videoPreviews.decorations
-                                }
-                                videoPreviewZones={patchUi.videoPreviews.zones}
-                                onRegisterScopeCanvas={scopeCanvases.register}
-                                onUnregisterScopeCanvas={
-                                    scopeCanvases.unregister
-                                }
-                                onRemoteBufferContent={files.applyRemoteContent}
-                            />
-                            <PerformancePreview />
-                            <HistoryPreview
-                                liveEditor={editorInstance}
-                                shared={session.snapshot.peers.some(
-                                    ({ id }) => id !== session.snapshot.selfId,
-                                )}
-                                guest={isGuest}
-                            />
-                        </div>
-                    )}
-                    <BottomPanel
-                        state={bottomPanel}
-                        mixer={
-                            <VuMeterPanel mixer={mixer} onJump={jumpToTrack} />
-                        }
-                    />
-                </div>
                 <Sidebar
                     docs={bottomPanel.docs}
                     config={config}
@@ -596,7 +543,67 @@ function App() {
                             onJump={controlActions.jumpTo}
                         />
                     }
-                />
+                >
+                    <BottomPanel
+                        state={bottomPanel}
+                        mixer={
+                            <VuMeterPanel mixer={mixer} onJump={jumpToTrack} />
+                        }
+                    >
+                        {!workspace.root ? (
+                            <div className="empty-state">
+                                <Button
+                                    variant="primary-soft"
+                                    onClick={() => void switchWorkspace()}
+                                >
+                                    Open Folder
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="editor-panel">
+                                <VideoBackdrop
+                                    codeBackdropOpacity={codeBackdropOpacity}
+                                    performanceScale={performanceScale}
+                                />
+                                <PatchEditor
+                                    value={patchCode}
+                                    runningBufferId={patch.runningBufferId}
+                                    currentFile={activeBufferId}
+                                    viewStates={files.viewStates}
+                                    openFiles={buffers.map(getBufferId)}
+                                    onChange={handleEditorChange}
+                                    onEditorChange={setEditorInstance}
+                                    scopeViews={patchUi.scopeViews}
+                                    scopeDecorations={patchUi.scopeDecorations}
+                                    videoPreviewDecorations={
+                                        patchUi.videoPreviews.decorations
+                                    }
+                                    videoPreviewZones={
+                                        patchUi.videoPreviews.zones
+                                    }
+                                    onRegisterScopeCanvas={
+                                        scopeCanvases.register
+                                    }
+                                    onUnregisterScopeCanvas={
+                                        scopeCanvases.unregister
+                                    }
+                                    onRemoteBufferContent={
+                                        files.applyRemoteContent
+                                    }
+                                />
+                                <PerformancePreview />
+                                <HistoryPreview
+                                    liveEditor={editorInstance}
+                                    shared={session.snapshot.peers.some(
+                                        ({ id }) =>
+                                            id !== session.snapshot.selfId,
+                                    )}
+                                    guest={isGuest}
+                                />
+                            </div>
+                        )}
+                    </BottomPanel>
+                </Sidebar>
             </main>
             <BottomBar
                 tab={bottomPanel.tab}

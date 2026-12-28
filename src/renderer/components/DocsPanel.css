@@ -304,41 +304,29 @@
 .docs-panel .reference-index {
     display: flex;
     flex-direction: column;
-    position: relative;
-    flex: 0 0 auto;
-    width: 216px;
-    min-width: 120px;
     gap: var(--space-2);
     padding: var(--space-2-5);
-    border-right: 1px solid var(--border-subtle);
-}
-
-.docs-panel .reference-index-sash {
-    right: -1px;
-}
-
-.docs-panel .reference-index-sash::after {
-    left: auto;
-    right: 0;
 }
 
 /* Narrower than the index's minimum plus the cards' minimum (INDEX_MIN_WIDTH +
    CARDS_MIN_WIDTH in ReferenceBrowser.tsx), the index sits above the cards.
-   `!important` overrides the width the sash stores inline. */
+   `!important` overrides the panel layout's inline styles. */
 @container (max-width: 359px) {
     .docs-panel .reference-browser {
-        flex-direction: column;
+        flex-direction: column !important;
     }
 
-    .docs-panel .reference-index {
-        width: auto !important;
-        max-width: none !important;
-        max-height: 30%;
-        border-right: none;
-        border-bottom: 1px solid var(--border-subtle);
+    .docs-panel .reference-browser > [data-panel]:has(.reference-index) {
+        flex: 0 1 auto !important;
+        max-height: 30% !important;
+        border-bottom: 1px solid var(--border-subtle) !important;
     }
 
-    .docs-panel .reference-index-sash {
+    .docs-panel .reference-browser > [data-panel]:has(.reference-browser-main) {
+        flex: 1 !important;
+    }
+
+    .docs-panel .reference-browser > .app-sash {
         display: none;
     }
 }

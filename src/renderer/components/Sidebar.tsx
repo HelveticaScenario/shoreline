@@ -9,20 +9,16 @@ import {
     Users,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
+import { Group, Panel } from 'react-resizable-panels';
 import type { AppConfig } from '../../shared/ipcTypes';
 import { registerCommand, unregisterCommand } from '../keybindings/commands';
 import { DocsPanel } from './DocsPanel';
 import type { DocsState } from '../hooks/useBottomPanel';
-import { Sash } from './Sash';
+import { usePanelSize } from '../hooks/usePanelSize';
+import { useStoredSize } from '../hooks/useStoredSize';
+import { Sash, SASH_GROUP_PROPS } from './Sash';
 import { SettingsPanel } from './SettingsPanel';
-import {
-    SIDEBAR_MIN_WIDTH,
-    sidebarMaxWidth,
-    sidebarPanelStyle,
-    useSidebarOpen,
-    useSidebarSide,
-    useSidebarWidth,
-} from './sidebarLayout';
+import { useSidebarOpen, useSidebarSide } from './sidebarLayout';
 import './Sidebar.css';
 
 export type SidebarTab =
@@ -35,6 +31,11 @@ export type SidebarTab =
     | 'settings';
 
 const OPEN_SETTINGS_COMMAND = 'shoreline.openSettings';
+const WIDTH_STORAGE_KEY = 'modular_sidebar_width';
+const SIDEBAR_DEFAULT_WIDTH = 280;
+const SIDEBAR_MIN_WIDTH = 160;
+/** Room kept for the editor column when the sidebar grows. */
+const WORKSPACE_MIN_WIDTH = 235;
 
 const TABS: { id: SidebarTab; label: string; icon: LucideIcon }[] = [
     { id: 'explorer', label: 'Explorer', icon: Files },
@@ -47,6 +48,8 @@ const TABS: { id: SidebarTab; label: string; icon: LucideIcon }[] = [
 ];
 
 interface SidebarProps {
+    /** The editor column the sidebar stands beside. */
+    children: ReactNode;
     explorerContent: ReactNode;
     /** Mounted only while shown, so it reads nothing while hidden. */
     historyContent: ReactNode;
@@ -66,7 +69,12 @@ interface SidebarProps {
     configLoaded: boolean;
 }
 
+/**
+ * The editor column beside a resizable sidebar panel, with the activity bar
+ * on the window's outer edge.
+ */
 export function Sidebar({
+    children,
     explorerContent,
     historyContent,
     controlContent,
@@ -92,8 +100,14 @@ export function Sidebar({
     const activeTab =
         selectedTab === 'docs' && !docsHere ? 'explorer' : selectedTab;
     const activeLabel = TABS.find(({ id }) => id === activeTab)?.label;
-    const [width, setWidth] = useSidebarWidth();
     const side = useSidebarSide(config.sidebarSide, configLoaded);
+    const [width, setWidth] = useStoredSize(WIDTH_STORAGE_KEY);
+    const { groupRef, panelRef, onLayoutChanged } = usePanelSize({
+        size: width ?? SIDEBAR_DEFAULT_WIDTH,
+        open,
+        onSizeChange: setWidth,
+        layoutKey: side,
+    });
 
     useEffect(() => {
         registerCommand(
@@ -118,62 +132,90 @@ export function Sidebar({
     };
 
     return (
-        <div className={`app-sidebar ${side} ${open ? '' : 'collapsed'}`}>
-            {open && (
-                <Sash
-                    panelId="app-sidebar-panel"
-                    axis="x"
-                    grow={side === 'right' ? -1 : 1}
-                    min={SIDEBAR_MIN_WIDTH}
-                    max={sidebarMaxWidth}
-                    label="Resize sidebar"
-                    className="app-sidebar-sash"
-                    onSizeChange={setWidth}
-                />
-            )}
-            {/* Stays mounted while closed so panels keep their state. */}
-            <section
-                id="app-sidebar-panel"
-                className="app-sidebar-panel"
-                aria-labelledby="app-sidebar-title"
-                style={sidebarPanelStyle(width)}
-                hidden={!open}
+        <div className={`app-sidebar ${side}`}>
+            <Group
+                // A new id makes the group read its panels' places again, which
+                // the stylesheet swaps with the side.
+                id={`app-sidebar-group-${side}`}
+                className="app-sidebar-group"
+                orientation="horizontal"
+                {...SASH_GROUP_PROPS}
+                elementRef={groupRef}
+                onLayoutChanged={onLayoutChanged}
+                // The edge of a closed panel is no divider.
+                disabled={!open}
             >
-                <h2 id="app-sidebar-title" className="app-sidebar-title">
-                    {activeLabel}
-                </h2>
-                <div className="app-sidebar-content">
-                    {activeTab !== 'docs' &&
-                        activeTab !== 'history' &&
-                        activeTab !== 'settings' &&
-                        activeTab !== 'session' &&
-                        {
-                            control: controlContent,
-                            explorer: explorerContent,
-                            perform: performContent,
-                        }[activeTab]}
-                    {shownTab === 'history' && historyContent}
-                    {/* Stays mounted so pending connection state and form inputs survive tab switches. */}
-                    <div
-                        className="app-sidebar-pane"
-                        hidden={shownTab !== 'session'}
-                    >
-                        {sessionContent}
-                    </div>
-                    {/* Stays mounted so its page, search and expanded types survive tab switches. */}
-                    {docsHere && (
-                        <DocsPanel
-                            target={docs.target}
-                            hidden={shownTab !== 'docs'}
-                        />
-                    )}
-                    <SettingsPanel
-                        hidden={shownTab !== 'settings'}
-                        config={config}
-                        onConfigChange={onConfigChange}
+                <Panel
+                    style={{ overflow: 'hidden' }}
+                    id="workspace"
+                    minSize={WORKSPACE_MIN_WIDTH}
+                >
+                    {children}
+                </Panel>
+                {open && (
+                    <Sash
+                        label="Resize sidebar"
+                        into={side === 'right' ? 'next' : 'previous'}
+                        onReset={() => setWidth(null)}
                     />
-                </div>
-            </section>
+                )}
+                {/* Stays mounted while closed so panels keep their state. */}
+                <Panel
+                    style={{ overflow: 'hidden' }}
+                    id="sidebar"
+                    className="app-sidebar-panel-frame"
+                    panelRef={panelRef}
+                    minSize={SIDEBAR_MIN_WIDTH}
+                    // An open panel stops at its smallest size.
+                    collapsible={!open}
+                    groupResizeBehavior="preserve-pixel-size"
+                >
+                    <section
+                        id="app-sidebar-panel"
+                        className="app-sidebar-panel"
+                        aria-labelledby="app-sidebar-title"
+                        hidden={!open}
+                    >
+                        <h2
+                            id="app-sidebar-title"
+                            className="app-sidebar-title"
+                        >
+                            {activeLabel}
+                        </h2>
+                        <div className="app-sidebar-content">
+                            {activeTab !== 'docs' &&
+                                activeTab !== 'history' &&
+                                activeTab !== 'settings' &&
+                                activeTab !== 'session' &&
+                                {
+                                    control: controlContent,
+                                    explorer: explorerContent,
+                                    perform: performContent,
+                                }[activeTab]}
+                            {shownTab === 'history' && historyContent}
+                            {/* Stays mounted so pending connection state and form inputs survive tab switches. */}
+                            <div
+                                className="app-sidebar-pane"
+                                hidden={shownTab !== 'session'}
+                            >
+                                {sessionContent}
+                            </div>
+                            {/* Stays mounted so its page, search and expanded types survive tab switches. */}
+                            {docsHere && (
+                                <DocsPanel
+                                    target={docs.target}
+                                    hidden={shownTab !== 'docs'}
+                                />
+                            )}
+                            <SettingsPanel
+                                hidden={shownTab !== 'settings'}
+                                config={config}
+                                onConfigChange={onConfigChange}
+                            />
+                        </div>
+                    </section>
+                </Panel>
+            </Group>
             <nav className="app-activity-bar" aria-label="Sidebar panels">
                 {tabs.map(({ id, label, icon: Icon }) => {
                     const shown = shownTab === id;
