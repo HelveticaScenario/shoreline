@@ -1,0 +1,12 @@
+kind: Breaking
+body: |-
+    Steps of a `.struct` rhythm that start together play one note, as long as the shortest of them, where each used to play its own. To keep the doubled notes, double the note:
+
+    ```js
+    // before
+    bass: $`c2`.struct('x*2, x*2').saw()
+
+    // after
+    bass: $`c2,c2`.struct('x*2').saw()
+    ```
+time: 2026-12-27T02:53:27.244524-06:00

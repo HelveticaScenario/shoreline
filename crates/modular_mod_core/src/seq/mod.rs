@@ -21,6 +21,7 @@ pub mod highlight;
 pub use modular_pattern::interval_value;
 pub mod keyframes;
 mod lower;
+mod operand;
 pub mod pianoroll;
 #[expect(
     clippy::module_inception,

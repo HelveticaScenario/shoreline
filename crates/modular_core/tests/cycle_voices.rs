@@ -397,3 +397,47 @@ fn cycle_swap_to_same_note_does_not_retrigger() {
         "the gate must stay high across the swap (no glitch)"
     );
 }
+
+#[test]
+fn cycle_has_a_voice_for_every_onset() {
+    // A note a change of speed cuts short still holds its voice to its end,
+    // in its own cycle or a later one.
+    for (source, onsets) in [
+        ("c4*[1 2]", vec![0, 8, 16, 24]),
+        ("c4*[1 2 4]", vec![0, 8, 12, 16, 24, 28]),
+        ("<c4*[1 2] e4>", vec![0, 8, 16]),
+        ("[c4/2]*[1 1], ~ [~ e4]", vec![0, 12, 28]),
+        ("c4 e4*2 g4", vec![0, 5, 8, 11, 16, 21, 24, 27]),
+    ] {
+        let patch = from_graph(
+            &make_graph(vec![
+                (
+                    "ROOT_CLOCK",
+                    "_clock",
+                    json!({ "tempo": 2400.0, "numerator": 4, "denominator": 4 }),
+                ),
+                ("seq", "$cycle", json!({ "pattern": mini_payload(source) })),
+            ]),
+            SAMPLE_RATE,
+            TEST_BLOCK_SIZE,
+            &HashMap::new(),
+        )
+        .expect("from_graph failed");
+        let seq = patch.sampleables.get("seq").unwrap();
+        let lanes = seq.port_lanes("trig");
+        let mut high = vec![false; lanes];
+        // The sixteenth of each trigger, over two 4800-sample bars.
+        let mut heard: Vec<usize> = Vec::new();
+        for frame in 0..9590 {
+            process_frame(&patch);
+            for (lane, high) in high.iter_mut().enumerate() {
+                let now = seq.get_value_at("trig", lane, 0) > 2.5;
+                if now && !*high {
+                    heard.push((frame + 150) / 300);
+                }
+                *high = now;
+            }
+        }
+        assert_eq!(heard, onsets, "{source} on {lanes} lanes");
+    }
+}

@@ -138,20 +138,18 @@ fn velocity_is_rejected_where_nothing_plays_it() {
     });
     let err = param(trans).expect_err("a semitone offset has no velocity");
     assert!(err.contains("velocity"), "{err}");
+}
 
-    let structure = json!({
-        "__kind": "StructPattern",
-        "pattern": mini("c4"),
-        "bool_pattern": mini("x'2.5 x"),
-    });
-    assert!(param(structure).is_err());
-
-    let grouped = json!({
-        "__kind": "StructPattern",
-        "pattern": mini("c4"),
-        "bool_pattern": mini("[x x]'2.5"),
-    });
-    assert!(param(grouped).is_err());
+#[test]
+fn a_marked_melody_lends_its_rhythm_and_not_its_velocity() {
+    for rhythm in ["c4'2.5 ~ [e4 g4]'1 ~", "x'2.5 ~ [x x]'1 ~"] {
+        let structure = json!({
+            "__kind": "StructPattern",
+            "pattern": mini("c4 e4'3"),
+            "bool_pattern": mini(rhythm),
+        });
+        assert_eq!(onsets(structure), [(0, 1.0), (4, 0.6), (4, 0.6)]);
+    }
 }
 
 #[test]

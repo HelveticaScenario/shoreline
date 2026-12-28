@@ -4,11 +4,13 @@
  * `.kit(symbols)` resolves every word of the pattern's value sources to the
  * `{ Kit: lane }` atom of its symbol, by its text, so the engine never sees a
  * symbol. Structure and number arguments (`.struct`, `.fast` factors) stay
- * as they are.
+ * as they are. `kit.k.bd` is a kit of its own, of that one symbol's hits.
  */
 
+import type { SourceSpan } from '@shoreline/lang';
+import type { AtomValue, MiniAST, ParsedPattern } from './ast';
 import { MiniParseError } from './parser';
-import type { PatternPayload } from './index';
+import type { KitPattern, PatternPayload } from './index';
 
 /** The kit `.kit()` plays when given no symbols; `DEFAULT_KIT` in the pattern crate lists the same hits. */
 export const DEFAULT_KIT = ['bd', 'sd', 'ch', 'oh', 'cp', 'rs', 'lt', 'ht'];
@@ -46,20 +48,34 @@ export function kitSymbolsArg(symbols: unknown): string[] {
     return [...symbols];
 }
 
+/** A kit's `.k`: what `read` gives for each symbol's lane, by name, read once. */
+export function kitLanes(
+    symbols: readonly string[],
+    read: (lane: number) => unknown,
+): object {
+    const lanes = {};
+    const made: unknown[] = [];
+    symbols.forEach((symbol, lane) => {
+        Object.defineProperty(lanes, symbol, {
+            enumerable: true,
+            get: () => (made[lane] ??= read(lane)),
+        });
+    });
+    return Object.freeze(lanes);
+}
+
 /**
  * Give `root`, the `$cycle` playing a kit, its `.k`: each symbol's lane by
  * name, so `seq.k.sd` is `seq[1]` with every output. Its lanes are made on
  * first read.
  */
 export function attachKitLanes(root: object, symbols: readonly string[]): void {
-    const lanes = {};
-    symbols.forEach((symbol, lane) => {
-        Object.defineProperty(lanes, symbol, {
-            enumerable: true,
-            get: () => (root as Record<number, unknown>)[lane],
-        });
+    Object.defineProperty(root, 'k', {
+        value: kitLanes(
+            symbols,
+            (lane) => (root as Record<number, unknown>)[lane],
+        ),
     });
-    Object.defineProperty(root, 'k', { value: Object.freeze(lanes) });
 }
 
 /** The symbols of the kit `pattern` plays; none unless it is a kit. */
@@ -86,84 +102,133 @@ export function resolveKit(
     pattern: PatternPayload,
     symbols: readonly string[],
 ): PatternPayload {
+    return mapSources(pattern, {
+        kit: () => {
+            throw new MiniParseError('this pattern is already a kit');
+        },
+        parsed: (parsed) => ({
+            ...parsed,
+            ast: mapAtoms(parsed.ast, (node, span) => ({
+                Pure: {
+                    node: {
+                        Kit: laneOf(
+                            node,
+                            parsed.source.slice(span.start, span.end),
+                            symbols,
+                        ),
+                    },
+                    span,
+                },
+            })),
+        }),
+    });
+}
+
+/**
+ * The hits of one lane of the kit `pattern`, as a kit of that symbol alone.
+ * The other hits are rests, so every hit keeps its time and its chance.
+ */
+export function kitLane(pattern: PatternPayload, lane: number): PatternPayload {
+    return mapSources(pattern, {
+        kit: (kit) => ({
+            ...kit,
+            pattern: kitLane(kit.pattern, lane),
+            symbols: [kit.symbols[lane]],
+        }),
+        parsed: (parsed) => ({
+            ...parsed,
+            ast: mapAtoms(parsed.ast, (node, span) =>
+                typeof node === 'object' && 'Kit' in node && node.Kit === lane
+                    ? { Pure: { node: { Kit: 0 }, span } }
+                    : { Rest: span },
+            ),
+        }),
+    });
+}
+
+/**
+ * `pattern` with `parsed` applied to its value sources, and `kit` to a kit
+ * found on the way to them.
+ */
+function mapSources(
+    pattern: PatternPayload,
+    map: {
+        parsed: (pattern: ParsedPattern) => ParsedPattern;
+        kit: (pattern: KitPattern) => PatternPayload;
+    },
+): PatternPayload {
     switch (pattern.__kind) {
         case 'ParsedPattern':
-            return {
-                ...pattern,
-                ast: resolveAst(pattern.ast, pattern.source, symbols),
-            };
+            return map.parsed(pattern);
+        case 'KitPattern':
+            return map.kit(pattern);
         case 'FastPattern':
         case 'SlowPattern':
         case 'StructPattern':
         case 'BeatPattern':
-            return {
-                ...pattern,
-                pattern: resolveKit(pattern.pattern, symbols),
-            };
+            return { ...pattern, pattern: mapSources(pattern.pattern, map) };
         case 'ArrangePattern':
             return {
                 ...pattern,
                 sections: pattern.sections.map((section) => ({
                     ...section,
-                    pattern: resolveKit(section.pattern, symbols),
+                    pattern: mapSources(section.pattern, map),
                 })),
             };
-        case 'KitPattern':
-            throw new MiniParseError('this pattern is already a kit');
         case 'GlidePattern':
         case 'ScalePattern':
         case 'TransPattern':
+        case 'ShiftPattern':
             throw new MiniParseError(
-                'a kit has no pitch: call .kit before .glide, .scale or .trans, or not at all',
+                'a kit has no pitch: call .kit before .glide, .scale, .trans or .shift, or not at all',
             );
     }
 }
 
 /**
- * `ast` with each value atom replaced by its symbol's kit atom. A number
+ * `ast` with each value atom replaced by what `map` gives for it. A number
  * leaf is a modifier argument (`*2`, `(3,8)`) and stays.
  */
-function resolveAst<T>(ast: T, source: string, symbols: readonly string[]): T {
+function mapAtoms<T>(
+    ast: T,
+    map: (node: Exclude<AtomValue, number>, span: SourceSpan) => MiniAST,
+): T {
     if (Array.isArray(ast)) {
-        return ast.map((child: unknown) =>
-            resolveAst(child, source, symbols),
-        ) as T;
+        return ast.map((child: unknown) => mapAtoms(child, map)) as T;
     }
     if (typeof ast !== 'object' || ast === null) {
         return ast;
     }
     if ('Pure' in ast) {
         const { node, span } = (
-            ast as {
-                Pure: { node: unknown; span: { start: number; end: number } };
-            }
+            ast as { Pure: { node: AtomValue; span: SourceSpan } }
         ).Pure;
-        if (typeof node === 'number') {
-            return ast;
-        }
-        const text = source.slice(span.start, span.end);
-        const isWord =
-            node === 'Truthy' ||
-            (typeof node === 'object' &&
-                node !== null &&
-                ('Word' in node || 'Note' in node));
-        if (!isWord) {
-            throw new MiniParseError(
-                `a kit plays its symbols (${symbols.join(' ')}), not \`${text}\``,
-            );
-        }
-        const lane = symbols.indexOf(text);
-        if (lane < 0) {
-            throw new MiniParseError(
-                `\`${text}\` isn't in the kit: ${symbols.join(' ')}`,
-            );
-        }
-        return { Pure: { node: { Kit: lane }, span } } as T;
+        return typeof node === 'number' ? ast : (map(node, span) as T);
     }
     return Object.fromEntries(
-        Object.entries(ast).map(([key, child]) => [
-            key,
-            resolveAst(child, source, symbols),
-        ]),
+        Object.entries(ast).map(([key, child]) => [key, mapAtoms(child, map)]),
     ) as T;
+}
+
+/** The lane of the atom `node`, written `text`, in the kit `symbols`. */
+function laneOf(
+    node: Exclude<AtomValue, number>,
+    text: string,
+    symbols: readonly string[],
+): number {
+    const isWord =
+        node === 'Truthy' ||
+        (typeof node === 'object' && ('Word' in node || 'Note' in node));
+    if (!isWord) {
+        throw new MiniParseError(
+            `a kit plays its symbols (${symbols.join(' ')}), not \`${text}\``,
+        );
+    }
+    const lane = symbols.indexOf(text);
+    if (lane < 0) {
+        throw new MiniParseError(
+            `\`${text}\` isn't in the kit: ${symbols.join(' ')}`,
+        );
+    }
+    return lane;
 }
