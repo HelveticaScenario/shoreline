@@ -36,18 +36,19 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
 interface Pattern extends PatternModule {
   /**
    * Speed this pattern up by \`factor\`, mirroring Strudel's \`fast\`. The factor
-   * is a constant (\`2\`) or a mini-notation number pattern (\`"2 4"\` → ×2 for
-   * the first half of the cycle, ×4 for the second). A non-positive factor
+   * is a constant (\`2\`) or a pattern of numbers, as mini-notation or a
+   * pattern object (\`"2 4"\` → ×2 for the first half of the cycle, ×4 for the
+   * second). A non-positive factor
    * (\`fast(0)\` or negative) is silence. Chains and nests with the other
    * pattern builders.
    */
-  fast(factor: number | string): Pattern;
+  fast(factor: number | string | Pattern): Pattern;
   /**
    * Slow this pattern down by \`factor\` — the time-inverse of \`fast\`.
    * \`slow(n)\` equals \`fast(1 / n)\`. The factor may be a constant or a
-   * mini-notation number pattern.
+   * pattern of numbers.
    */
-  slow(factor: number | string): Pattern;
+  slow(factor: number | string | Pattern): Pattern;
   /**
    * Impose a rhythmic structure on this pattern, mirroring Strudel's
    * \`struct\`: event timing comes from the boolean pattern, and this
@@ -55,18 +56,27 @@ interface Pattern extends PatternModule {
    *
    * | Token | Meaning |
    * |-------|---------|
-   * | \`x\` (or any nonzero number) | Onset — sample this pattern here |
+   * | \`x\`, a note or any nonzero number | Onset — sample this pattern here |
    * | \`~\`, \`-\`, or \`0\` | Rest (silent slot) |
    *
    * The boolean pattern supports the full mini-notation grammar —
    * \`"x ~ <x ~>"\` alternates its third slot per cycle, \`"x(3,8)"\` is a
    * euclidean structure, and so on.
    *
+   * It can also be a pattern object, to share a rhythm or take another
+   * pattern's: every note of a scale pattern, a transposed or gliding
+   * pattern or a kit is an onset, degree \`0\` included. One symbol of a kit
+   * is a pattern too: \`.struct(drums.k.bd)\`.
+   *
+   * Steps that start together play one note, as long as the shortest of them.
+   *
    * \`\`\`js
    * melody: $\`c4 e4\`.struct("x ~ x x").saw()
+   * const rhythm = $\`x ~ x x\`.fast(2)
+   * bass: $\`c2\`.struct(rhythm).saw()
    * \`\`\`
    */
-  struct(boolPattern: string): Pattern;
+  struct(boolPattern: string | Pattern | KitPattern<string>): Pattern;
   /**
    * Place this pattern's value at chosen beats of a divided cycle,
    * mirroring Strudel's \`beat\`. \`t\` lists beat indices — a comma stack
@@ -75,19 +85,19 @@ interface Pattern extends PatternModule {
    * \`div\` and may be fractional. A slot not fully inside the cycle is
    * silent, as in Strudel: negative beats produce no onset, as does a
    * fractional beat within \`1\` of the cycle end. Both arguments accept a
-   * constant number or a mini-notation number pattern (\`"<16 8>"\` changes
-   * the grid per cycle).
+   * constant number or a pattern of numbers, as mini-notation or a pattern
+   * object (\`"<16 8>"\` changes the grid per cycle).
    *
    * \`\`\`js
    * melody: $\`c2\`.beat("0,7,10", 16).saw()
    * \`\`\`
    */
-  beat(t: number | string, div: number | string): Pattern;
+  beat(t: number | string | Pattern, div: number | string | Pattern): Pattern;
   /**
    * Give each note a glide (portamento) of \`g\` cycles. The sequencer ramps
    * its CV from the previous pitch, starting \`g\` cycles before the
    * note's onset and arriving on it. \`g\` is sampled at each onset;
-   * \`0\` jumps. It is a constant or a mini-notation number pattern. With
+   * \`0\` jumps. It is a constant or a pattern of numbers. With
    * several voices, each gliding note takes the nearest-pitched voice that is
    * free at its onset.
    *
@@ -100,7 +110,7 @@ interface Pattern extends PatternModule {
    * melody2: $sine($\`c3 g3\`.glide(0.25, 'expo', 'out'))
    * \`\`\`
    */
-  glide(g: number | string, curve?: GlideCurve, mode?: GlideMode): Pattern;
+  glide(g: number | string | Pattern, curve?: GlideCurve, mode?: GlideMode): Pattern;
   /**
    * Read this pattern's atoms as **0-indexed degrees** of \`scale\`: \`0\` is
    * the scale's root, \`1\` its second tone, \`2\` its third, and so on.
@@ -145,7 +155,8 @@ interface Pattern extends PatternModule {
    */
   scale(scale: string): Pattern;
   /**
-   * \`.trans(...)\` transposes this pattern by an integer mini-notation string.
+   * \`.trans(...)\` transposes this pattern by a pattern of whole numbers, as
+   * mini-notation or a pattern object (\`\` seq.trans($\`0 7\`.slow(2)) \`\`).
    *
    * With \`.scale(...)\` (whether \`.trans\` comes before or after \`.scale\`,
    * or on an \`$arrange\` whose sections are all scaled), it adds scale
@@ -220,7 +231,8 @@ interface Pattern extends PatternModule {
   /**
    * Play this pattern's words as hits of a kit: each symbol has a lane of
    * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
-   * by position (\`drums[1]\`). With no symbols, it plays the default kit,
+   * by position (\`drums[1]\`). \`drums.k.sd\` is also a pattern of those
+   * hits alone. With no symbols, it plays the default kit,
    * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
    * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
    *
@@ -266,13 +278,26 @@ type DefaultKit = ${DEFAULT_KIT.map((symbol) => `'${symbol}'`).join(' | ')};`,
         ),
         declared(
             'KitLanes',
-            `/** A kit's lanes by symbol: each the sequencer lane that symbol plays, with every output. */
-type KitLanes<K extends string> = { readonly [P in K]: CycleOutputs };`,
+            `/**
+ * A kit's lanes by symbol: each the pattern of that symbol's hits, and the
+ * sequencer lane that plays them, with every output.
+ */
+type KitLanes<K extends string> = { readonly [P in K]: KitHits };`,
+        ),
+        extending(
+            'KitPattern',
+            declared(
+                'KitHits',
+                `/** One symbol's hits in a kit, as a pattern: \`drums.k.sd\`. */
+interface KitHits extends KitPattern<never> {}`,
+            ),
         ),
         declared(
             'KitOutputs',
             `/** The \`$cycle\` playing a kit, with its lanes by symbol as \`.k\`. */
-type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`,
+type KitOutputs<K extends string> = CycleOutputs & {
+  readonly k: { readonly [P in K]: CycleOutputs };
+};`,
         ),
         extending(
             'PatternModule',
@@ -284,16 +309,25 @@ type KitOutputs<K extends string> = CycleOutputs & { readonly k: KitLanes<K> };`
  * \`.trans\`.
  */
 interface KitPattern<K extends string> extends PatternModule {
-  /** Each symbol's lane, by name: \`drums.k.sd._trig\`. */
+  /**
+   * Each symbol's lane, by name: \`drums.k.sd._trig\`. A lane is a pattern of
+   * its own too, so its hits can be changed or lend their rhythm.
+   *
+   * \`\`\`js
+   * const drums = $\`bd ~ [~ bd] sd\`.kit()
+   * bass: $\`c2\`.struct(drums.k.bd).saw()   // plays with the kick
+   * claps: $tr909.clap(drums.k.sd.fast(2))
+   * \`\`\`
+   */
   readonly k: KitLanes<K>;
   /** {@link Pattern.fast}, keeping the kit. */
-  fast(factor: number | string): KitPattern<K>;
+  fast(factor: number | string | Pattern): KitPattern<K>;
   /** {@link Pattern.slow}, keeping the kit. */
-  slow(factor: number | string): KitPattern<K>;
+  slow(factor: number | string | Pattern): KitPattern<K>;
   /** {@link Pattern.struct}, keeping the kit. */
-  struct(boolPattern: string): KitPattern<K>;
+  struct(boolPattern: string | Pattern | KitPattern<string>): KitPattern<K>;
   /** {@link Pattern.beat}, keeping the kit. */
-  beat(t: number | string, div: number | string): KitPattern<K>;
+  beat(t: number | string | Pattern, div: number | string | Pattern): KitPattern<K>;
   /** {@link Pattern.playhead}, keeping the kit. */
   playhead(playhead: LaneSum<Signal>): KitPattern<K>;
   /** {@link Pattern.ribbon}, keeping the kit. */
@@ -326,8 +360,8 @@ type AlignmentMode = ${literalUnion(ALIGNMENT_MODES)};`,
  * \`.trans\` on a {@link Pattern}: callable, with a method for each
  * alignment. Called bare, it is \`.in\`.
  */
-type Transpose = ((rhs: string) => Pattern) & {
-  readonly [M in AlignmentMode]: (rhs: string) => Pattern;
+type Transpose = ((rhs: string | Pattern) => Pattern) & {
+  readonly [M in AlignmentMode]: (rhs: string | Pattern) => Pattern;
 };`,
         ),
         declared(

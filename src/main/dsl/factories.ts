@@ -20,7 +20,6 @@ import { outputName } from './outputNames';
 import { markRoot, resolvableOutputs } from './outputResolution';
 import { processModuleSchema } from './paramsSchema';
 import { cycleSettings, isPatternPayload, patternPayload } from './patterns';
-import type { PatternPayload } from './miniNotation';
 import { attachKitLanes, kitSymbols } from './miniNotation/kit';
 import { isSignalGroupLike } from './signalGroups';
 import { signalParamsOf } from './signalParams';
@@ -594,7 +593,7 @@ export class DSLContext {
                     const kit =
                         schema.name === '$cycle' &&
                         isPatternPayload(params.pattern)
-                            ? kitSymbols(params.pattern as PatternPayload)
+                            ? kitSymbols(params.pattern)
                             : undefined;
                     if (kit) {
                         attachKitLanes(root!, kit);
