@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { textOf } from '../changes/changes';
+import type { Tracked } from '../changes/items';
 import { compose } from '../changes/needs';
 import { type AuthoredEdit, written } from './writtenEdits';
 
@@ -172,8 +173,9 @@ const LISTS: Record<string, (entries: Entries) => string> = {
     arguments: inList,
 };
 
-/** Code without its layout. */
-const bare = (code: string) => code.replace(/\s/g, '');
+/** Code without its layout, or commas that no entry comes after. */
+const bare = (code: string) =>
+    code.replace(/\s/g, '').replace(/,(?=[)\]}])/g, '');
 
 const cases = Object.entries(LISTS).flatMap(([list, write]) =>
     CASES.map((each) => ({ ...each, list, write })),
@@ -236,34 +238,54 @@ describe.each([
 });
 
 it.each([
-    ['an array', '[]', '[1]', '[1, 2]'],
-    ['arguments', '$g()', '$g(1)', '$g(1, 2)'],
-    ['a config', '{}', '{a: 1}', '{a: 1, b: 2}'],
+    ['an array', '[]', '[1]', '[1, 2]', '[2]'],
+    ['a config', '{}', '{a: 1}', '{a: 1, b: 2}', '{ b: 2}'],
 ])(
-    'an entry after the first one of someone else in %s needs that one',
-    (_, playing, first, both) => {
+    'an entry after the first one of someone else in %s plays without it',
+    (_, playing, first, both, second) => {
         const patch = (code: string) => `x: $f(${code})`;
-        const at = patch(playing).length - 2;
-        const [one, two] = [
-            first.slice(playing.length - 1, -1),
-            both.slice(first.length - 1, -1),
-        ];
-        const next = at + one.length;
-        const state = written(
-            patch(playing),
-            [
-                { author: 'bob', end: at, start: at, text: one },
-                { author: 'fred', end: next, start: next, text: two },
-            ],
-            true,
-        );
+        const state = oneAfter(patch, playing, first, both);
         expect(compose(state, 'bob')).toMatchObject({
             needs: [],
             source: patch(first),
         });
         expect(compose(state, 'fred')).toMatchObject({
-            needs: [{ author: 'bob', what: 'x' }],
-            source: patch(both),
+            needs: [],
+            source: patch(second),
         });
     },
 );
+
+it('an argument after the first one of someone else needs that one', () => {
+    const patch = (code: string) => `x: $f(${code})`;
+    const state = oneAfter(patch, '$g()', '$g(1)', '$g(1, 2)');
+    expect(compose(state, 'bob')).toMatchObject({
+        needs: [],
+        source: patch('$g(1)'),
+    });
+    expect(compose(state, 'fred')).toMatchObject({
+        needs: [{ author: 'bob', what: 'x' }],
+        source: patch('$g(1, 2)'),
+    });
+});
+
+/** Where Bob types what `first` has in `playing`, and Fred what `both` has after it. */
+function oneAfter(
+    patch: (code: string) => string,
+    playing: string,
+    first: string,
+    both: string,
+): Tracked {
+    const at = patch(playing).length - 2;
+    const one = first.slice(playing.length - 1, -1);
+    const two = both.slice(first.length - 1, -1);
+    const next = at + one.length;
+    return written(
+        patch(playing),
+        [
+            { author: 'bob', end: at, start: at, text: one },
+            { author: 'fred', end: next, start: next, text: two },
+        ],
+        true,
+    );
+}

@@ -9,6 +9,9 @@ module Texts {
    */
   datatype State = State(playing: string, changes: seq<Change>, taken: seq<Change>)
 
+  /** Holds what plays differently from the text because a control moved. */
+  const Nobody: string := ""
+
   function Min(a: int, b: int): int { if a < b then a else b }
 
   function Max(a: int, b: int): int { if a < b then b else a }

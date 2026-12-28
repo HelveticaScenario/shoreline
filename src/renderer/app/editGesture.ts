@@ -19,9 +19,9 @@ import {
 import { rangeOfSpan } from '../components/monaco/positions';
 import { requestStatementFormat } from '../components/monaco/languageServer/formatStatement';
 import {
+    formatInBufferGesture,
     landBufferGesture,
     previewBufferGesture,
-    runBufferGestureEdit,
     stopBufferUndoCapturing,
 } from '../session/sessionBufferHooks';
 
@@ -76,7 +76,7 @@ async function formatLastStep(
         ) {
             return;
         }
-        runBufferGestureEdit(model.uri, true, () => {
+        formatInBufferGesture(model.uri, () => {
             model.popStackElement();
             model.pushEditOperations(null, edits, () => null);
             model.pushStackElement();

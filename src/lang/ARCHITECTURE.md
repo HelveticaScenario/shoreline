@@ -24,7 +24,7 @@ Shoreline is TypeScript plus three things:
   the renderer (`src/renderer`), so it uses no Node, Electron or DOM API.
 - **Two entry points, both path aliases** (`tsconfig.json`, the Vite and Vitest
   configs):
-    - `@shoreline/lang` → `index.ts`: everything but formatting.
+    - `@shoreline/lang` → `index.ts`: everything but the Prettier plugin.
     - `@shoreline/prettier-plugin` → `prettierPlugin.ts`: the Prettier plugin.
       The index re-exports no `prettier*` file, so the renderer never loads
       Prettier (`src/renderer/rendererImports.test.ts` checks this).
@@ -74,7 +74,7 @@ Beside that line:
 | Area                          | Files                                                                                                                                                                                                                                              |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Parser and its plugins        | `parser.ts`, `parserInternals.ts`, `acornPlugin.ts`, `colonPlugin.ts`, `typescriptPlugin.ts`, `lenientPlugin.ts`                                                                                                                                   |
-| Recovery from broken text     | `statementRecovery.ts`, `looseRecovery.ts`, `brokenLines.ts`, `brokenText.ts`, `castArrow.ts`                                                                                                                                                      |
+| Recovery from broken text     | `statementRecovery.ts`, `statementStart.ts`, `looseRecovery.ts`, `brokenLines.ts`, `brokenText.ts`, `castArrow.ts`                                                                                                                                 |
 | AST types and queries         | `ast.ts`, `estreeNodes.ts`, `statementNodes.ts`, `typescriptNodes.ts`, `nodeBase.ts`, `astLiterals.ts`, `nodeQueries.ts`, `walk.ts`                                                                                                                |
 | Scopes and `:=` hoisting      | `scope.ts`, `scopeBuilder.ts`, `oncePer.ts`, `scopeNames.ts`, `hoistAnalysis.ts`, `bindingUses.ts`, `bindingNames.ts`, `runOrder.ts`                                                                                                               |
 | Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`                                                                                                                                                         |
@@ -350,7 +350,8 @@ code before running it, and subtracts that line.
   run.
 - **Effects** (`effects/`): what code can change, create or run when it runs,
   following the patch's own functions. Extract and inline use it to decide
-  whether moving or copying code changes what the patch does.
+  whether moving or copying code changes what the patch does, and sessions
+  whether a call's options can trade places.
 - **Run order** (`runOrder.ts`): which parts of a node may be skipped, run
   late, or suspend. Hoisting, `:=` checks, extract and inline share it.
 - **Sends** (`sends.ts`, `wrongSends.ts`): reads a `sends` option's entries,
@@ -364,6 +365,66 @@ code before running it, and subtracts that line.
 Every edit tool starts from the current text, parses it, finds its target, and
 returns `SourceEdit`s (`textEdit.ts`): spans of UTF-16 offsets with their
 replacement text, applied together and never overlapping.
+
+### Undo in a session
+
+`undone` (`edits/undone.ts`) says what undoing a step leaves where others have
+changed the text since. It is given every character that is there or was, in
+order, with who wrote it and who took it out (`UndoneChar`), and answers in six
+steps:
+
+1. **What was only put back is as if nobody touched it** (`edits/retold.ts`):
+   what others took out and wrote again, and what the step moved, which stays
+   where it is if others have changed it there. A call has its options once, so
+   ones that come back beside new ones go in the same braces, with what others
+   gave a value anew left as they have it (`edits/doubledBraces.ts`). A value that
+   comes back is right beside the one that took its place, where others wrote
+   between the two (`edits/inPlace.ts`), and an option that comes back right beside
+   another has a comma between them, though that went before the step
+   (`edits/apart.ts`). Whole lines that come back where others wrote a statement
+   since are not written over: they are beside it, with a line break between, or
+   in front of it if it is on both sides of them (`edits/backLines.ts`).
+2. **What others made theirs stays** (`edits/theirs.ts`): the word, the entry, the
+   module or the statement that they wrote in, whole. So does a call around code
+   that they replaced. A method goes, whatever they put before it. Of an options
+   object, only the braces around their entries stay.
+3. **What is left of the rest goes** (`edits/strays.ts`): the undo brings back
+   nothing that others have taken out part of or written over since, and none of
+   their own code whose surroundings are gone. What is left of a call that someone
+   took from around it can still have back what it had.
+4. **One comma stands between each two entries** (`edits/seams.ts`), and a line
+   break between a comment and code that was on another line, unless someone broke
+   that line since. It looks only where code meets that was apart. Whether the two
+   make one entry or two is what a text that had both says, so everything else is
+   just as it was typed. An update of one performer's edits uses it too.
+5. **Entries that come back have braces around them**, if theirs are gone: those
+   of the options beside them, or new ones (`edits/braces.ts`).
+6. **What this would spoil waits as it is** (`edits/spoiled.ts`): code that
+   could not play then, though it can now, or a word that nobody wrote, as `25`
+   from a `2` and a `5`, but for what is left of a track's name. Only what the step
+   did in the least code around that waits: the word, then the entry, the method or
+   the argument, and all of the statement last. Code in comments counts as if it
+   had no marks, but for a comment that comes back as it was, which can be a
+   note. The marks of a track that is commented out all wait together. Code that
+   could not play before the step comes back so where nobody else wrote in its
+   statement since, so one's own half-typed code is undone key by key.
+
+What waits goes along with the step before it, so a line that was deleted key by
+key comes back even if someone typed right after it. So does what was typed in
+place of code that the step before deleted, once others wrote right beside it:
+their code needs the older one then (`madeWithOlder` in `edits/inPlace.ts`).
+
+Only step 6 parses the text: `codePieces.ts` divides any text into words,
+strings and brackets, and `edits/listParts.ts` those into lists and entries,
+which `edits/entries.ts` finds the names of for a session to tell what moved. As
+in recovery, a track label or a declaration in column 0 starts a statement,
+whatever the line before leaves open (`statementStart.ts`). So does any name there
+after a bracket that nothing closes.
+
+What parses and yet cannot play, such as the same option twice, `misfits.ts`
+finds. The updates of a session look for that too. A function of the patch's own
+can take and give anything, so what a call cannot have goes for modules and their
+methods alone.
 
 ### Live UI panels
 

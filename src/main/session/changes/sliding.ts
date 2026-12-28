@@ -1,5 +1,5 @@
 import type { Written } from './backlog';
-import { type Change, retell, type State } from './changes';
+import { type Change, rediff, type State } from './changes';
 import { placesOf } from './places';
 import { isSeparator } from './telling';
 
@@ -40,22 +40,30 @@ export function slidApart(state: State, made: Written): State {
             continue;
         }
         for (let k = i; k < j; k++) {
-            const { end: last, start: first } = places[k];
+            const { change, end: last, start: first } = places[k];
+            const at = made.start - first;
+            if (made.start === made.end && 0 < at && at < last - first) {
+                // An edit at the start or end of the line they added is beside it.
+                const by = isLineEnd(change.text.slice(0, at))
+                    ? at
+                    : isLineEnd(change.text.slice(at))
+                      ? made.start - last
+                      : 0;
+                next = by === 0 ? next : slidWith(next, k, by);
+            }
             if (first < made.start && made.start < last && last <= made.end) {
-                next = clearedOf(
-                    next,
-                    [i, k + 1],
-                    made.start - last,
-                    made.author,
-                );
+                next = clearedOf(next, [i, k + 1], made.start - last);
             }
             if (made.start <= first && first < made.end && made.end < last) {
-                next = clearedOf(next, [k, j], made.end - first, made.author);
+                next = clearedOf(next, [k, j], made.end - first);
             }
         }
     }
     return next;
 }
+
+/** Whether some code is only space, with a line break in it. */
+const isLineEnd = (part: string) => part.includes('\n') && part.trim() === '';
 
 /**
  * Code added in changes `i` up to `j`, told as `by` further on, or without the
@@ -65,28 +73,22 @@ function clearedOf(
     state: State,
     [i, j]: readonly [number, number],
     by: number,
-    author: string,
 ): State {
     const { changes, playing } = state;
     const run = changes.slice(i, j);
-    const { from, owner } = run[0];
+    const { from } = run[0];
     const [first, last] = [from + Math.min(by, 0), from + Math.max(by, 0)];
     const passed = playing.slice(Math.max(first, 0), last);
     const slidOn = () =>
         isSeparator(passed)
-            ? retell(state, [i, j], [first, last], slid(run, by, passed))
+            ? rediff(state, [i, j], [first, last], slid(run, by, passed))
             : state;
     const ways = [
         slidOn,
         () => trimmed(state, by < 0 ? j - 1 : i, by),
         () => slidWith(state, by < 0 ? j - 1 : i, by),
     ];
-    // Their own stays on its side of what others deleted.
-    return (
-        (owner === author ? ways.toReversed() : ways)
-            .map((way) => way())
-            .find((each) => each !== state) ?? state
-    );
+    return ways.map((way) => way()).find((each) => each !== state) ?? state;
 }
 
 /** Change `k` told as `by` further on, with those in its way if need be. */
@@ -99,7 +101,7 @@ export function slidWith(state: State, k: number, by: number): State {
     if (text === '') {
         told = deletedOff(state, k, by);
     } else if (from === to && isSeparator(passed)) {
-        told = retell(
+        told = rediff(
             state,
             [k, k + 1],
             [first, last],
@@ -112,7 +114,8 @@ export function slidWith(state: State, k: number, by: number): State {
     if (told !== state || !isInWay) {
         return told;
     }
-    const cleared = slidWith(state, n, by);
+    const slidOn = slidWith(state, n, by);
+    const cleared = slidOn === state ? trimmed(state, n, by) : slidOn;
     return cleared === state ? state : slidWith(cleared, k, by);
 }
 
@@ -133,7 +136,7 @@ function trimmed(state: State, k: number, by: number): State {
             (beside.from === added.to || beside.to === added.from)
         );
     });
-    if (n === undefined || !isSeparator(same)) {
+    if (n === undefined || same === '' || !isSeparator(same)) {
         return state;
     }
     const gone = changes[n];
@@ -158,7 +161,7 @@ function trimmed(state: State, k: number, by: number): State {
                   },
               ];
     const first = Math.min(k, n);
-    return retell(state, [first, first + 2], [gone.from, gone.to], told);
+    return rediff(state, [first, first + 2], [gone.from, gone.to], told);
 }
 
 /** Deletion `i` told as `by` further on, if that deletes the same. */
@@ -170,7 +173,7 @@ export function deletedOff(state: State, i: number, by: number): State {
             ? state.playing.slice(first, from)
             : state.playing.slice(to, last);
     return isSeparator(passed)
-        ? retell(
+        ? rediff(
               state,
               [i, i + 1],
               [first, last],

@@ -89,7 +89,7 @@ export function textEnd(source: string, at: number): number | null {
 }
 
 /** Where the text, template or character at `at`, in `templates` templates, ends. */
-function pieceEnd(source: string, at: number, templates: number): number {
+export function pieceEnd(source: string, at: number, templates = 0): number {
     return (
         textEnd(source, at) ??
         (source[at] === '`'
@@ -111,7 +111,7 @@ export function* codeLineStarts(
 ): Generator<number> {
     let at = start;
     while (at < source.length) {
-        const end = pieceEnd(source, at, 0);
+        const end = pieceEnd(source, at);
         if (matchEnd(LINE_BREAK, source, at) !== null) {
             yield end;
         }

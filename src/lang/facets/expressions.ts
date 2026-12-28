@@ -3,10 +3,21 @@ import { isPatternTag } from '../astLiterals';
 import { unwrapAssertions } from '../nodeQueries';
 import { diffArray } from './arrays';
 import { diffChain } from './chainDiff';
-import { jointOf, reportFacet, type DiffContext } from './context';
+import { unwindChain } from './chain';
+import { bestPairs } from '../lcs';
+import {
+    jointOf,
+    reportFacet,
+    reportShared,
+    type DiffContext,
+} from './context';
+import { nameWithin } from './ids';
+import { entriesByName } from './options';
 import {
     canonicalEqual,
+    hasNamedEntries,
     isBinaryExpression,
+    isPlainList,
     isSimpleArray,
     isSimpleObject,
     propertyKeyName,
@@ -15,30 +26,70 @@ import {
 
 type SimpleObject = ObjectExpression & { properties: Property[] };
 
-/** The properties of `obj` by name, in the order they are written. */
-function byName(obj: SimpleObject): Map<string, Property> {
-    const props = obj.properties as Property[];
-    return new Map(props.map((prop) => [propertyKeyName(prop)!, prop]));
-}
-
-/** Diffs two object literals property by property, keyed `<prefix>.<key>`. */
+/**
+ * Diffs two object literals property by property, keyed `<prefix>.<key>`.
+ * `owner` labels what holds the object, and is empty for a statement's own.
+ */
 function diffObject(
     cObj: SimpleObject,
     lObj: SimpleObject,
     prefix: string,
+    owner: string,
     ctx: DiffContext,
 ): void {
-    const cProps = byName(cObj);
-    const lProps = byName(lObj);
+    const cProps = entriesByName(cObj);
+    const lProps = new Map<string, Property>();
+    const again: Property[] = [];
+    for (const lProp of lObj.properties) {
+        const name = propertyKeyName(lProp)!;
+        const [first, cProp] = [lProps.get(name), cProps.get(name)];
+        // Of two with one name, the one that reads as it did is that one.
+        const isThat = first && cProp && canonicalEqual(cProp, lProp);
+        if (!first || isThat) {
+            lProps.set(name, lProp);
+        }
+        again.push(...(isThat ? [first] : first ? [lProp] : []));
+    }
     const keyOf = (name: string) => (prefix ? `${prefix}.${name}` : name);
+    const [cNames, lNames] = [[...cProps.keys()], [...lProps.keys()]];
+    const inOrder = new Set(
+        // One with another value is the one that moved, if either can be.
+        bestPairs(lNames.length, cNames.length, (i, j) =>
+            lNames[i] !== cNames[j]
+                ? 0
+                : canonicalEqual(cProps.get(cNames[j])!, lProps.get(lNames[i])!)
+                  ? 2
+                  : 1,
+        ).map(({ ci }) => lNames[ci]),
+    );
 
     for (const [name, lProp] of lProps) {
         const cProp = cProps.get(name);
+        const label = nameWithin(owner, name);
         if (cProp) {
-            diffExpr(cProp.value, lProp.value, keyOf(name), name, ctx);
+            reportShared(ctx, cProp, lProp, !inOrder.has(name));
+            diffExpr(cProp.value, lProp.value, keyOf(name), label, ctx);
         } else {
-            reportFacet(ctx, keyOf(name), 'added', name, lProp, null);
+            reportFacet(ctx, keyOf(name), 'added', label, lProp, null, {
+                isEntry: true,
+            });
         }
+    }
+
+    for (const [i, lProp] of again.entries()) {
+        const name = propertyKeyName(lProp)!;
+        const label = nameWithin(owner, name);
+        reportFacet(
+            ctx,
+            `${keyOf(name)}#${i + 2}`,
+            'added',
+            label,
+            lProp,
+            null,
+            {
+                isEntry: true,
+            },
+        );
     }
 
     // A removed property's place is after the nearest one before it that is
@@ -55,16 +106,19 @@ function diffObject(
             ctx,
             keyOf(name),
             'removed',
-            name,
+            nameWithin(owner, name),
             { end: at, start: at },
             cProp,
-            jointOf(
-                ctx,
-                at,
-                lProps.size,
-                before !== null,
-                cProp === cObj.properties[0],
-            ),
+            {
+                isEntry: true,
+                joint: jointOf(
+                    ctx,
+                    at,
+                    lProps.size,
+                    before !== null,
+                    cProp === cObj.properties[0],
+                ),
+            },
         );
     }
 }
@@ -88,13 +142,13 @@ export function diffExpr(
     const lUn = unwrapAssertions(lNode);
     const cleanPrefix = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
 
-    if (isSimpleObject(cUn) && isSimpleObject(lUn)) {
-        diffObject(cUn, lUn, cleanPrefix, ctx);
+    if (isSimpleObject(cUn) && hasNamedEntries(lUn)) {
+        diffObject(cUn, lUn, cleanPrefix, cleanPrefix && fallbackLabel, ctx);
         return;
     }
 
-    if (isSimpleArray(cUn) && isSimpleArray(lUn)) {
-        diffArray(cUn, lUn, cleanPrefix, ctx);
+    if (isSimpleArray(cUn) && isPlainList(lUn)) {
+        diffArray(cUn, lUn, cleanPrefix, cleanPrefix && fallbackLabel, ctx);
         return;
     }
 
@@ -106,12 +160,12 @@ export function diffExpr(
     ) {
         const keyOf = (side: string) =>
             cleanPrefix ? `${cleanPrefix}.${side}` : side;
-        diffExpr(cUn.left, lUn.left, keyOf('lhs'), 'left', ctx);
-        diffExpr(cUn.right, lUn.right, keyOf('rhs'), 'right', ctx);
+        diffExpr(cUn.left, lUn.left, keyOf('lhs'), fallbackLabel, ctx);
+        diffExpr(cUn.right, lUn.right, keyOf('rhs'), fallbackLabel, ctx);
         return;
     }
 
-    if (diffChain(cUn, lUn, prefix, ctx)) {
+    if (diffChain(cUn, lUn, prefix, fallbackLabel, ctx)) {
         return;
     }
 
@@ -131,7 +185,9 @@ function reportBody(
     lNode: ShorelineNode,
     label: string,
 ): void {
-    reportFacet(ctx, 'body', 'structural', label, lNode, cNode);
+    const { head } = unwindChain(lNode, ctx.paramsOf);
+    const what = head.kind === 'call' ? head.name : label;
+    reportFacet(ctx, 'body', 'structural', what, lNode, cNode);
 }
 
 /**

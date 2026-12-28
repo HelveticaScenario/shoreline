@@ -49,6 +49,14 @@ export function registerBufferHooks(
         }
     };
     setBufferGestureHook({
+        formatInGesture: (uri, fn) => {
+            const bufferId = uriToBufferId(uri, idByUri());
+            if (bufferId) {
+                binding.formatInGesture(bufferId, fn);
+            } else {
+                fn();
+            }
+        },
         land: (uri) => {
             const bufferId = uriToBufferId(uri, idByUri());
             if (bufferId) {
@@ -68,7 +76,6 @@ export function registerBufferHooks(
                 runInGesture(uri, isContinuation, write);
             }
         },
-        runInGesture,
         stopUndoCapturing: (uri) => {
             const bufferId = uriToBufferId(uri, idByUri());
             if (bufferId) {

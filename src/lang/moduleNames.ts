@@ -17,11 +17,13 @@ interface ModuleNames {
     root: ShorelineNode;
 }
 
-/** The names that `callee` could call a module by. */
-export function moduleNames(
+/**
+ * What the path of names that `callee` ends in is read from, and each method
+ * it could be, shortest name first.
+ */
+export function namePath(
     callee: ShorelineNode,
-    scopes: ScopeIndex,
-): ModuleNames {
+): Pick<ModuleNames, 'methods' | 'root'> & { path: string } {
     const methods: DotMember[] = [];
     let root = unwrapAssertions(callee);
     let path = '';
@@ -30,6 +32,15 @@ export function moduleNames(
         methods.push({ name: path, object: member.object });
         root = unwrapAssertions(member.object);
     }
+    return { methods, path, root };
+}
+
+/** The names that `callee` could call a module by. */
+export function moduleNames(
+    callee: ShorelineNode,
+    scopes: ScopeIndex,
+): ModuleNames {
+    const { methods, path, root } = namePath(callee);
     const global = isGlobal(root, scopes) ? root.name : null;
     const direct = global && path ? `${global}.${path}` : global;
     return { direct, methods, root };

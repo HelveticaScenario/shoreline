@@ -9,15 +9,31 @@ import { makeBridge } from './sessionPeerDocs';
 
 /**
  * A real `HostSession` over `files`, on no network. Any id is a guest of it,
- * whose edits arrive as they do over the wire.
+ * whose edits arrive as they do over the wire. The first file can play as
+ * `playing` already when it starts.
  */
 export async function createHostSim(
     files: Record<string, string>,
     workspace = '/tmp/ws',
+    playing?: string,
 ) {
     let release: (() => void) | null = null;
     let held: Promise<void> | null = null;
     const bridge = makeBridge({
+        getPlayingPatch: () =>
+            playing === undefined
+                ? null
+                : {
+                      atMs: Date.now(),
+                      bar: 1,
+                      denominator: 4,
+                      isChanging: false,
+                      numerator: 4,
+                      source: playing,
+                      sourceId: 'solo',
+                      tempo: 120,
+                      updateId: 1,
+                  },
         getSchemas: () => schemasJson as unknown as ModuleSchema[],
         validatePlaybackCandidate: async () => {
             await held;
@@ -36,6 +52,10 @@ export async function createHostSim(
             path,
             savedContent: content,
         })),
+        initialPlaying:
+            playing === undefined
+                ? undefined
+                : { path: Object.keys(files)[0], sourceId: 'solo' },
     });
     await host.start();
     const hostId = host.peerRegistry.selfId;

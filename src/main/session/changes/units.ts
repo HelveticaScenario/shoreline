@@ -7,17 +7,29 @@ import {
     type SourceSpan,
 } from '@shoreline/lang';
 import { type Change, growth } from './changes';
-import { differencesIn, type Patch } from './patches';
+import {
+    type Difference,
+    type Differences,
+    differencesIn,
+    type Patch,
+} from './patches';
+import { meets } from './places';
 
 /** A part of a statement that is one edit: where it plays, and where it is. */
 export interface Unit {
     readonly played: SourceSpan | null;
     readonly now: SourceSpan | null;
     /**
-     * Whether an edit to any of it is one to all of it: never, only if nobody
-     * else has changed some of it, or as far as what they changed.
+     * Whether an edit to any of it is one to all of it: never, or only if nobody
+     * else has changed some of it.
      */
-    readonly whole: 'never' | 'alone' | 'around';
+    readonly whole: 'never' | 'alone';
+    /** Whether it is part of an options object that is new too. */
+    readonly isInOptions?: boolean;
+    /** Whether it is one of the braces of such an object. */
+    readonly isBrace?: boolean;
+    /** Whether it is an entry put in an object, or taken out of one. */
+    readonly isEntry?: boolean;
 }
 
 /** What differs between what plays and an update, and what it is told by. */
@@ -25,6 +37,10 @@ export interface Units {
     readonly units: readonly Unit[];
     /** Statements that play and are still there, with where they are in each. */
     readonly kept: readonly Hunk[];
+    /** Entries of objects that play and are still there, in that order. */
+    readonly keptEntries: readonly Hunk[];
+    /** Those of `kept` where nothing but the space is different. */
+    readonly respaced: readonly Hunk[];
     /** Comments between statements, other than statements commented out. */
     readonly addedComments: readonly SourceSpan[];
     readonly goneComments: readonly SourceSpan[];
@@ -38,7 +54,7 @@ const wholeOf = {
     modified: 'alone',
     removed: 'never',
     // Modules in another order are a new chain.
-    structural: 'around',
+    structural: 'alone',
 } as const;
 
 /** Where a statement is, less the space after it. */
@@ -80,6 +96,130 @@ function reachOf(span: SourceSpan, own: readonly Change[]): SourceSpan {
     return { end, start };
 }
 
+/** Whether a statement is one that plays in a comment, with that taken out. */
+const isUncommented = (
+    { source, tree }: Patch,
+    { sourceText, span }: PatchSlotNode,
+    own: readonly Change[],
+): boolean =>
+    tree.parsed.comments.some(({ end, start }) => {
+        const [mark, word] =
+            /^\/\/\s*([\w$]*)/.exec(source.slice(start, end)) ?? [];
+        return (
+            mark !== undefined &&
+            word === /^[\w$]*/.exec(sourceText)![0] &&
+            reachOf({ end, start: start + mark.length - word.length }, own)
+                .start === span.start
+        );
+    });
+
+/** What differs in a statement, with the braces of new options on their own. */
+function partsOf(differences: readonly Difference[]): Unit[] {
+    const isEmpty = ({ now, options }: Difference) =>
+        options !== undefined && now?.start === options.start;
+    const braces = differences.flatMap(({ options }, i) =>
+        options && options.start !== differences[i - 1]?.options?.start
+            ? [options.start, options.end - 1]
+            : [],
+    );
+    return [
+        ...differences
+            .filter((each) => !isEmpty(each))
+            .map(({ isEntry, kind, now, options, played }) => ({
+                isEntry,
+                isInOptions: options !== undefined,
+                now,
+                played,
+                whole: wholeOf[kind],
+            })),
+        ...braces.map((start) => ({
+            isBrace: true,
+            isInOptions: true,
+            now: { end: start + 1, start },
+            played: null,
+            whole: 'never' as const,
+        })),
+    ];
+}
+
+/**
+ * Units in which each entry of a list that was changed is told as the one that
+ * is where it was, and not as one written beside it.
+ */
+function inPlace(units: readonly Unit[], own: readonly Change[]): Unit[] {
+    const out = [...units];
+    /** Where what replaced all of an entry is, or what is there. */
+    const placeOf = (played: SourceSpan) => {
+        const k = own.findIndex(
+            ({ from, to }) => from <= played.start && played.end <= to,
+        );
+        if (k === -1) {
+            return reachOf(played, own);
+        }
+        const start = own[k].from + growth(own.slice(0, k));
+        return { end: start + own[k].text.length, start };
+    };
+    units.forEach((added, j) => {
+        const i = out.findIndex(
+            ({ isEntry, now, played }) =>
+                !isEntry &&
+                now !== null &&
+                played !== null &&
+                meets(added.now, placeOf(played)) &&
+                added.now?.start === placeOf(played).start &&
+                !meets(now, placeOf(played)),
+        );
+        if (added.now && !added.played && i !== -1) {
+            out[j] = { ...added, now: out[i].now };
+            out[i] = { ...out[i], now: added.now };
+        }
+    });
+    return out;
+}
+
+/**
+ * The entries that an object has still, and those of them that are elsewhere in
+ * it. Of two that are the other way round, that is the one that `own` took out.
+ */
+function movedBy(
+    own: readonly Change[],
+    { kept, moved }: Pick<Differences, 'kept' | 'moved'>,
+): [stayed: readonly Hunk[], moved: readonly Hunk[]] {
+    const isOut = (entry: Hunk) =>
+        own.some(({ from, to }) => from <= entry.from && entry.to <= to);
+    let [stayed, elsewhere] = [kept, moved];
+    for (const entry of moved) {
+        const passed = stayed.filter(
+            ({ a, from }) => a < entry.a !== from < entry.from,
+        );
+        if (!isOut(entry) && passed.every(isOut)) {
+            stayed = [
+                ...stayed.filter((each) => !passed.includes(each)),
+                entry,
+            ];
+            elsewhere = [
+                ...elsewhere.filter((each) => each !== entry),
+                ...passed,
+            ];
+        }
+    }
+    return [stayed, elsewhere];
+}
+
+/** The entries that have no other in them, in order. */
+const innermost = (entries: readonly Hunk[]): Hunk[] =>
+    entries
+        .filter(
+            (each) =>
+                !entries.some(
+                    (other) =>
+                        other !== each &&
+                        each.a <= other.a &&
+                        other.b <= each.b,
+                ),
+        )
+        .sort((one, other) => one.a - other.a);
+
 /** Everything that differs between what plays and `now`. */
 export function unitsOf(
     played: Patch,
@@ -89,6 +229,8 @@ export function unitsOf(
 ): Units {
     const units: Unit[] = [];
     const kept: Hunk[] = [];
+    const keptEntries: Hunk[] = [];
+    const respaced: Hunk[] = [];
     const isKept = new Set<PatchSlotNode>();
     const pairs = pairSlots(played.tree.slots, now.tree.slots);
     const here = now.tree.slots.filter((slot) => {
@@ -118,14 +260,41 @@ export function unitsOf(
             continue;
         }
         if (!was) {
-            units.push({ now: slot.span, played: null, whole: 'alone' });
+            const whole = isUncommented(played, slot, own) ? 'never' : 'alone';
+            units.push({ now: slot.span, played: null, whole });
         } else if (was.sourceText !== slot.sourceText) {
+            const { differences, ...entries } = differencesIn(
+                was,
+                slot,
+                paramResolver,
+            );
+            const [stayed, moved] = movedBy(own, entries);
+            keptEntries.push(...innermost(stayed));
+            if (differences.length === 0 && moved.length === 0) {
+                respaced.push(...kept.filter(({ a }) => a === slot.span.start));
+            }
+            // An entry put elsewhere is deleted there and written anew.
+            const isMoved = ({ now: is }: Difference) =>
+                moved.some(({ a, b }) => is && a <= is.start && is.end <= b);
             units.push(
-                ...differencesIn(was, slot, paramResolver).map((each) => ({
-                    now: each.now,
-                    played: each.played,
-                    whole: wholeOf[each.kind],
-                })),
+                ...inPlace(
+                    partsOf(differences.filter((each) => !isMoved(each))),
+                    own,
+                ),
+                ...moved.flatMap(({ a, b, from, to }) => [
+                    {
+                        isEntry: true,
+                        now: { end: b, start: a },
+                        played: null,
+                        whole: wholeOf.added,
+                    },
+                    {
+                        isEntry: true,
+                        now: null,
+                        played: { end: to, start: from },
+                        whole: wholeOf.removed,
+                    },
+                ]),
             );
         }
     }
@@ -159,6 +328,8 @@ export function unitsOf(
         gone: gone.map(codeOf),
         goneComments: commentsIn(played, added),
         kept,
+        keptEntries,
+        respaced,
         units,
     };
 }

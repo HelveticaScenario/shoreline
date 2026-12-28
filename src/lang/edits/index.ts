@@ -1,13 +1,17 @@
 export * from './callEdits';
+export { entriesIn, type Entry } from './entries';
 export * from './eqLaneEdit';
 export * from './eqSourceEdit';
 export type { EqListTarget } from './eqSourceLocate';
 export * from './keyframesSourceEdit';
 export * from './listEdits';
+export { statementStarts } from './listParts';
 export * from './nodeLists';
 export type { FieldLiteral, SourceEditResult } from './panelEdit';
 export * from './scopeSourceEdit';
+export * from './seams';
 export * from './sourceText';
 export * from './strictParse';
 export * from './trackSendEdit';
 export * from './trackSourceEdit';
+export * from './undone';

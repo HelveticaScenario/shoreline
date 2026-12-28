@@ -81,7 +81,10 @@ function makeRunner({
         slotClaims: {
             forgetMoment: () => {},
             momentOf: (_path: string, playing: string) =>
-                new Moment({ changes: [], playing, taken: [] }, 0),
+                new Moment(
+                    { changes: [], followed: [], playing, taken: [] },
+                    0,
+                ),
             settleCommittedRun: vi.fn(),
         },
     } as unknown as HostPlaybackRunnerDeps;

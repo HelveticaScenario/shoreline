@@ -1,17 +1,22 @@
 import type { Written } from './backlog';
-import { retell, type State, type TextEdit, textOf } from './changes';
+import { withBreaks } from './crossing';
+import { rediff, type State, type TextEdit, textOf } from './changes';
 import { readPatch } from './patches';
 import { type Place, placesOf } from './places';
+import { afterPlaying, beforePlaying, marksApart, withComma } from './parting';
 import { deletedOff, slidApart, slidWith } from './sliding';
-import { isSeparator } from './telling';
+import { isSeparator, startsLine } from './telling';
 
 /**
  * An edit, and the buffer it is to, told so that the edit is beside what others
  * added and not in it, wherever only separators are in the way. The text it
  * leaves is the same.
  */
-export function clearOf(state: State, written: Written): Cleared {
+export function clearOf(before: State, written: Written): Cleared {
     const { end, start, text } = written;
+    const typed = beforePlaying(withBreaks(before), written);
+    const told = afterPlaying(typed, written);
+    const state = withComma(told, written);
     const live = textOf(state);
     const isLine = text === '' && live.slice(start, end).includes('\n');
     // A line deleted with the end of the one above, or with its own.
@@ -26,14 +31,15 @@ export function clearOf(state: State, written: Written): Cleared {
     ].map((way) => {
         // What is clear of the edit can make room for what is not.
         const once = slidApart(emptied(parted(state, way), way), way);
-        const apart = joinable(slidApart(once, way), way);
+        const apart = joinable(once, way);
         return { made: slidOff(apart, way), state: apart };
     });
     const blank = endsOwn(state, written) ? undefined : ways.find(isBlank);
-    return blank ?? ways.find(isWhole) ?? ways[0];
+    return blank ?? ways.find(isWhole) ?? marksApart(ways[0]);
 }
 
-interface Cleared {
+/** An edit, and the buffer it is to. */
+export interface Cleared {
     readonly made: Written;
     readonly state: State;
 }
@@ -101,7 +107,7 @@ function parted(state: State, made: Written): State {
             .slice(1)
             .map((at, i) => ({ from: cuts[i], owner, text, to: at }))
             .filter((each) => each.from < each.to);
-        return retell(next, [k, k + 1], [from, to], told);
+        return rediff(next, [k, k + 1], [from, to], told);
     }, state);
 }
 
@@ -113,11 +119,14 @@ function emptied(state: State, made: Written): State {
     const { changes, playing } = state;
     const { author, end, start, text } = made;
     const live = textOf(state);
+    const gone = live.slice(start, end);
     const isOnLine =
-        start === end
-            ? !/^\n|\n$/.test(text)
-            : text === '' && live.slice(start, end) === '\n';
-    const k = placesOf(changes).findIndex(
+        text.trim() === ''
+            ? (gone === '' && !text.includes('\n')) ||
+              (gone === '\n' && text === '')
+            : gone === '' || gone.startsWith('\n') !== gone.endsWith('\n');
+    const places = placesOf(changes);
+    const k = places.findIndex(
         ({ change, start: at }) =>
             (at === start || at === end) &&
             change.owner !== author &&
@@ -126,7 +135,12 @@ function emptied(state: State, made: Written): State {
             isLine(playing, change.from, change.to) &&
             isLine(live, at, at),
     );
-    if (!isOnLine || k === -1 || endsOwn(state, made)) {
+    // Code put on a line that its author left blank goes in what they wrote.
+    const isOnOwn = places.some(
+        ({ change, end: at }, i) =>
+            change.owner === author && at === start && startsLine(state, i),
+    );
+    if (!isOnLine || k === -1 || isOnOwn || endsOwn(state, made)) {
         return state;
     }
     const { from, owner, to } = changes[k];
@@ -137,14 +151,14 @@ function emptied(state: State, made: Written): State {
         ];
         const next =
             first >= 0 && last <= playing.length
-                ? retell(room, [k, k + 1], [first, last], told)
+                ? rediff(room, [k, k + 1], [first, last], told)
                 : room;
         return next === room ? null : next;
     };
     // What is deleted beside it can hold the line break that this needs.
     const roomAt = (n: number, by: number) =>
         changes[n] ? slidWith(state, n, by) : state;
-    const isAbove = start < end && placesOf(changes)[k].start === end;
+    const isAbove = start < end && places[k].start === end;
     const sides: [number, number, State][] = [
         [from, to + 1, roomAt(k + 1, 1)],
         [from - 1, to, roomAt(k - 1, -1)],
