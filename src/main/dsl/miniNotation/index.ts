@@ -114,11 +114,12 @@ function isTemplateStrings(value: unknown): value is TemplateStringsArray {
 /** The mini-notation factory: `$(source)` or `` $`source` ``. */
 export const $ = $Impl;
 
-// ─── .scale / .trans ────────────────────────────────────────────────────
+// ─── .scale / .trans / .shift ───────────────────────────────────────────
 
 /** Discriminator strings the Rust `SeqPatternSource` untagged enum matches. */
 const SCALE_KIND = 'ScalePattern' as const;
 const TRANS_KIND = 'TransPattern' as const;
+const SHIFT_KIND = 'ShiftPattern' as const;
 
 /**
  * A parsed mini-notation source: a `ParsedPattern` without its kind and
@@ -140,14 +141,13 @@ export type PatternArgument = string | Pattern;
 /** What a pattern method takes for a number, constant or patterned. */
 export type NumberArgument = number | PatternArgument;
 
-/** `.trans`: callable, with a method for each alignment mode. */
-export type Transpose = ((
-    rhs: PatternArgument,
-) => Pattern<TransPatternPayload>) & {
-    [M in AlignmentMode]: (
-        rhs: PatternArgument,
-    ) => Pattern<TransPatternPayload>;
+/** A pattern method that is callable, with a method for each alignment mode. */
+type Aligned<Arg, P extends PatternPayload> = ((arg: Arg) => Pattern<P>) & {
+    [M in AlignmentMode]: (arg: Arg) => Pattern<P>;
 };
+
+export type Transpose = Aligned<PatternArgument, TransPatternPayload>;
+export type Shift = Aligned<NumberArgument, ShiftPatternPayload>;
 
 /**
  * Wire shape for `pattern.scale(scale)`: `pattern`'s atoms read as degrees of
@@ -170,6 +170,19 @@ export interface TransPatternPayload {
     __kind: typeof TRANS_KIND;
     pattern: PatternPayload;
     rhs: PatternArgumentPayload;
+    mode: AlignmentMode;
+    argument_spans: Array<SourceSpan>;
+}
+
+/**
+ * Wire shape for `pattern.shift.<mode>(volts)`: `volts` added to each note of
+ * `pattern`. `volts` follows {@link FastPattern.factor}'s const-vs-pattern
+ * duality and, as a pattern, appends its spans after the wrapped pattern's.
+ */
+export interface ShiftPatternPayload {
+    __kind: typeof SHIFT_KIND;
+    pattern: PatternPayload;
+    volts: number | PatternArgumentPayload;
     mode: AlignmentMode;
     argument_spans: Array<SourceSpan>;
 }
@@ -263,32 +276,49 @@ function makeScale(
     });
 }
 
+/**
+ * The method `name` with its alignment modes, each calling `apply`. Called
+ * bare, it is `.in`, Strudel's default alignment.
+ */
+function aligned<Arg, P extends PatternPayload>(
+    name: string,
+    apply: (mode: AlignmentMode, arg: Arg, method: string) => Pattern<P>,
+): Aligned<Arg, P> {
+    const builder = (arg: Arg) => apply('in', arg, name);
+    for (const mode of ALIGNMENT_MODES) {
+        Object.defineProperty(builder, mode, {
+            value: (arg: Arg) => apply(mode, arg, `${name}.${mode}`),
+        });
+    }
+    return builder as Aligned<Arg, P>;
+}
+
 /** `.trans` on the pattern `inner`. */
 function transposer(inner: PatternPayload): Transpose {
-    const apply = (
-        mode: AlignmentMode,
-        rhs: PatternArgument,
-        method: string,
-    ): Pattern<TransPatternPayload> => {
-        const offsets = patternArgument(rhs, method, 'rhs');
+    return aligned('trans', (mode, arg, method) => {
+        const rhs = patternArgument(arg, method, 'rhs');
         return patternHandle({
             __kind: TRANS_KIND,
             pattern: inner,
-            rhs: offsets.value,
+            rhs: rhs.value,
             mode,
-            argument_spans: [...patternSpans(inner), ...offsets.spans],
+            argument_spans: [...patternSpans(inner), ...rhs.spans],
         });
-    };
+    });
+}
 
-    // Bare invocation defaults to `.in` (strudel's default alignment).
-    const builder = ((rhs: PatternArgument) =>
-        apply('in', rhs, 'trans')) as Transpose;
-    for (const mode of ALIGNMENT_MODES) {
-        Object.defineProperty(builder, mode, {
-            value: (rhs: PatternArgument) => apply(mode, rhs, `trans.${mode}`),
+/** `.shift` on the pattern `inner`. */
+function shifter(inner: PatternPayload): Shift {
+    return aligned('shift', (mode, arg, method) => {
+        const volts = numberArgument(arg, method, 'volts');
+        return patternHandle({
+            __kind: SHIFT_KIND,
+            pattern: inner,
+            volts: volts.value,
+            mode,
+            argument_spans: [...patternSpans(inner), ...volts.spans],
         });
-    }
-    return builder;
+    });
 }
 
 // ─── $arrange ─────────────────────────────────────────────────────────
@@ -301,6 +331,7 @@ export type PatternPayload =
     | ParsedPattern
     | ScalePatternPayload
     | TransPatternPayload
+    | ShiftPatternPayload
     | ArrangePattern
     | FastPattern
     | SlowPattern
@@ -481,15 +512,18 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  * `.trans`: transposes the pattern — by scale degrees when scaled, or by
  * integer semitones in V/Oct otherwise.
  *
+ * `.shift`: adds volts to each note, after its scale. The volts are a constant
+ * number or a mini-notation number pattern, aligned as `.trans` aligns its own.
+ *
  * `.playhead` / `.ribbon` / `.groove` / `.velocity` / `.lanes`: set that
  * `$cycle` param of every `$cycle` that plays the pattern, unless the
  * `$cycle`'s own config sets it. The settings carry through every later
  * pattern method, and a later call replaces an earlier one.
  *
  * `.kit(symbols)`: plays the pattern's words as hits, each symbol on its own
- * lane. A kit has no pitch, so `.glide`, `.scale` and `.trans` refuse it, and
- * its lane count is fixed by its symbols so `.lanes` refuses it too. `.k.bd`
- * is the pattern of one symbol's hits.
+ * lane. A kit has no pitch, so `.glide`, `.scale`, `.trans` and `.shift` refuse
+ * it, and its lane count is fixed by its symbols so `.lanes` refuses it too.
+ * `.k.bd` is the pattern of one symbol's hits.
  *
  * `.cycle(...rest)`: shorthand for `$cycle(pattern, ...rest)`, forwarding
  * every argument after the pattern to the `$cycle` factory. The `$cycle` it
@@ -500,6 +534,7 @@ export interface PatternMethods {
     cycle(...rest: unknown[]): unknown;
     scale(scale: string): Pattern<ScalePatternPayload>;
     readonly trans: Transpose;
+    readonly shift: Shift;
     fast(factor: NumberArgument): Pattern<FastPattern>;
     slow(factor: NumberArgument): Pattern<SlowPattern>;
     struct(boolPattern: PatternArgument): Pattern<StructPattern>;
@@ -750,6 +785,7 @@ export const PATTERN_METHODS = [
     'glide',
     'scale',
     'trans',
+    'shift',
     'playhead',
     'ribbon',
     'kit',
@@ -843,6 +879,9 @@ function patternHandle<T extends PatternPayload>(
         ribbon: (offset: number, length: number) =>
             withSettings({ ribbon: [offset, length] }),
         scale: (scale: string) => makeScale(pitched(pattern, 'scale'), scale),
+        get shift(): Shift {
+            return shifter(pitched(pattern, 'shift'));
+        },
         slow: (factor: NumberArgument) => makeSlow(pattern, factor),
         struct: (boolPattern: PatternArgument) =>
             makeStruct(pattern, boolPattern),

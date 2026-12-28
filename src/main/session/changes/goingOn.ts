@@ -1,5 +1,5 @@
 import { diffEdits } from '@shoreline/lang';
-import { canGoOn, type Made, onlyNew } from './backlog';
+import { canGoOn, isTakenBack, type Made, onlyNew } from './backlog';
 import {
     type Change,
     edit,
@@ -190,7 +190,7 @@ export function leftBy(
     const isOn = !one.isDeletion && own(one) >= own(now);
     const last = now.steps.at(-1)?.made;
     const isElsewhere =
-        made.kind !== 'undo' &&
+        !isTakenBack(made) &&
         last !== undefined &&
         (made.end < last.start || last.start + last.text.length < made.start);
     if (isOn && !isElsewhere) {

@@ -25,6 +25,8 @@ export interface Pieced {
     readonly ends: readonly number[];
     /** Where a piece starts with a comma that someone put first. */
     readonly leads: readonly number[];
+    /** Which of the texts is what plays, where one of them is. */
+    readonly plays?: number;
     /** Whether a method is of what comes before it, whatever it was of. */
     readonly movesMethods?: boolean;
 }
@@ -205,7 +207,7 @@ function breaksFor(
 
 function separatorsFor(
     update: EditedText,
-    { leads, movesMethods, seams }: Pieced,
+    { leads, movesMethods, plays, seams, texts }: Pieced,
     originsOf: (at: number) => readonly Origin[],
 ): SourceEdit[] {
     const { edits: breaks, text: source } = update;
@@ -222,6 +224,10 @@ function separatorsFor(
                 (other) => other.text === one.text && isTogether(one, other),
             ),
         );
+    const played = plays === undefined ? null : texts[plays];
+    /** Whether a piece is none of what plays. */
+    const isNew = (k: number) =>
+        played !== null && startsOf(k).every(({ text }) => text !== played);
     /** Whether a comma was between two options, whose braces are gone. */
     const isOption = (k: number) =>
         startsOf(k).some(({ place, text }) => {
@@ -281,8 +287,15 @@ function separatorsFor(
             ? commas.filter((_, i) => list !== '(' || isOption(first + 1 + i))
             : commas.slice(1);
         const isLead = isFirst && leads.includes(before(commas[0].start));
+        // Of two before an option that is new with one of them, one plays.
+        const isDoubled =
+            list === '{' &&
+            isNew(last) &&
+            commas.some((_, i) => isNew(first + 1 + i)) &&
+            commas.some((_, i) => !isNew(first + 1 + i));
         const isHole =
             !isLead &&
+            !isDoubled &&
             extra.some((_, i) =>
                 isWritten(first + commas.length - extra.length + i),
             );

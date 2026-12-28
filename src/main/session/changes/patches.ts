@@ -69,6 +69,8 @@ export interface Difference {
     readonly options?: SourceSpan;
     /** Whether it is an entry put in an object, or taken out of one. */
     readonly isEntry: boolean;
+    /** Whether it is options with nothing in them, which are nobody's. */
+    readonly isNothing: boolean;
 }
 
 export interface Differences {
@@ -105,9 +107,18 @@ export function differencesIn(
             })),
     );
     const facets = diff.facets.map(
-        ({ committedSpan, facetId, isEntry, kind, options, span }) => ({
+        ({
+            committedSpan,
+            facetId,
+            isEntry,
+            isNothing,
+            kind,
+            options,
+            span,
+        }) => ({
             facetIds: [facetId],
             isEntry: isEntry === true,
+            isNothing: isNothing === true,
             kind,
             now: kind === 'removed' ? null : span,
             options,
@@ -128,6 +139,7 @@ export function differencesIn(
         out.push({
             facetIds: same.flatMap(({ facetIds }) => facetIds),
             isEntry,
+            isNothing: same.every((each) => each.isNothing),
             kind,
             now: now && same[0].now,
             options,

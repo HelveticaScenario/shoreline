@@ -15,15 +15,26 @@ export const hasCode = (text: string): boolean => /[\w$]/.test(text);
 export const isValue = ({ code, kind }: Item): boolean =>
     kind === 'entry' && !/[([{:]/.test(code);
 
+/** Whether an entry is one of an object, by its name. */
+export const isOption = ({ code, kind }: Item): boolean =>
+    kind === 'entry' && /^(?:[\w$]+|'[^']*'|"[^"]*")\s*:/.test(code);
+
 /** Whether some code is an option by another name than an item has. */
 export function isOtherOption({ code, head, kind, start }: Item, is: string) {
     const name = /^[\w$]+(?=\s*:)/.exec(is)?.[0];
     return (
         kind === 'entry' &&
         name !== undefined &&
-        name !== code.slice(head.start - start, head.end - start)
+        name !== headOf({ code, head, start })
     );
 }
+
+const headOf = ({ code, head, start }: Pick<Item, 'code' | 'head' | 'start'>) =>
+    code.slice(head.start - start, head.end - start);
+
+/** Whether two entries are options with one name, whatever their values are. */
+const isSameOption = (one: Item, other: Item): boolean =>
+    isOption(one) && isOption(other) && headOf(one) === headOf(other);
 
 /** Whether two statements have the same name, or differ in nothing else. */
 export const isSame = ({ slot: one }: Item, { slot: other }: Item): boolean =>
@@ -135,9 +146,15 @@ export function finderIn(
                 ? isRemoved && isAdded && isIn(was.within, item.within)
                 : isRemoved || isAdded || made === change;
             return (
-                codes.includes(is) &&
+                (codes.includes(is) ||
+                    (isSameOption(was, item) &&
+                        isIn(was.within, item.within))) &&
                 isMoved &&
-                isIn(statementOf(was), statementOf(item)) &&
+                (isIn(statementOf(was), statementOf(item)) ||
+                    (isOption(was) &&
+                        codes.includes(is) &&
+                        isRemoved &&
+                        isAddition(made))) &&
                 isFree(item)
             );
         };

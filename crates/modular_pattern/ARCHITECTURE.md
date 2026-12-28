@@ -62,10 +62,11 @@ shares that one. Calling `$cycle(pattern)` or `.cycle()` makes a separate one.
 Besides `.cycle`, there are two kinds of method:
 
 - **Those that change the notes** (`.fast`, `.slow`, `.struct`, `.beat`,
-  `.glide`, `.scale`, `.trans`, `.kit`) wrap the payload in another one. Its
-  `__kind` tells Rust which wrapper it is. `$arrange` wraps several patterns to
-  play one after another. Where a method takes a pattern (`.struct`'s rhythm, a
-  `.fast` factor), it takes text or another handle, whose payload it wraps too.
+  `.glide`, `.scale`, `.trans`, `.shift`, `.kit`) wrap the payload in another
+  one. Its `__kind` tells Rust which wrapper it is. `$arrange` wraps several
+  patterns to play one after another. Where a method takes a pattern (`.struct`'s
+  rhythm, a `.fast` factor), it takes text or another handle, whose payload it
+  wraps too.
 - **Those that set up the player** (`.playhead`, `.ribbon`, `.groove`,
   `.velocity`, `.lanes`) leave the notes alone. They travel with the handle and
   become params of its `$cycle`, unless the `$cycle` call names them itself.
@@ -96,19 +97,21 @@ A plain pattern lowers straight to volts, one per octave with 0 at C4. A bare
 number is a voltage, and `.trans` shifts by semitones. A **scale pattern**, one
 under `.scale(…)`, lowers to scale degrees, each carrying its scale, and becomes
 volts only at the very end. So `.trans` moves by degrees, even across sections
-in different scales.
+in different scales. `.shift` adds volts to either kind; a degree carries them
+until its scale has given it a pitch.
 
 A pattern given to a method lowers in the same way, but to what the method
 reads: on/off steps for `.struct`, numbers for `.fast`, `.slow`, `.beat` and
-`.glide`, offsets for `.trans` (`crates/modular_mod_core/src/seq/operand.rs`).
-The timing methods and `$arrange` work in all of them. Pitch methods make a
-pattern of notes: `.struct` reads each of its notes as a step, and a number
-argument refuses it, as it does note names. Of the pitch methods, an offset
-takes only `.trans`, which adds to it. Steps of a `.struct` rhythm that start
+`.glide`, offsets for `.trans`, volts for `.shift`
+(`crates/modular_mod_core/src/seq/operand.rs`). The timing methods and
+`$arrange` work in all of them. Pitch methods make a pattern of notes: `.struct`
+reads each of its notes as a step, and a number argument refuses it, as it does
+note names. Of the pitch methods, an offset takes only `.trans`, which adds to
+it, and volts take only `.shift`. Steps of a `.struct` rhythm that start
 together become one, as long as the shortest (`src/structure.rs`).
 
 Scale and chord names are read by `crates/modular_dsp_common/src/scale.rs`, and
-the ways `.trans` lines up two patterns are in `src/sp_combine.rs`.
+the ways `.trans` and `.shift` line up two patterns are in `src/sp_combine.rs`.
 
 ## Playing without allocating
 
@@ -144,8 +147,8 @@ Read as a signal, it is the lane of the kit's own `$cycle`. Its pattern methods
 start from those hits alone, and what they return plays through a `$cycle` of
 its own.
 
-A hit has no pitch, so a kit refuses `.glide`, `.scale` and `.trans`. Two hits
-of one symbol at the same moment are an error.
+A hit has no pitch, so a kit refuses `.glide`, `.scale`, `.trans` and `.shift`.
+Two hits of one symbol at the same moment are an error.
 
 ## Lighting up the playing step
 

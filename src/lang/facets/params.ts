@@ -97,23 +97,21 @@ const BUILTIN_METHOD_PARAMS: ParamTable = {
     scale: ['scale'],
     scope: ['config'],
     set: ['polySignal'],
+    shift: ['volts'],
     slice: ['start', 'end'],
     slow: ['factor'],
     struct: ['boolPattern'],
     super: ['cb', 'options'],
     track: ['options'],
     trans: ['rhs'],
-    'trans.in': ['rhs'],
-    'trans.mix': ['rhs'],
-    'trans.out': ['rhs'],
-    'trans.reset': ['rhs'],
-    'trans.restart': ['rhs'],
-    'trans.squeeze': ['rhs'],
-    'trans.squeezeout': ['rhs'],
     velocity: ['velocity'],
     wet: ['mix'],
     write: ['signal'],
 };
+
+/** A pattern method with an alignment mode, which takes what it does bare. */
+const ALIGNED =
+    /^(shift|trans)\.(in|out|mix|squeeze|squeezeout|reset|restart)$/;
 
 /** Methods of a video signal that its docs table leaves out. */
 const VIDEO_METHOD_PARAMS: ParamTable = {
@@ -225,7 +223,7 @@ export function createFacetParamResolver(
         }
         const module = modules.get(name);
         return (
-            own(BUILTIN_METHOD_PARAMS, name) ??
+            own(BUILTIN_METHOD_PARAMS, name.replace(ALIGNED, '$1')) ??
             (module?.isMethod ? module.names.slice(1) : undefined)
         );
     };

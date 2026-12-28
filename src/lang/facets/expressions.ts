@@ -12,7 +12,6 @@ import {
     type DiffContext,
 } from './context';
 import { nameWithin } from './ids';
-import { entriesByName } from './options';
 import {
     canonicalEqual,
     hasNamedEntries,
@@ -25,6 +24,15 @@ import {
 } from './syntax';
 
 type SimpleObject = ObjectExpression & { properties: Property[] };
+
+/** The entries of an object by name, in the order they are written. */
+const entriesByName = (obj: SimpleObject): Map<string, Property> =>
+    new Map(
+        (obj.properties as Property[]).map((prop) => [
+            propertyKeyName(prop)!,
+            prop,
+        ]),
+    );
 
 /**
  * Diffs two object literals property by property, keyed `<prefix>.<key>`.

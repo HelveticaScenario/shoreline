@@ -1,4 +1,4 @@
-import type { Written } from './backlog';
+import { isTakenBack, type Written } from './backlog';
 import {
     type Change,
     has,
@@ -12,7 +12,7 @@ import { checked } from './marks';
 import { placesOf } from './places';
 import { goesOn } from './placing';
 import { waysOf } from './recalling';
-import { give, isInBrackets, isSeparator } from './telling';
+import { entryIn, give, isInBrackets, isSeparator } from './telling';
 import { isCommentMark, type Stretch, withBack } from './toldBack';
 
 /**
@@ -28,7 +28,7 @@ export function givenBack(before: State, now: State, made: Written): State {
     // Whoever types in it holds it until what they typed parses, and whoever
     // deletes some of what it takes to parse holds what is left.
     const isBroken =
-        made.kind !== 'undo' &&
+        !isTakenBack(made) &&
         readPatch(live).broken.some(
             ({ end, start }) => start <= made.start && made.start <= end,
         );
@@ -40,9 +40,9 @@ export function givenBack(before: State, now: State, made: Written): State {
     const canBeBack = (was: Change) =>
         !isBroken &&
         live.includes(was.text) &&
-        (made.kind === 'undo' ||
+        (isTakenBack(made) ||
             ((!isSeparator(was.text) || isUncommented(was)) &&
-                !own.some((each) => isAlike(each, was))));
+                !own.some((each) => isAlike(entryOf(each), entryOf(was)))));
     const back = [...wholeLast(before.taken), ...before.changes]
         .filter(
             (was) =>
@@ -52,14 +52,18 @@ export function givenBack(before: State, now: State, made: Written): State {
         )
         .reduceRight((next, was) => {
             const told = withBack(next, was, made, before.changes, gone);
-            return told !== next &&
-                made.kind !== 'undo' &&
-                isWrittenOn(told, was)
+            return told !== next && !isTakenBack(made) && isWrittenOn(told, was)
                 ? next
                 : told;
         }, now);
     return isBroken ? back : withDeletions(before, back, made);
 }
+
+/** A change as what it is without the commas and the space around its code. */
+const entryOf = (change: Change): Change => ({
+    ...change,
+    text: entryIn(change.text),
+});
 
 /** Whether what someone wrote right beside `was` is in the statement it starts. */
 function isWrittenOn(state: State, was: Change): boolean {

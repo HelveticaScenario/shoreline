@@ -1,8 +1,10 @@
 import { diffEdits, type FacetParamResolver } from '@shoreline/lang';
 import { commit, has, type State, textOf } from './changes';
+import { asPlayed } from './asPlayed';
 import {
     canGoOn,
     goneOn,
+    isTakenBack,
     type Made,
     onlyNew,
     together,
@@ -29,15 +31,20 @@ import {
 } from './goingOn';
 import type { Tracked } from './items';
 import { mergedIn } from './merging';
+import { withLoneBraces } from './loneBraces';
+import { withOriginals } from './originals';
 import { lineMove } from './movedLines';
 import { playAs, withMoves } from './moving';
 import { compose } from './needs';
+import { stillGone, wholeOptions } from './optionMoves';
 import { remembered } from './recalling';
-import { reordered } from './reordering';
+import { restored } from './restoring';
+import { type Logged, LOGGED, reversedIn } from './reversing';
 import { settleBeside } from './settle';
-import { controlEditIn } from './controlEditing';
+import { controlEditIn, isLayoutIn } from './controlEditing';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
+import { putBack, untouched } from './untouched';
 import { unmoved } from './unmoving';
 
 /** The buffer as it was when someone asked for an update, until it lands. */
@@ -53,6 +60,7 @@ const WAYS = {
     control: controlEditIn,
     // What it changes besides the layout takes no one's code either.
     format: controlEditIn,
+    redo: undoIn,
     typing: typeIn,
     undo: undoIn,
 };
@@ -73,6 +81,8 @@ export class Timeline {
     private readonly open = new Set<Moment>();
     /** What was written since the first moment that is open. */
     private backlog: Made[] = [];
+    /** The latest edits, each as it was made. */
+    private log: readonly Logged[] = [];
     private steps: Now['steps'] = [];
     private past: Now['past'] = [];
     state: Tracked;
@@ -92,11 +102,14 @@ export class Timeline {
         const { end, start } = written;
         const gone = textOf(this.state).slice(start, end);
         const isTyped = canGoOn(written);
-        const made = { ...written, gone };
+        const plain = { ...written, gone };
         if (isTyped && gone === written.text) {
             return;
         }
+        const { log, state: before } = this;
+        const made = { ...plain, reversed: reversedIn(log, before, plain) };
         this.become(this.next(this.now, made));
+        this.log = [...log, { before, made: plain }].slice(-LOGGED);
         if (this.hasOpen) {
             this.backlog.push(made);
         }
@@ -115,6 +128,7 @@ export class Timeline {
             return edits;
         }
         this.become(moved.now);
+        this.log = [];
         if (this.hasOpen) {
             this.backlog.push(...moved.edits);
         }
@@ -253,6 +267,17 @@ export class Timeline {
 
     /** What `made` leaves. */
     private next(now: Now, made: Made): Now {
+        const next = this.left(now, made);
+        if (made.kind !== 'undo') {
+            return next;
+        }
+        const { followed } = next.state;
+        const told = withOriginals(now.state, next.state, made);
+        return { ...next, state: { ...told, followed } };
+    }
+
+    /** What `made` leaves, but for what others had of what it undoes. */
+    private left(now: Now, made: Made): Now {
         const { author } = made;
         const { state } = now;
         const past = now.past.filter((each) => each.author === author);
@@ -266,9 +291,19 @@ export class Timeline {
             { followed, state: told, steps: now.steps },
             made,
         );
+        const left = stillGone(followedTo(state, next, made), author);
+        const last = canGoOn(made)
+            ? asPlayed(wholeOptions(left, made), made)
+            : left;
         return {
-            past: pastWith(past, now, next, author, told !== state),
-            state: followedTo(state, next, made),
+            past: pastWith(
+                past,
+                now,
+                { ...next, state: last },
+                author,
+                told !== state,
+            ),
+            state: last,
             steps: next.steps,
         };
     }
@@ -323,8 +358,9 @@ export class Timeline {
                         ? first
                         : this.madeSince(start, others, since)) ?? now;
                 // An undo writes those again.
-                const deleted =
-                    made.kind === 'undo' ? [] : addedIn(first.state, one);
+                const deleted = isTakenBack(made)
+                    ? []
+                    : addedIn(first.state, one);
                 const changes = each.state.changes.filter(
                     (change) => !has(deleted, change),
                 );
@@ -374,7 +410,8 @@ export class Timeline {
                       rest: [canGoOn(made) ? onlyNew(made) : made],
                       state: before,
                   };
-        const state = remembered(rest.reduceRight(this.edited, laidOut));
+        const left = rest.reduceRight(this.edited, laidOut);
+        const state = remembered(restored(left, made));
         const isPlaying = state.playing === before.playing;
         return {
             state,
@@ -387,11 +424,18 @@ export class Timeline {
     private readonly edited = (state: State, written: Written): State => {
         const { made, state: clear } = clearOf(state, written);
         const resolver = this.paramResolver();
-        const next = settleBeside(
-            WAYS[made.kind](clear, made, resolver),
+        const way = isLayoutIn(clear, made) ? controlEditIn : WAYS[made.kind];
+        const told = settleBeside(
+            way(clear, made, resolver, written.reversed),
             made.author,
             resolver,
         );
-        return reordered(clear, next, made, resolver);
+        const left = canGoOn(made)
+            ? withLoneBraces(clear, untouched(clear, told, made), made)
+            : told;
+        // Code of their own that someone deleted and has back was no one else's.
+        return made.kind === 'undo' && !written.reversed?.wasOwn
+            ? putBack(clear, left, made)
+            : left;
     };
 }

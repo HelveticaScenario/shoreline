@@ -16,7 +16,7 @@ const CASES: readonly Case[] = [
             ['fred', '    pw: 4,\n||', '    gate: 1,\n'],
             ['fred', '{\n|    gate: 1,\n|', ''],
         ],
-        { bob: "x: $saw('c', {\n    pw: 4,\n    gate: 1,\n    fm: 3,\n})" },
+        { bob: "x: $saw('c', {\n    gate: 1,\n    pw: 4,\n    fm: 3,\n})" },
     ],
     [
         'that someone moves past a new one, then changed',
@@ -66,7 +66,10 @@ const CASES: readonly Case[] = [
             ['fred', '|cc: 7, |', ''],
             ['fred', 'channel: 2||', ', cc: 7'],
         ],
-        { bob: 'x: $midiCC({ channel: 2, cc: 7 })' },
+        {
+            bob: 'x: $midiCC({ cc: 1, channel: 2 })',
+            fred: 'x: $midiCC({ channel: 2, cc: 7 })',
+        },
     ],
     [
         'deleted and written anew past what someone else wrote',
@@ -79,7 +82,7 @@ const CASES: readonly Case[] = [
             ['ana', '|fm: 3, |fmMode', ''],
         ],
         {
-            ana: "x: $saw('c', { fmMode: 4, gate: 1, pw: 2 })",
+            ana: "x: $saw('c', { gate: 1, fmMode: 4, pw: 2 })",
             cy: "x: $saw('c', { gate: 5, pw: 2 })",
         },
     ],
@@ -119,7 +122,7 @@ const CASES: readonly Case[] = [
         ],
         {
             ana: "const foo = (s) => 1\na: $saw('c2', { shape: foo`b`, fm: foo`a` })",
-            ben: "const foo = (s) => 1\na: $saw('d2', { shape: foo`b`, fm: foo`a` })",
+            ben: "const foo = (s) => 1\na: $saw('d2', { fm: foo`a`, shape: foo`b` })",
         },
     ],
     [
@@ -132,7 +135,7 @@ const CASES: readonly Case[] = [
         ],
         {
             ana: "const cfg = { a: 1, b: 2 }\na: $saw('c2', { shape: cfg.b, fm: cfg.a, sync: $sine($`c e`) })",
-            ben: "const cfg = { a: 1, b: 2 }\na: $saw('d2', { shape: cfg.b, fm: cfg.a, sync: $sine($`c e`) })",
+            ben: "const cfg = { a: 1, b: 2 }\na: $saw('d2', { fm: cfg.a, shape: cfg.b, sync: $sine($`c e`) })",
         },
     ],
     [
@@ -146,7 +149,7 @@ const CASES: readonly Case[] = [
             ['cy', 'sync: |3|', '7'],
         ],
         {
-            ben: "a: $saw('c2', {\n    fm: 1,\n    shape: 2,\n    gate: 4,\n    sync: 3,\n})",
+            ben: "a: $saw('c2', {\n    fm: 1,\n    shape: 2,\n    sync: 3,\n    gate: 4,\n})",
             ana: "a: $saw('c2', {\n    fm: 9,\n    shape: 2,\n    sync: 3,\n})",
             cy: "a: $saw('c2', {\n    fm: 1,\n    shape: 2,\n    sync: 7,\n})",
         },
@@ -160,8 +163,8 @@ const CASES: readonly Case[] = [
             ['ben', 'kb: |2|', '22'],
         ],
         {
-            ann: 'needs ben',
-            ben: 'needs ann',
+            ann: 'const f = (o) => $saw(o.ka)\na: f({ ka: 1, kb: 2, kc: 3 })',
+            ben: 'const f = (o) => $saw(o.ka)\na: f({ ka: 1, kc: 3, kb: 22 })',
         },
     ],
     [
@@ -200,8 +203,8 @@ const CASES: readonly Case[] = [
             ['ann', 'shape: 3||', ', sync: 9'],
         ],
         {
-            ann: "a: $saw('c2', { shape: 3, sync: 2 })",
-            ben: "a: $saw('c2', { fm: 1, shape: 3, sync: 9 })",
+            ann: "a: $saw('c2', { shape: 3, sync: 9 })",
+            ben: "a: $saw('c2', { fm: 1, sync: 2, shape: 3 })",
         },
     ],
     [
@@ -214,8 +217,8 @@ const CASES: readonly Case[] = [
             ['ben', '{ ||', 'shape: 3, '],
         ],
         {
-            ann: "a: $saw('c2', { shape: 3, fm: 1, sync: 2 })",
-            ben: "a: $saw('c2', { fm: 1, sync: 9 })",
+            ann: "a: $saw('c2', { fm: 1, sync: 2 })",
+            ben: "a: $saw('c2', { shape: 3, fm: 1, sync: 9 })",
         },
     ],
     [
@@ -241,8 +244,8 @@ const CASES: readonly Case[] = [
             ['ben', 'pw: 2||', ', fm: 11'],
         ],
         {
-            ann: "x: $saw('c2', { gate: 1, fmMode: 12, pw: 2, fm: 11 })",
-            ben: "x: $saw('c2', { gate: 1, pw: 2 })",
+            ann: "x: $saw('c2', { gate: 1, fmMode: 12, pw: 2 })",
+            ben: "x: $saw('c2', { gate: 1, pw: 2, fm: 11 })",
         },
     ],
     [
@@ -255,7 +258,7 @@ const CASES: readonly Case[] = [
             ['cy', '||pw', 'gate: 1, '],
         ],
         {
-            ann: "x: $saw('c2', { fm: 11, gate: 1, pw: 2 }).lpf(3)",
+            ann: "x: $saw('c2', { gate: 1, fm: 11, pw: 2 }).lpf(3)",
             cy: "x: $saw('c2', { fmMode: 12, gate: 1, pw: 2 }).lpf(3)",
         },
     ],
@@ -269,8 +272,8 @@ const CASES: readonly Case[] = [
             ['ben', 'gate: 12||', ', fm: 11'],
         ],
         {
-            ann: "x: $saw('c2', { gate: 1, fm: 11, pw: 2 }).lpf(3)",
-            ben: "x: $saw('c2', { gate: 12, pw: 2 }).lpf(3)",
+            ann: "x: $saw('c2', { gate: 1, pw: 2 }).lpf(3)",
+            ben: "x: $saw('c2', { gate: 12, fm: 11, pw: 2 }).lpf(3)",
         },
     ],
     [
@@ -299,8 +302,8 @@ const CASES: readonly Case[] = [
             ['ann', '|gate: 11, |', ''],
         ],
         {
-            ann: "x: $saw('c2', { fm: 12, pw: 2 }).lpf(3)",
-            ben: "x: $saw('c2', { gate: 1, pw: 2 }).lpf(3)",
+            ann: "x: $saw('c2', { pw: 2 }).lpf(3)",
+            ben: "x: $saw('c2', { gate: 1, fm: 12, pw: 2 }).lpf(3)",
         },
     ],
     [
@@ -313,8 +316,8 @@ const CASES: readonly Case[] = [
             ['ben', '||fm', 'gate: 12, '],
         ],
         {
-            ann: "x: $saw('c2', { gate: 12, fm: 11, pw: 2 })",
-            ben: "x: $saw('c2', { gate: 1, pw: 2 })",
+            ann: "x: $saw('c2', { fm: 11, gate: 1, pw: 2 })",
+            ben: "x: $saw('c2', { gate: 12, pw: 2 })",
         },
     ],
 ];

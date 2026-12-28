@@ -350,8 +350,7 @@ code before running it, and subtracts that line.
   run.
 - **Effects** (`effects/`): what code can change, create or run when it runs,
   following the patch's own functions. Extract and inline use it to decide
-  whether moving or copying code changes what the patch does, and sessions
-  whether a call's options can trade places.
+  whether moving or copying code changes what the patch does.
 - **Run order** (`runOrder.ts`): which parts of a node may be skipped, run
   late, or suspend. Hoisting, `:=` checks, extract and inline share it.
 - **Sends** (`sends.ts`, `wrongSends.ts`): reads a `sends` option's entries,
@@ -374,7 +373,8 @@ order, with who wrote it and who took it out (`UndoneChar`), and answers in six
 steps:
 
 1. **What was only put back is as if nobody touched it** (`edits/retold.ts`):
-   what others took out and wrote again, and what the step moved, which stays
+   what others took out and wrote again, whether the step wrote all of that or
+   only part, and what the step moved, which stays
    where it is if others have changed it there. A call has its options once, so
    ones that come back beside new ones go in the same braces, with what others
    gave a value anew left as they have it (`edits/doubledBraces.ts`). A value that

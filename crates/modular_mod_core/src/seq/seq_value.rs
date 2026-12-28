@@ -441,7 +441,7 @@ fn value_to_json<V: IntoValue>(value: deserr::Value<V>) -> serde_json::Value {
     }
 }
 
-/// Strudel-style alignment mode of a `.trans` link. Wire form uses
+/// Strudel-style alignment mode of a `.trans` or `.shift` link. Wire form uses
 /// lowercase strings (`"in"`, `"out"`, `"mix"`, `"squeeze"`,
 /// `"squeezeout"`, `"reset"`, `"restart"`) to match the TS builder.
 /// Mirrors [`modular_pattern::sp_combine::SpAlignmentMode`].
@@ -512,6 +512,28 @@ pub struct TransPatternPayload {
 #[serde(rename_all = "PascalCase")]
 pub enum TransKindTag {
     TransPattern,
+}
+
+/// JSON payload for `pattern.shift(volts)`: add `volts` to each note of
+/// `pattern`, aligned by `mode`. On a scale pattern they are added once the
+/// degree has resolved to a voltage. `volts` follows [`FactorPayload`]'s
+/// const-vs-pattern duality.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ShiftPatternPayload {
+    /// Discriminator — TS-side `.shift` sets this so the `SeqPatternSource`
+    /// untagged enum picks the `Shift` variant.
+    #[serde(rename = "__kind")]
+    pub kind: ShiftKindTag,
+    pub pattern: Box<SeqPatternSource>,
+    pub volts: FactorPayload,
+    pub mode: SpAlignmentMode,
+}
+
+/// Phantom discriminator matching the literal `"ShiftPattern"` string.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "PascalCase")]
+pub enum ShiftKindTag {
+    ShiftPattern,
 }
 
 /// Cycle count for an `$arrange(...)` section: a finite positive integer, or
@@ -740,8 +762,8 @@ pub struct GlidePatternPayload {
     pub mode: GlideMode,
 }
 
-/// Wire-level dispatch shape: a `.scale`/`.trans`/`.fast`/`.slow`/`.struct`/
-/// `.beat`/`.glide` wrapper, an `$arrange` payload, or a single
+/// Wire-level dispatch shape: a `.scale`/`.trans`/`.shift`/`.fast`/`.slow`/
+/// `.struct`/`.beat`/`.glide` wrapper, an `$arrange` payload, or a single
 /// `ParsedPatternPayload` (a bare `$(...)`).
 ///
 /// The `__kind`-tagged variants are listed before the untagged `Single`; each
@@ -759,6 +781,7 @@ pub enum SeqPatternSource {
     Arrange(ArrangePatternPayload),
     Scale(ScalePatternPayload),
     Trans(TransPatternPayload),
+    Shift(ShiftPatternPayload),
     Single(ParsedPatternPayload),
 }
 
@@ -783,6 +806,7 @@ impl SeqPatternSource {
             SeqPatternSource::Arrange(p) => p.sections.first()?.pattern.kit_symbols(),
             SeqPatternSource::Scale(_)
             | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Shift(_)
             | SeqPatternSource::Single(_) => None,
         }
     }
@@ -790,7 +814,7 @@ impl SeqPatternSource {
     /// Every distinct word the pattern plays as a value, in source order;
     /// none from a kit, which plays its words. Operand patterns (`.struct`,
     /// `.fast` factors) are skipped, since no kit plays them, and so are
-    /// `.scale` and `.trans`, which a kit refuses.
+    /// `.scale`, `.trans` and `.shift`, which a kit refuses.
     fn collect_value_words(&self, words: &mut Vec<String>) {
         match self {
             SeqPatternSource::Single(p) => collect_words(&p.ast, words),
@@ -803,7 +827,10 @@ impl SeqPatternSource {
                 .sections
                 .iter()
                 .for_each(|section| section.pattern.collect_value_words(words)),
-            SeqPatternSource::Kit(_) | SeqPatternSource::Scale(_) | SeqPatternSource::Trans(_) => {}
+            SeqPatternSource::Kit(_)
+            | SeqPatternSource::Scale(_)
+            | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Shift(_) => {}
         }
     }
 }

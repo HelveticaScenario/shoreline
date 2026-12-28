@@ -42,6 +42,7 @@ const RESERVED_MEMBER_NAMES: &[&str] = &[
     "glide",
     "scale",
     "trans",
+    "shift",
     "playhead",
     "ribbon",
     "kit",

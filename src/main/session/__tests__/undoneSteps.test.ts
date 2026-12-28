@@ -105,6 +105,47 @@ describe('an edit that someone else replaced, and played', () => {
     );
 });
 
+describe('code that someone else deleted', () => {
+    const OPTIONS = "x: $saw('c', { gate: 1, fm: 2, pw: 3 })\n";
+    const playsOf = (who: string) => sim.preview(who).source;
+
+    it('stays deleted when a performer undoes an edit of their own', async () => {
+        await begin(OPTIONS);
+        all([['ben', 'fm: |2|', '7'], ['ann', '|, pw: 3|', ''], BEN_UNDOES]);
+        expect(sim.docText()).toBe(OPTIONS.replace(', pw: 3', ''));
+        expect(sim.claimOwners()).toEqual({ 'track:x::saw.pw': 'ann' });
+        expect(playsOf('ben')).toBe(OPTIONS);
+    });
+
+    it('stays deleted when a performer undoes what they had changed in it', async () => {
+        await begin(OPTIONS);
+        all([['ben', 'pw: |3|', '7'], ['ann', '|, pw: 7|', ''], BEN_UNDOES]);
+        expect(sim.docText()).toBe(OPTIONS.replace(', pw: 3', ''));
+        expect(sim.claimOwners()).toEqual({ 'track:x::saw.pw': 'ann' });
+    });
+
+    it('is nobody’s edit once a performer types it as it plays', async () => {
+        await begin(OPTIONS);
+        all([
+            ['ann', '|, pw: 3|', ''],
+            ['ben', 'fm: 2||', ', pw: 3'],
+        ]);
+        expect(sim.claimOwners()).toEqual({});
+        expect(playsOf('ann')).toBe(OPTIONS);
+    });
+
+    it('is of whoever types it again, if it was not playing', async () => {
+        await begin(OPTIONS);
+        all([
+            ['ann', 'pw: 3||', ', sync: 4'],
+            ['ann', '|, sync: 4|', ''],
+            ['ben', 'pw: 3||', ', sync: 4'],
+        ]);
+        expect(sim.claimOwners()).toEqual({ 'track:x::saw.sync': 'ben' });
+        expect(playsOf('ann')).toBe(OPTIONS);
+    });
+});
+
 describe.each([
     ['typed', true],
     ['pasted', false],
