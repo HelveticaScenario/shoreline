@@ -350,8 +350,7 @@ code before running it, and subtracts that line.
   run.
 - **Effects** (`effects/`): what code can change, create or run when it runs,
   following the patch's own functions. Extract and inline use it to decide
-  whether moving or copying code changes what the patch does, and sessions
-  whether a call's options can trade places.
+  whether moving or copying code changes what the patch does.
 - **Run order** (`runOrder.ts`): which parts of a node may be skipped, run
   late, or suspend. Hoisting, `:=` checks, extract and inline share it.
 - **Sends** (`sends.ts`, `wrongSends.ts`): reads a `sends` option's entries,
