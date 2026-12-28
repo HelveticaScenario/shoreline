@@ -1,5 +1,6 @@
 import type { EditKind } from '../../../shared/sessionTypes';
 import type { TextEdit } from './changes';
+import { entryIn } from './telling';
 
 /** An edit, with who made it and how. */
 export interface Written extends TextEdit {
@@ -12,9 +13,13 @@ export interface Made extends Written {
     readonly gone: string;
 }
 
+/** Whether an edit undoes or redoes one that was typed. */
+export const isTakenBack = ({ kind }: Written): boolean =>
+    kind === 'undo' || kind === 'redo';
+
 /** Whether an edit can be part of one that its author made before. */
-export const canGoOn = ({ kind }: Written): boolean =>
-    kind === 'typing' || kind === 'undo';
+export const canGoOn = (made: Written): boolean =>
+    made.kind === 'typing' || isTakenBack(made);
 
 const growthOf = ({ end, start, text }: TextEdit) =>
     text.length - (end - start);
@@ -194,15 +199,13 @@ interface Later {
     readonly k: number;
 }
 
-const codeIn = (text: string) => text.replaceAll(/^[\s,]+|[\s,]+$/g, '');
-
 /**
  * Whether `next` is no part of `made`, as its author moved code between the two:
  * `made` took out some that they have put elsewhere since, so `next` is not in
  * place of that, or `next` puts back what they took out since.
  */
 function isMoved(made: Made, later: readonly Later[], next: Made): boolean {
-    const [gone, back] = [codeIn(made.gone), codeIn(next.text)];
+    const [gone, back] = [entryIn(made.gone), entryIn(next.text)];
     const since = later
         .map((each) => each.made)
         .filter(({ author }) => author === made.author);
@@ -214,7 +217,7 @@ function isMoved(made: Made, later: readonly Later[], next: Made): boolean {
             )) ||
         // A value can be written in two places.
         (/[([{:]/.test(back) &&
-            since.some((each) => codeIn(each.gone) === back))
+            since.some((each) => entryIn(each.gone) === back))
     );
 }
 

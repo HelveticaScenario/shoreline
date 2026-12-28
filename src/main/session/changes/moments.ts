@@ -1,8 +1,10 @@
 import { diffEdits, type FacetParamResolver } from '@shoreline/lang';
 import { commit, has, type State, textOf } from './changes';
+import { asPlayed } from './asPlayed';
 import {
     canGoOn,
     goneOn,
+    isTakenBack,
     type Made,
     onlyNew,
     together,
@@ -32,12 +34,13 @@ import { mergedIn } from './merging';
 import { lineMove } from './movedLines';
 import { playAs, withMoves } from './moving';
 import { compose } from './needs';
+import { wholeOptions } from './optionMoves';
 import { remembered } from './recalling';
-import { reordered } from './reordering';
 import { settleBeside } from './settle';
-import { controlEditIn } from './controlEditing';
+import { controlEditIn, isLayoutIn } from './controlEditing';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
+import { putBack, untouched } from './untouched';
 import { unmoved } from './unmoving';
 
 /** The buffer as it was when someone asked for an update, until it lands. */
@@ -53,6 +56,7 @@ const WAYS = {
     control: controlEditIn,
     // What it changes besides the layout takes no one's code either.
     format: controlEditIn,
+    redo: undoIn,
     typing: typeIn,
     undo: undoIn,
 };
@@ -266,9 +270,19 @@ export class Timeline {
             { followed, state: told, steps: now.steps },
             made,
         );
+        const left = followedTo(state, next, made);
+        const last = canGoOn(made)
+            ? asPlayed(wholeOptions(left, made), made)
+            : left;
         return {
-            past: pastWith(past, now, next, author, told !== state),
-            state: followedTo(state, next, made),
+            past: pastWith(
+                past,
+                now,
+                { ...next, state: last },
+                author,
+                told !== state,
+            ),
+            state: last,
             steps: next.steps,
         };
     }
@@ -323,8 +337,9 @@ export class Timeline {
                         ? first
                         : this.madeSince(start, others, since)) ?? now;
                 // An undo writes those again.
-                const deleted =
-                    made.kind === 'undo' ? [] : addedIn(first.state, one);
+                const deleted = isTakenBack(made)
+                    ? []
+                    : addedIn(first.state, one);
                 const changes = each.state.changes.filter(
                     (change) => !has(deleted, change),
                 );
@@ -387,11 +402,13 @@ export class Timeline {
     private readonly edited = (state: State, written: Written): State => {
         const { made, state: clear } = clearOf(state, written);
         const resolver = this.paramResolver();
-        const next = settleBeside(
-            WAYS[made.kind](clear, made, resolver),
+        const way = isLayoutIn(clear, made) ? controlEditIn : WAYS[made.kind];
+        const told = settleBeside(
+            way(clear, made, resolver),
             made.author,
             resolver,
         );
-        return reordered(clear, next, made, resolver);
+        const left = canGoOn(made) ? untouched(clear, told, made) : told;
+        return made.kind === 'undo' ? putBack(clear, left, made) : left;
     };
 }

@@ -383,7 +383,7 @@ const CASES: readonly Case[] = [
         {
             bob: "x: $saw('c', { fm: 3, gate: 6, pw: 2 })",
             cy: "x: $saw('c', { gate: 1, shape: 4, pw: 2 })",
-            fred: "x: $saw('c', { phase: 5, gate: 1, pw: 2 })",
+            fred: "x: $saw('c', { gate: 1, phase: 5, pw: 2 })",
         },
     ],
 ];

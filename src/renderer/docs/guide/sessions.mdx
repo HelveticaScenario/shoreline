@@ -68,16 +68,18 @@ each other up:
   own edits does stop it, and only you see the error.
 - **If your edits need someone else's**, such as a `const` they haven't played
   yet, Shoreline shows you theirs and asks before it plays them along with yours.
-- **An edit belongs to whoever changed it last**, until it plays or is put back
-  to what is playing. A new track or module belongs as a whole to whoever last
-  typed in it. Undoing a change to someone's edit gives it back to them, and
-  neither moving a control nor formatting changes whose code it is.
-- **Options belong to whoever wrote each one.** If someone gives a playing module
-  `{ fm: 1 }` and you add `sync: 2` to it, either of you can update first, and
-  the braces and commas follow. If you undo adding options while someone else's
-  are among them, theirs stay, with the braces. The same goes for entries added
-  to a list that is playing. Putting a module's options in another order plays
-  the same, so it is nobody's edit.
+- **An edit belongs to whoever touched it last**, until it plays or is put back
+  to what is playing. Typing, pasting, moving and renaming all count.
+- **A new track or module is one piece until it first plays.** Whoever touched
+  any of it last has all of it, so agree on who updates it.
+- **In code that is playing, each option, value and list entry is its own
+  piece.** If someone gives a playing module `{ fm: 1 }` and you add `sync: 2` to
+  it, either of you can update first. The braces, commas and spacing are nobody's
+  and follow by themselves.
+- **Moving a control or formatting never changes whose code it is.**
+- **Undo gives back what you took.** Undoing a change to someone's edit makes it
+  theirs again, or leaves it with whoever has changed it since. If you undo adding
+  options while someone else's are among them, theirs stay.
 - **Your edits are blue**, like your cursor and selection, and everyone else's
   are orange. The others' names and cursors have colors of their own, never
   either of those.

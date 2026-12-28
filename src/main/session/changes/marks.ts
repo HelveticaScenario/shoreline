@@ -8,6 +8,8 @@ import { type Change, isMark, marked, type State, updateOf } from './changes';
 import { type Fault, faultsIn } from './faults';
 import { commasFor } from './commas';
 import { readPatch } from './patches';
+import { placesOf } from './places';
+import { depthOf } from './telling';
 
 /**
  * The braces and commas around entries. People hold entries, and an update has
@@ -106,11 +108,76 @@ interface Mended {
     readonly edits: readonly SourceEdit[];
 }
 
-/** The update that `plays` make, with the commas that it takes to play. */
+/**
+ * The braces that entries in `plays` go in where someone else has deleted only
+ * one of those that they were written in.
+ */
+function bracesFor(state: State, plays: ReadonlySet<Change>): SourceEdit[] {
+    const { changes, playing } = state;
+    const pairs = bracesIn(state);
+    const isIn = (k: number) =>
+        pairs.some(([first, last]) => first <= k && k <= last);
+    const places = placesOf(changes.filter((change) => plays.has(change)));
+    return changes.flatMap((brace, k) => {
+        const isHere = ({ from, to }: Change) =>
+            from === brace.from && to === brace.from;
+        const isStray =
+            isHere(brace) &&
+            isMark(playing, brace) &&
+            isBrace(brace) &&
+            !plays.has(brace) &&
+            !isIn(k);
+        // The other one can be in more that someone wrote.
+        const depth = isStray
+            ? depthOf(
+                  changes
+                      .filter(isHere)
+                      .map(({ text }) => text)
+                      .join(''),
+              )
+            : 0;
+        const isAlone = isOpening(brace) ? depth > 0 : depth < 0;
+        const entries = places.filter(({ change }) => {
+            const i = changes.indexOf(change);
+            return (
+                isHere(change) &&
+                !isMark(playing, change) &&
+                !isIn(i) &&
+                i < k !== isOpening(brace)
+            );
+        });
+        const [first, last] = [entries.at(0), entries.at(-1)];
+        if (!isAlone || !first || !last) {
+            return [];
+        }
+        const start = first.start + first.change.text.search(/[^\s,]/);
+        return [
+            { end: start, start, text: '{ ' },
+            { end: last.end, start: last.end, text: ' }' },
+        ];
+    });
+}
+
+/** The update that `plays` make, with the commas and braces that it takes to play. */
 export function mend(state: State, plays: ReadonlySet<Change>): Mended {
     const isPicked = (change: Change) => plays.has(change);
     const plain = updateOf(state, isPicked);
-    const { edits, text } = applyEdits(plain, commasFor(state, plays, plain));
+    const [open, close] = bracesFor(state, plays);
+    const commas = commasFor(state, plays, plain);
+    const { edits, text } = applyEdits(
+        plain,
+        open && close
+            ? [
+                  ...commas.filter(({ start }) => start <= open.start),
+                  open,
+                  ...commas.filter(
+                      ({ start }) => open.start < start && start < close.start,
+                  ),
+                  close,
+                  ...commas.filter(({ start }) => close.start <= start),
+              ]
+            : commas,
+    );
     const source = marked(state, isPicked, text);
     return { edits: source === plain ? [] : edits, source };
 }

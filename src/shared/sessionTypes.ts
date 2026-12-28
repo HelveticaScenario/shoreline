@@ -52,9 +52,16 @@ export interface RemoteCursorState {
 
 /**
  * What made an edit: typing, a control that wrote its value in the text, undoing
- * or redoing what was typed, or formatting the code.
+ * what was typed, formatting the code, or redoing what was undone. A message has
+ * the index of one.
  */
-export const EDIT_KINDS = ['typing', 'control', 'undo', 'format'] as const;
+export const EDIT_KINDS = [
+    'typing',
+    'control',
+    'undo',
+    'format',
+    'redo',
+] as const;
 
 export type EditKind = (typeof EDIT_KINDS)[number];
 

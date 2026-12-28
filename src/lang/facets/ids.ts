@@ -39,6 +39,8 @@ export interface DirtySlotFacet {
     readonly options?: SourceSpan;
     /** Whether it is an entry put in an object, or taken out of one. */
     readonly isEntry?: boolean;
+    /** Whether it is options with nothing in them, which change nothing. */
+    readonly isNothing?: boolean;
 }
 
 /** Splits a claim ID into its top-level slot ID and optional sub-slot facet key. */

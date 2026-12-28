@@ -6,6 +6,33 @@ broken or not, never affects another's update. That is proved, not only tested.
 
 **Covers:** `src/main/session/changes/`, `scripts/prove/`
 
+## The rules
+
+What performers can count on. Everything below serves these, and a change that
+breaks one is a bug, even where the result plays.
+
+1. **What you touch is yours until it matches what is playing again.** Typing,
+   pasting, dragging, moving and renaming all count, the first key as much as the
+   last. Moving an option is an edit to it like any other: with what someone else
+   changed inside it, it becomes the mover's. Whoever then changes it has the
+   whole move.
+2. **A new track or module is one piece until it plays.** Whoever touched any of
+   it last holds all of it, with the options and values in it.
+3. **Once it plays, each option, value and list entry is its own piece.** So are
+   the new ones that several performers add to it at once, also in options that
+   the module did not have before.
+4. **Layout, braces, commas and empty options around code that plays are
+   nobody's.** Space typed in someone's new track does not take it from them
+   either: that takes code.
+5. **Formatting and controls take nothing from anyone.**
+6. **Undo takes back only what you did, and makes nothing yours.** What you had
+   taken goes back to whoever held it before you. If someone else has touched it
+   since, it stays theirs.
+7. **Putting the text back as it was leaves everyone what they held then**, such
+   as deleting a stray key, or pasting code back where it was cut. Typing the same
+   code anywhere else is an edit.
+8. **Nobody's unfinished code stops anyone else's update.**
+
 ## The model
 
 A buffer is the text that plays and a list of **changes** to it that do not play
@@ -32,8 +59,8 @@ one, does whoever deletes the comma hold that code.
   the change it is written in, which stays with whoever holds it. Where nobody
   holds one, it is a change of whoever moved the control.
 - **`commit`**: an update lands. Its changes are playing, and the rest stay.
-- **`rebase`**: a control changes what plays, under the changes to it. So do an
-  option that was moved past others, and the commas that an update needs.
+- **`rebase`**: a control changes what plays, under the changes to it. So do the
+  commas that an update needs.
 - **`rediff`**: one performer's changes are told another way that reads the same,
   so that what someone else writes next is beside them and not in them.
 - **`rediffTaken`**: the same for edits that someone else took, so that they can
@@ -44,9 +71,9 @@ at once, and is written in the text when the control is let go.
 
 Formatting is nobody's edit. It does a `controlEdit` for nobody and a `commit` of
 what nobody then holds: the layout of someone's change stays in it, and the rest
-is laid out in what plays (`formatting.ts`). Moving an option is nobody's either:
-the `edit` that puts it there is followed by a `commit` of it and a `rebase` of
-whatever was changed in it, which stays with whoever changed it (`reordering.ts`).
+is laid out in what plays (`formatting.ts`). Space that someone types in code that
+someone else holds is written as a control's value is, and stays with the holder
+(`isLayoutIn` in `controlEditing.ts`).
 
 What a performer goes on typing or deleting in one place is one edit, however many
 keys it took, so typed code is told as pasted code is. With each key, `moments.ts`
@@ -105,7 +132,12 @@ code of its own. Typing or undoing that puts the text back as it was, since when
 nobody else wrote anything and nothing else has come to play, leaves everyone
 what they held then (`goneBack` in `goingBack.ts`). Any other undo goes on with
 the edit that it is in, as typing does, or is matched with what was taken
-(`undoing.ts`).
+(`undoing.ts`). In code that someone else has changed since, it is written as a
+control's value is, so it stays theirs. What it puts back is whoever's it was taken
+from, also where code beside it was deleted then and is back too, so that it goes
+after that and not before it (`putBack` in `untouched.ts`). Redoing is making the edit again, so it
+takes that code like any edit. A statement that reads as it plays has no changes,
+whoever put back what in it (`asPlayed.ts`).
 `recalling.ts` keeps each in every form it can be told in, since edits beside it
 can leave room for only one of them. Once an update plays the start or the end of
 one, such as the line break left of a deleted track, the rest is kept too. Only
@@ -129,11 +161,9 @@ and `rediffTaken`, and `proof/marks.dfy` about space, commas and braces.
 ## What is not proved
 
 Everything that reads the language is outside the proof. A mistake in it can
-divide edits badly but cannot break the rules above, but for one: where someone
-moves an option, `reordering.ts` changes what plays, and has to leave it the same
-to anyone who listens. Undoing that gives back the state that the option was moved
-in, which nobody else has edited since and no update has played in
-(`goingBack.ts`).
+divide edits badly but cannot break what is proved, but for one: where what plays
+comes back around code that someone else wrote, `untouched.ts` tells that as theirs
+by a `commit` and a `rebase`, and has to pick whoever held it.
 
 - **How an edit is told.** `clearing.ts` first tells what others added or deleted
   as beside the edit where it can (`sliding.ts`), a comma or space at the end of
@@ -183,18 +213,19 @@ in, which nobody else has edited since and no update has played in
   in a call of the patch's own function, which can tell whether it was given any.
   Someone's options are divided the same way if someone else closed the braces
   that they opened (`settleBeside` in `settle.ts`).
-- **What order options are in.** A module or a method plays the same whatever that
-  is, so moving one is nobody's edit: `reordering.ts` moves it in what plays too,
-  and undoing that puts what plays back in the order it was in.
-  What someone else changed in it or added stays theirs, and so does an option
-  that they wrote where others come back by an undo. It is an edit in a list, though
-  only of the entry that moves (`diffSlot` in `src/lang/facets/slotDiff.ts`), in an
-  object that is no call's options, such as an EQ band or a groove, and in a call
-  of the patch's own function. So it is between two options whose code could tell
-  which runs first: one binds a name with `:=` or changes something, and the other
-  changes or reads something (`orderedEntries` in `src/lang/facets/options.ts`).
+- **Who holds an option that moved.** Whoever moved it, as with any code that is cut
+  and pasted, and it goes from one to another whole: whoever changes or deletes it
+  where it is takes the deletion of it from where it plays too, and gives both back
+  (`optionMoves.ts`), so nobody is asked for the other half. An update has the
+  options in the order that it was written in, which plays the same. Once an option
+  is back where whoever wrote it had it, it is theirs again.
+- **What nobody holds.** Options with nothing in them, on a module or method that
+  plays the same without them, are no edit (`isNothing` in
+  `src/lang/facets/callArgs.ts`), and options that are only in another order
+  from what plays have no outline.
 - **Whether an update can play.** `marks.ts` first brings along the braces that
-  others typed around the sender's own entries, and `commas.ts` leaves one comma
+  others typed around the sender's own entries, or puts some there where whoever
+  typed them has deleted only one of the two, and `commas.ts` leaves one comma
   between each two, looking only where code that was apart now meets
   (`src/lang/edits/seams.ts`), and what someone commented out in the comment.
   `needs.ts` refuses an update whose own code still does not play (`faults.ts`),
@@ -217,9 +248,9 @@ in, which nobody else has edited since and no update has played in
   whatever anyone makes of it from then on. A comment or an entry that is written
   before it is none of it. An item is followed too if it plays and is not where
   the changes have it, since code that is part of a change can be told in more
-  than one place. Someone who deletes an item from where it moved to is
-  asked for the change that took it away. Someone who edits a moved method or
-  entry can take the whole move with it, and then nobody is asked.
+  than one place. Someone who deletes a method, list entry or statement from
+  where it moved to is asked for the change that took it away. Someone who edits it
+  there can take the whole move with it, and then nobody is asked.
 - **What is outlined.** `owners.ts` says who holds each part of a statement. It
   tells which statement is which with `pairSlots` (`src/lang/pairing.ts`), as the
   editor's outlines do, so both mean the same one by an ID. While a statement does
@@ -242,7 +273,9 @@ and `src/main/session/__tests__/lineFuzz.test.ts` that random ones play as whoev
 made them left them.
 `src/main/session/__tests__/sharedOptions.test.ts` and
 `src/main/session/__tests__/optionsFuzz.test.ts` check options that several
-performers write at once, undo and play in any order.
+performers write at once, move, undo and play in any order, and
+`src/main/session/__tests__/heldBy.test.ts` checks the rules at the top of this
+page one by one.
 `src/main/session/__tests__/typedEntries.test.ts` and the `typed` tests beside it
 check that code typed key by key is held as pasted code is, and plays as whoever
 wrote each entry left it, also where code is commented out

@@ -8,7 +8,7 @@ import {
     textOf,
     updateOf,
 } from './changes';
-import type { Written } from './backlog';
+import { isTakenBack, type Written } from './backlog';
 import { isBraceOf } from './marks';
 import { readPatch } from './patches';
 import { placesOf } from './places';
@@ -102,10 +102,8 @@ function isUndone(state: State, change: Change): boolean {
     );
 }
 
-export function habitsOf(
-    state: State,
-    { author, end, kind, start, text }: Written,
-): Habits {
+export function habitsOf(state: State, made: Written): Habits {
+    const { author, end, start, text } = made;
     const { changes, playing } = state;
     const live = textOf(state);
     const before = live[start - 1];
@@ -155,7 +153,7 @@ export function habitsOf(
         // unless both are parts of a deletion that is not done yet. What they
         // undo goes in the change that they made there.
         const isApart =
-            kind !== 'undo' &&
+            !isTakenBack(made) &&
             (isLine ||
                 (isLeft && isNext(change)) ||
                 (text === '' && !isUndone(state, change)));

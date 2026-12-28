@@ -152,11 +152,13 @@ function diffTexts(
 
 /**
  * What of a slot's live source differs from its committed running source. A list
- * that is only in another order is one facet.
+ * that is only in another order is one facet. Options with nothing in them are
+ * none, as layout is.
  */
 export const diffSlotFacets = (
     ...texts: SlotTexts
-): readonly DirtySlotFacet[] => diffTexts(false, ...texts).facets;
+): readonly DirtySlotFacet[] =>
+    diffTexts(false, ...texts).facets.filter(({ isNothing }) => !isNothing);
 
 /**
  * What of a slot's live source differs from its committed running source, with

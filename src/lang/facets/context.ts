@@ -71,9 +71,10 @@ export function reportFacet(
     committed: SourceSpan | null,
     {
         isEntry,
+        isNothing,
         joint,
         options,
-    }: Pick<DirtySlotFacet, 'isEntry' | 'joint' | 'options'> = {},
+    }: Pick<DirtySlotFacet, 'isEntry' | 'isNothing' | 'joint' | 'options'> = {},
 ): void {
     ctx.facets.push({
         committedSpan: committed && {
@@ -86,6 +87,7 @@ export function reportFacet(
         facetId: makeFacetId(ctx.slotId, facetKey),
         facetKey,
         ...(isEntry && { isEntry }),
+        ...(isNothing && { isNothing }),
         ...(joint && { joint }),
         kind,
         label,

@@ -5,6 +5,7 @@ import {
     edit,
     type Habits,
     has,
+    NOBODY,
     type State,
     type TextEdit,
     textOf,
@@ -14,7 +15,8 @@ import { habitsIn, placesBeside } from './placing';
 import { givenBack } from './returning';
 import { give, isOpenTo, swap, withoutNone } from './telling';
 import { isSameCode } from './patches';
-import { placesOf } from './places';
+import { meets, type Place, placesOf } from './places';
+import { settle } from './settle';
 import { habitsOf, tidy } from './typing';
 
 /**
@@ -51,10 +53,70 @@ export function undoIn(
             isOpenTo(state, made),
         ),
     );
-    return undone.changes
-        .filter((each) => each.owner === author && !has(state.changes, each))
-        .reduce(laidOutBack, undone);
+    return (
+        leftIn(state, undone, made, paramResolver) ??
+        undone.changes
+            .filter(
+                (each) => each.owner === author && !has(state.changes, each),
+            )
+            .reduce(laidOutBack, undone)
+    );
 }
+
+/**
+ * What undoing in an edit that someone else has touched since leaves: it is
+ * still theirs. Null where they hold it anyway, as `undone` has it, or where all
+ * that they wrote is undone or replaced. Redoing is making the edit again.
+ */
+function leftIn(
+    state: State,
+    undone: State,
+    made: Written,
+    paramResolver: FacetParamResolver | undefined,
+): State | null {
+    const { author, end, kind, start } = made;
+    const isIn = (place: Place) =>
+        start === end
+            ? place.start < start && start < place.end
+            : place.start <= start &&
+              end <= place.end &&
+              end - start < place.end - place.start;
+    const places = placesOf(state.changes);
+    // What they undo can be their own beside it, or that they deleted there.
+    const isOwn = state.changes.some(
+        (each) => each.owner === author && !has(undone.changes, each),
+    );
+    const holder = places.find(isIn)?.change;
+    const at = { end: start + made.text.length + 1, start: start - 1 };
+    const isAuthors = placesOf(undone.changes).some(
+        (place) => place.change.owner === author && meets(at, place),
+    );
+    if (
+        kind !== 'undo' ||
+        !holder ||
+        isOwn ||
+        [author, NOBODY].includes(holder.owner) ||
+        !isAuthors
+    ) {
+        return null;
+    }
+    const left = controlEdit(
+        state,
+        made,
+        author,
+        only(holder),
+        (plain) => plain,
+    );
+    return settle(left, holder.owner, paramResolver);
+}
+
+/** Has an edit made in one change. */
+const only = (one: Change): Habits => ({
+    ceiling: (at) => at,
+    floor: (at) => at,
+    joins: (each) => each === one,
+    precedes: () => false,
+});
 
 const wordsOf = (text: string) => (text.match(/\w+/g) ?? []).join(' ');
 
@@ -82,12 +144,6 @@ function laidOutBack(state: State, change: Change): State {
     if (!was) {
         return state;
     }
-    const only = (one: Change): Habits => ({
-        ceiling: (at) => at,
-        floor: (at) => at,
-        joins: (each) => each === one,
-        precedes: () => false,
-    });
     const back = edit(
         state,
         { end, start, text: was.text },

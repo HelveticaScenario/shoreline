@@ -91,17 +91,16 @@ const EITHER_FIRST: readonly Case[] = [
         what: 'taking out the entry before a new one, with its comma',
     },
     {
-        // The order that everyone sees is the order that plays.
-        bob: "x: $saw('c', { sync: 2, fm: 5 })",
+        bob: "x: $saw('c', { fm: 1, sync: 2 })",
         both: "x: $saw('c', { sync: 2, fm: 5 })",
         edits: [
             ['bob', 'fm: |1|', '5'],
             ['fred', '|fm: 5, |', ''],
             ['fred', 'sync: 2||', ', fm: 5'],
         ],
-        fred: "x: $saw('c', { sync: 2, fm: 1 })",
+        fred: "x: $saw('c', { sync: 2, fm: 5 })",
         playing: "x: $saw('c', { fm: 1, sync: 2 })",
-        what: 'an option moved past another, which is no edit',
+        what: 'an option moved with the value that someone else gave it',
     },
     {
         bob: "x: $saw('c', { fmMode: 3, fm: 2, gate: 1, pw: 1 })",
@@ -118,19 +117,19 @@ const EITHER_FIRST: readonly Case[] = [
         what: 'an option added where one was that has moved and is deleted',
     },
     {
-        bob: "x: $saw('c', { pw: $sine('c', { fm: 7 }), gate: 1 })",
+        bob: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
         both: "x: $saw('c', { pw: $sine('c', { fm: 7 }), gate: 1 })",
         edits: [
             ['bob', 'fm: |2|', '7'],
             ['fred', "|, pw: $sine('c', { fm: 7 })|", ''],
             ['fred', '{ ||gate', "pw: $sine('c', { fm: 7 }), "],
         ],
-        fred: "x: $saw('c', { pw: $sine('c', { fm: 2 }), gate: 1 })",
+        fred: "x: $saw('c', { pw: $sine('c', { fm: 7 }), gate: 1 })",
         playing: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
         what: 'an edit inside an option that moves',
     },
     {
-        bob: "x: $saw('c', { fm: 3, pw: $sine('c', { fm: 7 }), gate: 1 })",
+        bob: "x: $saw('c', { fm: 3, gate: 1, pw: $sine('c', { fm: 2 }) })",
         both: "x: $saw('c', { fm: 3, pw: $sine('c', { fm: 7 }), gate: 1 })",
         edits: [
             ['bob', 'fm: |2|', '7'],
@@ -138,19 +137,19 @@ const EITHER_FIRST: readonly Case[] = [
             ['fred', "|, pw: $sine('c', { fm: 7 })|", ''],
             ['fred', '||gate', "pw: $sine('c', { fm: 7 }), "],
         ],
-        fred: "x: $saw('c', { pw: $sine('c', { fm: 2 }), gate: 1 })",
+        fred: "x: $saw('c', { pw: $sine('c', { fm: 7 }), gate: 1 })",
         playing: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
         what: 'an edit inside, as a new one is named',
     },
     {
-        bob: "x: $saw('c', { pw: $sine('c', { fm: 2, sync: 3 }), gate: 1 })",
+        bob: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
         both: "x: $saw('c', { pw: $sine('c', { fm: 2, sync: 3 }), gate: 1 })",
         edits: [
             ['bob', 'fm: 2||', ', sync: 3'],
             ['fred', "|, pw: $sine('c', { fm: 2, sync: 3 })|", ''],
             ['fred', '{ ||gate', "pw: $sine('c', { fm: 2, sync: 3 }), "],
         ],
-        fred: "x: $saw('c', { pw: $sine('c', { fm: 2 }), gate: 1 })",
+        fred: "x: $saw('c', { pw: $sine('c', { fm: 2, sync: 3 }), gate: 1 })",
         playing: "x: $saw('c', { gate: 1, pw: $sine('c', { fm: 2 }) })",
         what: 'a new option inside one that moves',
     },
@@ -276,8 +275,8 @@ it.each<[where: string, edits: readonly Edit[], bobs: string, freds: string]>([
             ['fred', '|fm: 4, |', ''],
             ['fred', 'sync: 2||', ', fm: 4'],
         ],
-        'sync:2,fm:4,pw:5',
-        'sync:2,fm:1,shape:3',
+        'sync:2,fm:1,pw:5',
+        'sync:2,fm:4,shape:3',
     ],
     [
         'right before one of theirs, from right after another',
@@ -287,8 +286,8 @@ it.each<[where: string, edits: readonly Edit[], bobs: string, freds: string]>([
             ['fred', '|, fm: 4|', ''],
             ['fred', 'sync: 2||', ', fm: 4'],
         ],
-        'sync:2,fm:4',
-        'sync:2,fm:1,shape:3,pw:5',
+        'sync:2,fm:1',
+        'sync:2,fm:4,shape:3,pw:5',
     ],
     [
         'past one that they wrote in place of another of theirs',
@@ -299,11 +298,11 @@ it.each<[where: string, edits: readonly Edit[], bobs: string, freds: string]>([
             ['fred', '|, fm: 4|', ''],
             ['fred', '||pw', 'fm: 4, '],
         ],
-        'sync:2,fm:4',
-        'sync:2,fm:1,pw:6',
+        'sync:2,fm:1',
+        'sync:2,fm:4,pw:6',
     ],
 ])(
-    'an entry keeps who changed it when someone moves it %s',
+    'an entry that someone changed is of whoever moves it %s',
     async (_, edits, bobs, freds) => {
         await edited(
             "x: $saw('c', { sync: 2, fm: 1 })",
@@ -316,7 +315,7 @@ it.each<[where: string, edits: readonly Edit[], bobs: string, freds: string]>([
     },
 );
 
-it('a new entry keeps who wrote it when whoever moved it types beside it', async () => {
+it('a new entry is of whoever moved it once they type beside it', async () => {
     const edits: readonly Edit[] = [
         ['bob', '{||}', ' fm: 1'],
         ['fred', '{ ||fm', 'sync: 2, '],
@@ -329,8 +328,8 @@ it('a new entry keeps who wrote it when whoever moved it types beside it', async
     await edited("x: $saw('c', {})", edits, false);
     write('fred', 'gate: 3, ||fm', 'sync: 5, ', true);
     const plays = (who: string) => track(sim.preview(who).source);
-    expect(plays('bob')).toBe("x:$saw('c',{fm:1,pw:4})");
-    expect(plays('fred')).toBe("x:$saw('c',{gate:3,sync:5})");
+    expect(plays('bob')).toBe("x:$saw('c',{pw:4})");
+    expect(plays('fred')).toBe("x:$saw('c',{gate:3,sync:5,fm:1})");
 });
 
 describe('undoing options that someone else wrote in', () => {

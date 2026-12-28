@@ -119,7 +119,8 @@ export function createPeerDocs(options: {
             if (disconnected.has(peerId)) {
                 return;
             }
-            const kind = origin === undo ? 'undo' : 'typing';
+            const way = undo.redoing ? 'redo' : 'undo';
+            const kind = origin === undo ? way : 'typing';
             if (peerId === hostPeerId) {
                 docs.applyLocalRendererUpdate(filePath, update, kind);
             } else {
