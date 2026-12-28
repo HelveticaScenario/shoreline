@@ -46,9 +46,12 @@ export function untouched(before: State, after: State, made: Written): State {
             return undefined;
         }
         const back = written <= first ? by : 0;
-        return were.find(
-            (was) => was.start <= first - back && last - back <= was.end,
-        )?.change.owner;
+        const was = were.find(
+            (each) => each.start <= first - back && last - back <= each.end,
+        );
+        // Whoever takes out some of what someone wrote has what is left of it.
+        const isCut = was && was.start < end && start < was.end && start < end;
+        return isCut ? undefined : was?.change.owner;
     };
     return placesOf(after.changes).reduceRight((next, place) => {
         const { change, k } = place;
@@ -236,7 +239,7 @@ function withBack(state: State, i: number, k: number): State {
 type Told = readonly [from: number, to: number, text: string, owner: string];
 
 /** `state` with change `k` `owner`'s, as if they had written it. */
-function heldBy(state: State, k: number, owner: string): State {
+export function heldBy(state: State, k: number, owner: string): State {
     const { changes, playing } = state;
     const { from, text, to } = changes[k];
     const landed = commit(state, (change) => change === changes[k]);

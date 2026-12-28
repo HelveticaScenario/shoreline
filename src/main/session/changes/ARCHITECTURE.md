@@ -106,7 +106,7 @@ six steps:
    or right beside them, or in or right beside an edit that is, or land updates.
    Each still replaces the same code with the same.
 3. **What others write elsewhere never reaches your update.** It plays the same,
-   to the character, but for the commas of rule 11. The one thing it can gain is
+   to the character, but for the commas of point 11. The one thing it can gain is
    an edit of yours that they took and give back.
 4. **Writing in the text never changes what plays.**
 5. **Updates add up.** After someone else's lands, yours plays both.
@@ -219,13 +219,19 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   (`optionMoves.ts`), so nobody is asked for the other half. An update has the
   options in the order that it was written in, which plays the same. Once an option
   is back where whoever wrote it had it, it is theirs again.
+- **What an undo gives back.** `reversing.ts` finds the edit that an undo takes back
+  among the latest ones, with whose the code was then: what someone deleted and has
+  back is not told by how it reads, where others can have written the same.
+  Once someone undoes part of code that someone else holds, `originals.ts` has what
+  each had of it before remembered without that part, so that it still goes back to
+  them.
 - **What nobody holds.** Options with nothing in them, on a module or method that
   plays the same without them, are no edit (`isNothing` in
   `src/lang/facets/callArgs.ts`), and options that are only in another order
   from what plays have no outline.
 - **Whether an update can play.** `marks.ts` first brings along the braces that
   others typed around the sender's own entries, or puts some there where whoever
-  typed them has deleted only one of the two, and `commas.ts` leaves one comma
+  typed them has deleted only one of the two and it does not play without, and `commas.ts` leaves one comma
   between each two, looking only where code that was apart now meets
   (`src/lang/edits/seams.ts`), and what someone commented out in the comment.
   `needs.ts` refuses an update whose own code still does not play (`faults.ts`),
@@ -262,8 +268,8 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   came after on top once it lands, with what one performer went on typing in one
   place as one edit if that leaves the text as it is.
 
-`src/main/session/__tests__/brokenCode.test.ts` checks rule 3 through all of
-this, `src/main/session/__tests__/besideEdits.test.ts` and
+`src/main/session/__tests__/brokenCode.test.ts` checks point 3 of what is
+proved through all of this, `src/main/session/__tests__/besideEdits.test.ts` and
 `src/main/session/__tests__/besideEntries.test.ts` check code written right
 beside someone else's, and `src/main/session/__tests__/facetFuzz.test.ts` and
 `src/main/session/__tests__/trackFuzz.test.ts` check who ends up holding what.
@@ -292,6 +298,7 @@ making what others typed in other statements again leaves what it left.
 someone else's gives it back, whatever else happened since, and
 `src/main/session/__tests__/undoneInTurn.test.ts` that two performers can undo and
 redo what they wrote in each other's code in any order.
-`src/main/session/__tests__/controlHolders.test.ts` checks rules 8 and 9, and
+`src/main/session/__tests__/controlHolders.test.ts` checks points 8 and 9 of
+what is proved, and
 `src/main/session/__tests__/formatFuzz.test.ts` that formatting changes nothing
 that anyone plays or holds, whatever controls move and updates land around it.

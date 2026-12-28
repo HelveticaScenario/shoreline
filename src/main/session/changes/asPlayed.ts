@@ -3,6 +3,7 @@ import { type Change, edit, growth, rediff, textOf } from './changes';
 import type { Tracked } from './items';
 import { playedOf, readPatch } from './patches';
 import { placesOf } from './places';
+import { only } from './placing';
 
 /**
  * `state` without the changes to the statement that `made` is in where that is
@@ -31,15 +32,13 @@ export function asPlayed(state: Tracked, made: Written): Tracked {
     ) {
         return state;
     }
-    const joins = (change: Change) =>
-        own.some((each) => each.change === change);
     const [from, to] = [own[0].start, own.at(-1)!.end];
     // As one edit of the whole, which then changes nothing.
     const one = edit(
         state,
         { end: to, start: from, text: text.slice(from, to) },
         made.author,
-        { ceiling: (x) => x, floor: (x) => x, joins, precedes: () => false },
+        only(...own.map((each) => each.change)),
         (plain) => plain,
     );
     const { k } = own[0];

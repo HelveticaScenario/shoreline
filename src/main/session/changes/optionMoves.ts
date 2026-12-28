@@ -5,7 +5,9 @@ import { isOption } from './finding';
 import { movedIn } from './halves';
 import { goneFrom, type Item, type Tracked } from './items';
 import { placesOf } from './places';
-import { give } from './telling';
+import { only } from './placing';
+import { entryIn, give } from './telling';
+import { heldBy } from './untouched';
 
 /**
  * An option that someone moved is one edit: whoever changes it holds that it is
@@ -53,6 +55,32 @@ export function wholeOptions(state: Tracked, { author }: Written): Tracked {
     };
 }
 
+/**
+ * `state`, which an edit of `author`'s left, with each option that someone else
+ * deleted where it had been moved to gone from where it plays by them. The edit
+ * can go on with one from before that.
+ */
+export function stillGone(state: Tracked, author: string): Tracked {
+    const followed = followedIn(state.followed);
+    const gone = goneFrom(state).flatMap(({ change, item }) => {
+        const was = followed({ item });
+        const { from, owner, text, to } = change;
+        const isAlone =
+            text === '' && entryIn(state.playing.slice(from, to)) === item.code;
+        return isOption(item) && isAlone && owner === author && was?.at === null
+            ? [{ by: was.by, change }]
+            : [];
+    });
+    const next = gone.reduce<State>(
+        (now, { by, change }) =>
+            by === null || by === author || by === NOBODY
+                ? now
+                : heldBy(now, state.changes.indexOf(change), by),
+        state,
+    );
+    return { ...next, followed: state.followed };
+}
+
 /** `state` with `item`, which someone else took away, taken away by `author`. */
 function takenBy(state: State, item: Item, author: string): State {
     const apart = itemApart(state, item);
@@ -81,12 +109,7 @@ function handedTo(
         state,
         { end: start, start, text: '' },
         author,
-        {
-            ceiling: (at) => at,
-            floor: (at) => at,
-            joins: (each) => each === place.change,
-            precedes: () => false,
-        },
+        only(place.change),
         (plain) => (owner === author ? plain : give(plain, k, owner)),
     );
 }

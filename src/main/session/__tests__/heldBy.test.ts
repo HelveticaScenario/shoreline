@@ -305,28 +305,87 @@ check('empty options', [
     ],
 ]);
 
-const TWO: readonly Edit[] = [
-    ['ann', "'c'||", ', { gate: 1 }'],
-    ['ben', 'gate: 1||', ', pw: 2'],
-];
+check('someone who deletes some of what someone else wrote', [
+    [
+        'has it, with the comma before it',
+        "x: $saw('c', { gate: 1 })",
+        [
+            ['ben', 'gate: 1||', ', pw: 2'],
+            ['ann', 'gate: 1|,| pw', ''],
+        ],
+        { ann: null, ben: "x: $saw('c', { gate: 1 })" },
+    ],
+    [
+        'has it, with the brace after it',
+        "x: $saw('c').lpf(800)",
+        [
+            ['ben', '800||', ', { q: 1 }'],
+            ['ann', 'q: 1| }|', ''],
+        ],
+        { ann: null, ben: "x: $saw('c').lpf(800)" },
+    ],
+    [
+        'has it, with the end of a value',
+        "x: $saw('c', { fm: 0 })",
+        [
+            ['ben', 'fm: |0|', '1 + 2'],
+            ['ann', '1| + 2|', ''],
+        ],
+        {
+            ann: "x: $saw('c', { fm: 1 })",
+            ben: "x: $saw('c', { fm: 0 })",
+            holds: { 'track:x::saw.fm': 'ann' },
+        },
+    ],
+]);
 
-check('one brace deleted around options of someone else', [
+check('an argument before empty options that play', [
     [
-        'leaves their update as it was, with the option after it',
-        "x: $saw('c')",
-        [...TWO, ['ann', "'c', |{ gate: 1, |", '']],
-        { ann: null, ben: "x: $saw('c', { pw: 2 })" },
+        'is whoever adds it’s',
+        'x: $noise({})',
+        [['ann', '$noise(||{}', "'pink', "]],
+        {
+            ann: "x: $noise('pink', {})",
+            ben: 'x: $noise({})',
+            holds: {
+                'track:x::noise.color': 'ann',
+                'track:x::noise.config': 'ann',
+            },
+        },
     ],
+]);
+
+check('a new entry that reads as the one after it', [
     [
-        'leaves their update as it was, with nothing else',
-        "x: $saw('c')",
-        [...TWO, ['ann', 'pw: 2| }|', '']],
-        { ann: null, ben: "x: $saw('c', { pw: 2 })" },
+        'leaves the value that its author changed in that one another edit',
+        "x: $mix([$saw('c'), $sine('e')])",
+        [
+            ['ann', "'|e|'", 'g'],
+            ['ann', "$saw('c')||", ", $sine('a')"],
+            ['ben', "$sine('g'||", ', { sync: 5 }'],
+        ],
+        {
+            ann: "x: $mix([$saw('c'), $sine('a'), $sine('g')])",
+            ben: "x: $mix([$saw('c'), $sine('e', { sync: 5 })])",
+        },
     ],
+]);
+
+check('a moved option that someone else deleted', [
     [
-        'is no more once it is typed again',
-        "x: $saw('c')",
-        [...TWO, ['ann', 'pw: 2| }|', ''], ['ann', 'pw: 2||', ' }']],
-        { ann: "x: $saw('c', { gate: 1 })", ben: "x: $saw('c', { pw: 2 })" },
+        'is still theirs to have gone once a new one beside it is deleted',
+        "x: $saw('c', { gate: 1, pw: 2 })",
+        [
+            ['ann', 'gate: 1||', ', fm: 11'],
+            ['ann', '|, pw: 2|', ''],
+            ['ann', '||gate: 1', 'pw: 2, '],
+            ['ben', '|pw: 2, |', ''],
+            ['ann', '|, fm: 11|', ''],
+        ],
+        {
+            ann: "x: $saw('c', { gate: 1, pw: 2 })",
+            ben: "x: $saw('c', { gate: 1 })",
+            holds: { 'track:x::saw.pw': 'ben' },
+        },
     ],
 ]);

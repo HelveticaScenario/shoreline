@@ -135,11 +135,11 @@ export function differencesIn(
         const added = rest.slice(0, movedIn(rest, 'played', 'now', codeIn));
         const gone = rest.slice(0, movedIn(rest, 'now', 'played', codeIn));
         const same = added.length > gone.length ? added : gone;
-        const { isEntry, isNothing, kind, now, options, played } = same.at(-1)!;
+        const { isEntry, kind, now, options, played } = same.at(-1)!;
         out.push({
             facetIds: same.flatMap(({ facetIds }) => facetIds),
             isEntry,
-            isNothing,
+            isNothing: same.every((each) => each.isNothing),
             kind,
             now: now && same[0].now,
             options,

@@ -11,7 +11,7 @@ import { dividerOf, type Limits, plainly } from './dividing';
 import { readPatch } from './patches';
 import { bracesAround, legible, withoutCommas } from './marks';
 import { meets } from './places';
-import { isSeparator } from './telling';
+import { entryIn, isSeparator, isWhole } from './telling';
 import { type Unit, type Units, unitsOf } from './units';
 import { type Read, wholesIn } from './wholes';
 
@@ -38,12 +38,14 @@ export function settle(
     let next = state;
     let end = state.changes.length;
     while (end > 0) {
-        if (state.changes[end - 1].owner !== author) {
+        const isTold = (k: number) =>
+            state.changes[k].owner === author && !isNewEntry(state, k);
+        if (!isTold(end - 1)) {
             end--;
             continue;
         }
         let start = end - 1;
-        while (start > 0 && state.changes[start - 1].owner === author) {
+        while (start > 0 && isTold(start - 1)) {
             start--;
         }
         const before = growth(
@@ -62,6 +64,36 @@ export function settle(
 }
 
 /**
+ * Whether change `k` is a new list entry apart from one beside it that its author
+ * changed: told by how they read, `$sine('a')` before `$sine('g')` could be what
+ * the playing `$sine('e')` was changed into.
+ */
+function isNewEntry({ changes, playing }: State, k: number): boolean {
+    const { from, owner, text, to } = changes[k];
+    const isEntry =
+        from === to &&
+        /^\s*,|,\s*$/.test(text) &&
+        !/^[\w$]+\s*:/.test(entryIn(text)) &&
+        isWhole(text);
+    return (
+        isEntry &&
+        [changes.at(k + 1), k > 0 ? changes[k - 1] : undefined].some(
+            (each) =>
+                each?.owner === owner &&
+                each.text !== '' &&
+                each.from < each.to &&
+                (to < each.from || each.to < from) &&
+                !/[\n]/.test(
+                    playing.slice(
+                        Math.min(to, each.to),
+                        Math.max(from, each.from),
+                    ),
+                ),
+        )
+    );
+}
+
+/**
  * What someone's changes are read with: the braces of someone else that they put
  * code in. Where that does not parse, it is only their own, as a brace beside it
  * is one too many, or all that is new there, as one of theirs is missing.
@@ -71,14 +103,14 @@ function readWith(
     own: ReadonlySet<Change>,
 ): { isMended: boolean; read: ReadonlySet<Change> } {
     const inBraces = new Set([...own, ...bracesAround(state, own)]);
-    const isWhole = (changes: ReadonlySet<Change>) =>
+    const isLegible = (changes: ReadonlySet<Change>) =>
         readPatch(legible(state, changes).source).broken.length === 0;
-    if (isWhole(inBraces)) {
+    if (isLegible(inBraces)) {
         return { isMended: false, read: inBraces };
     }
     const beside = state.changes.filter((change) => isBeside(change, own));
     const mended = [own, new Set([...own, ...beside])].find(
-        (each) => each.size !== inBraces.size && isWhole(each),
+        (each) => each.size !== inBraces.size && isLegible(each),
     );
     return { isMended: mended !== undefined, read: mended ?? inBraces };
 }

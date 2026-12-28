@@ -31,11 +31,13 @@ import {
 } from './goingOn';
 import type { Tracked } from './items';
 import { mergedIn } from './merging';
+import { withOriginals } from './originals';
 import { lineMove } from './movedLines';
 import { playAs, withMoves } from './moving';
 import { compose } from './needs';
-import { wholeOptions } from './optionMoves';
+import { stillGone, wholeOptions } from './optionMoves';
 import { remembered } from './recalling';
+import { type Logged, LOGGED, reversedIn } from './reversing';
 import { settleBeside } from './settle';
 import { controlEditIn, isLayoutIn } from './controlEditing';
 import { typeIn } from './typing';
@@ -77,6 +79,8 @@ export class Timeline {
     private readonly open = new Set<Moment>();
     /** What was written since the first moment that is open. */
     private backlog: Made[] = [];
+    /** The latest edits, each as it was made. */
+    private log: readonly Logged[] = [];
     private steps: Now['steps'] = [];
     private past: Now['past'] = [];
     state: Tracked;
@@ -96,11 +100,14 @@ export class Timeline {
         const { end, start } = written;
         const gone = textOf(this.state).slice(start, end);
         const isTyped = canGoOn(written);
-        const made = { ...written, gone };
+        const plain = { ...written, gone };
         if (isTyped && gone === written.text) {
             return;
         }
+        const { log, state: before } = this;
+        const made = { ...plain, reversed: reversedIn(log, before, plain) };
         this.become(this.next(this.now, made));
+        this.log = [...log, { before, made: plain }].slice(-LOGGED);
         if (this.hasOpen) {
             this.backlog.push(made);
         }
@@ -119,6 +126,7 @@ export class Timeline {
             return edits;
         }
         this.become(moved.now);
+        this.log = [];
         if (this.hasOpen) {
             this.backlog.push(...moved.edits);
         }
@@ -257,6 +265,17 @@ export class Timeline {
 
     /** What `made` leaves. */
     private next(now: Now, made: Made): Now {
+        const next = this.left(now, made);
+        if (made.kind !== 'undo') {
+            return next;
+        }
+        const { followed } = next.state;
+        const told = withOriginals(now.state, next.state, made);
+        return { ...next, state: { ...told, followed } };
+    }
+
+    /** What `made` leaves, but for what others had of what it undoes. */
+    private left(now: Now, made: Made): Now {
         const { author } = made;
         const { state } = now;
         const past = now.past.filter((each) => each.author === author);
@@ -270,7 +289,7 @@ export class Timeline {
             { followed, state: told, steps: now.steps },
             made,
         );
-        const left = followedTo(state, next, made);
+        const left = stillGone(followedTo(state, next, made), author);
         const last = canGoOn(made)
             ? asPlayed(wholeOptions(left, made), made)
             : left;
@@ -404,11 +423,14 @@ export class Timeline {
         const resolver = this.paramResolver();
         const way = isLayoutIn(clear, made) ? controlEditIn : WAYS[made.kind];
         const told = settleBeside(
-            way(clear, made, resolver),
+            way(clear, made, resolver, written.reversed),
             made.author,
             resolver,
         );
         const left = canGoOn(made) ? untouched(clear, told, made) : told;
-        return made.kind === 'undo' ? putBack(clear, left, made) : left;
+        // Code of their own that someone deleted and has back was no one else's.
+        return made.kind === 'undo' && !written.reversed?.wasOwn
+            ? putBack(clear, left, made)
+            : left;
     };
 }

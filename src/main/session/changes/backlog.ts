@@ -1,11 +1,14 @@
 import type { EditKind } from '../../../shared/sessionTypes';
 import type { TextEdit } from './changes';
+import type { Reversed } from './reversing';
 import { entryIn } from './telling';
 
 /** An edit, with who made it and how. */
 export interface Written extends TextEdit {
     readonly author: string;
     readonly kind: EditKind;
+    /** What it takes back, if it undoes an edit that is remembered. */
+    readonly reversed?: Reversed;
 }
 
 /** An edit that was made, with the text that it replaced. */
@@ -62,7 +65,7 @@ function isLeft(
 }
 
 /** `made` and then `next` beside it as one edit, or null if they are two. */
-function joined(made: Made, next: Made): Made | null {
+export function joined(made: Made, next: Made): Made | null {
     const isOne = made.author === next.author && [made, next].every(canGoOn);
     if (!isOne) {
         return null;
@@ -76,6 +79,11 @@ function joined(made: Made, next: Made): Made | null {
             next.gone.slice(0, Math.max(0, first)) +
             made.gone +
             next.gone.slice(next.gone.length - beyond),
+        // Two that are undone take back more than either did.
+        reversed:
+            made.reversed?.wasOwn === next.reversed?.wasOwn
+                ? made.reversed
+                : undefined,
         start: Math.min(made.start, next.start),
         text:
             made.text.slice(0, Math.max(0, -first)) +

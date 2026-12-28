@@ -65,8 +65,11 @@ export function check(what: string, cases: readonly Case[]): void {
             for (const step of steps) {
                 await take(step, isTyped);
             }
-            const { ann, ben, text } = expected;
-            expect(left()).toMatchObject({
+            const { ann, ben, holds, text } = expected;
+            const now = left();
+            // That someone holds more than a case says is no match either.
+            expect(now.holds).toEqual(holds ?? now.holds);
+            expect(now).toMatchObject({
                 ...expected,
                 ann: ann && bare(ann),
                 ben: ben && bare(ben),

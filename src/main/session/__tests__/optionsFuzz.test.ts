@@ -20,8 +20,14 @@ interface Entry {
     holder: Peer | null;
     /** Who took out the one that plays, if they wrote another in its place. */
     goneBy?: Peer | null;
-    /** Who held it with this value before others moved it. */
-    before?: readonly Peer[];
+    /** Who held it with this value before others moved it, and where it was. */
+    before?: readonly Before[];
+}
+
+interface Before {
+    readonly peer: Peer;
+    /** The options right before and after it. */
+    readonly beside: readonly (string | undefined)[];
 }
 
 /** What someone did that they can still undo. */
@@ -160,6 +166,7 @@ class Options {
             return each !== name && each !== near && !isOwn;
         });
         if (others.length > 0) {
+            const beside = this.besideOf(name);
             this.cut(edit, name);
             this.put({ ...edit, isTyped: false }, others, text);
             // Nobody can undo what they did before that.
@@ -175,7 +182,7 @@ class Options {
                 played,
             } = was.get(name)!;
             this.entries.set(name, {
-                before: holder ? [...before, holder] : before,
+                before: holder ? [...before, { beside, peer: holder }] : before,
                 goneBy,
                 holder: live === played ? null : peer,
                 live,
@@ -202,13 +209,25 @@ class Options {
     private giveBack(peer: Peer): void {
         this.entries.forEach((each, name) => {
             const { before = [], holder, live } = each;
-            const again =
-                holder === peer &&
-                before.find((one) => this.holds(one, name, live));
+            if (holder !== peer || before.length === 0) {
+                return;
+            }
+            const now = this.besideOf(name);
+            const again = before.find(
+                (one) =>
+                    one.beside.some((other, i) => other === now[i]) &&
+                    this.holds(one.peer, name, live),
+            );
             if (again) {
-                this.entries.set(name, { ...each, holder: again });
+                this.entries.set(name, { ...each, holder: again.peer });
             }
         });
+    }
+
+    private besideOf(name: string): (string | undefined)[] {
+        const names = Object.keys(optionsIn(this.sim.docText()));
+        const k = names.indexOf(name);
+        return [names[k - 1], names[k + 1]];
     }
 
     /** Whether someone's update gives an entry a value. */

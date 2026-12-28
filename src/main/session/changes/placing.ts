@@ -23,6 +23,14 @@ import { codeSpan, commentAt, isClear, statementAt } from './reading';
 import type { Written } from './backlog';
 import { crossed, withBreaks } from './crossing';
 
+/** Has an edit made in changes in a row, and in nothing beside them. */
+export const only = (...run: readonly Change[]): Habits => ({
+    ceiling: (at) => at,
+    floor: (at) => at,
+    joins: (change) => run.includes(change),
+    precedes: () => false,
+});
+
 /** The changes that an edit is in or right beside. */
 export const placesBeside = ({ changes }: State, made: TextEdit): Place[] =>
     placesOf(changes).filter(

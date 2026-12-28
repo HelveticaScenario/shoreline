@@ -123,7 +123,12 @@ const RULES: Readonly<Record<string, readonly Case[]>> = {
             {
                 ann: "const base = 'c'\nx: $saw(base)\ny: $sine(base)",
                 ben: "const root = 'c'\nx: $saw(root)",
-                holds: { 'track:y': 'ann' },
+                holds: {
+                    'const:base': 'ann',
+                    'const:root::delete': 'ann',
+                    'track:x::saw.freq': 'ann',
+                    'track:y': 'ann',
+                },
             },
         ],
         [
