@@ -15,9 +15,17 @@ interface RunningPatch {
 
 let running: RunningPatch | null = null;
 
-/** Set the patch that runs, or that none does. */
+/** The place every capture reads while `withSourceLocation` runs its body. */
+let pinnedLocation: PatchLocation | undefined;
+
+/**
+ * Set the patch that runs, or that none does. No place is pinned afterwards: a
+ * vm timeout ends a script without running its `finally` blocks, so the pin of
+ * a run that times out is dropped here.
+ */
 export function setRunningPatch(patch: RunningPatch | null): void {
     running = patch;
+    pinnedLocation = undefined;
 }
 
 /** The call the running patch has at `location`. */
@@ -26,8 +34,6 @@ export function runningCallAt(
 ): RunTableCall | undefined {
     return location && running?.positions.callAt(location);
 }
-
-let pinnedLocation: PatchLocation | undefined;
 
 /**
  * Run `body` with every capture inside it reading `location`: a call made on
