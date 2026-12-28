@@ -1,4 +1,4 @@
-import { readPatchTree, type SourceSpan, walkAst } from '@shoreline/lang';
+import { readPatchTree, walkAst } from '@shoreline/lang';
 import type { ModuleSchema } from '@modular/core';
 import * as fc from 'fast-check';
 import { expect, it } from 'vitest';
@@ -8,16 +8,6 @@ import { createSessionSim, type SessionSim } from './sessionSim';
 const PEERS = ['ana', 'ben', 'cy'] as const;
 type Peer = (typeof PEERS)[number];
 const KEYS = ['fm', 'fmMode', 'gate', 'phase', 'pw', 'shape', 'sync'];
-
-/** What an option can be, around the one number in it. */
-const FORMS = [
-    '#',
-    '#',
-    ...['fm', 'sync', 'freq'].flatMap((name) => [
-        `$sine('c', { ${name}: # })`,
-        `{ ${name}: # }`,
-    ]),
-];
 
 const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 150);
 const SEED = Number(process.env.SHORELINE_FUZZ_SEED ?? 20261226);
@@ -41,7 +31,6 @@ interface Step {
 
 const pick = fc.nat({ max: 11 });
 const anyEdit = fc.record({
-    form: fc.constantFrom(...FORMS),
     isTyped: fc.boolean(),
     kind: fc.constantFrom(
         'add',
@@ -63,29 +52,19 @@ type Edit = typeof anyEdit extends fc.Arbitrary<infer T> ? T : never;
 /** Whether an entry goes before the one that it is put beside. */
 const isBefore = ({ pick: n }: Edit) => n % 2 === 0;
 
-/** Where the options in a patch are, and their values, by name. */
-function placesIn(source: string) {
-    const found = new Map<string, { entry: SourceSpan; value: SourceSpan }>();
+/** The options in a patch, as text by name. */
+function optionsIn(source: string): Record<string, string> {
+    const found: Record<string, string> = {};
     const { parsed } = readPatchTree(source);
     expect(parsed.broken, source).toEqual([]);
     walkAst(parsed.program, (node) => {
         if (node.type === 'Property' && node.key.type === 'Identifier') {
-            found.set(node.key.name, { entry: node, value: node.value });
-            // The options in its value are part of it.
-            return false;
+            const { end, start } = node.value;
+            found[node.key.name] = source.slice(start, end);
         }
     });
     return found;
 }
-
-/** The options in a patch, as text by name. */
-const optionsIn = (source: string): Record<string, string> =>
-    Object.fromEntries(
-        [...placesIn(source)].map(([name, { value }]) => [
-            name,
-            source.slice(value.start, value.end),
-        ]),
-    );
 
 class Options {
     readonly trace: string[] = [];
@@ -118,13 +97,11 @@ class Options {
         } else if (!name || ![undefined, peer].includes(this.goneByOf(name))) {
             // Taking out the one that plays was not their edit.
         } else if (kind === 'change') {
-            const { value } = this.placesOf(name);
-            const number = String(++this.values);
-            const was = this.sim.docText().slice(value.start, value.end);
-            const { 0: old, index } = /\d+/.exec(was)!;
-            const from = value.start + index;
-            this.write(edit, from, from + old.length, number);
-            this.set(peer, name, was.replace(old, number));
+            const value = String(++this.values);
+            const { end, start } = this.placeOf(name);
+            const from = start + name.length + 2;
+            this.write(edit, from, end, value);
+            this.set(peer, name, value);
         } else if (kind === 'delete') {
             this.cut(edit, name);
             this.set(peer, name, null);
@@ -144,8 +121,7 @@ class Options {
             return;
         }
         const text = this.sim.docText();
-        const value = edit.form.replace('#', String(++this.values));
-        const entry = `${name}: ${value}`;
+        const entry = `${name}: ${++this.values}`;
         const open = text.indexOf('{');
         if (open === -1) {
             const at = text.indexOf("'c2'") + 4;
@@ -155,7 +131,7 @@ class Options {
         } else {
             this.put(edit, names, entry);
         }
-        this.set(edit.peer, name, value);
+        this.set(edit.peer, name, String(this.values));
     }
 
     /** Writes an entry beside one of `names`. */
@@ -205,10 +181,12 @@ class Options {
     private readonly goneByOf = (name: string) =>
         this.entries.get(name)?.goneBy ?? undefined;
 
-    private readonly placesOf = (name: string) =>
-        placesIn(this.sim.docText()).get(name)!;
-
-    private readonly placeOf = (name: string) => this.placesOf(name).entry;
+    private placeOf(name: string) {
+        const { index, 0: entry } = new RegExp(`\\b${name}: \\d+`).exec(
+            this.sim.docText(),
+        )!;
+        return { end: index + entry.length, start: index };
+    }
 
     private write(
         { isTyped, peer }: Edit,
@@ -329,10 +307,6 @@ it.each([
     ['empty', "x: $saw('c2', {})\ny: $noise()\n"],
     ['old', "x: $saw('c2', { gate: 1, pw: 2 }).lpf(3)\ny: $noise()\n"],
     ['long', "x: $saw('c2', {\n    gate: 1,\n    pw: 2,\n})\ny: $noise()\n"],
-    [
-        'nested',
-        "x: $saw('c2', { gate: { sync: 1 }, pw: $sine('c', { fm: 2 }) })\ny: $noise()\n",
-    ],
 ])(
     'options that several performers write at once, in %s ones, are each their own',
     async (_, initialSource) => {

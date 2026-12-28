@@ -11,7 +11,6 @@ import {
     commit,
     has,
     NOBODY,
-    read,
     rebase,
     type State,
     textOf,
@@ -21,7 +20,6 @@ import { commasFor } from './commas';
 import { withMoves } from './moving';
 import { placesOf } from './places';
 import { settle } from './settle';
-import { withShared } from './sharing';
 
 type Options = ReturnType<typeof optionsAround>[number];
 type Property = NonNullable<
@@ -150,21 +148,10 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     const state = withTheirs(made, addedIn(made.state), othersNew, optionsIn);
     const other = state === made.state ? null : state;
     const added = addedIn(state);
-    // What someone else deleted at the end of an entry moves along with it.
-    const names = entriesByName(seen);
-    const gone = [...olds].flatMap(([name, entry]) =>
-        names.has(name) && isAllGone(state, entry) ? [entry] : [],
-    );
-    const isAlong = ({ from, text, to }: Change) =>
-        text === '' &&
-        gone.some(({ end, start }) => start <= from && to <= end);
     const own = new Set(
         state.changes.filter(
             (change) =>
-                (change.owner === author &&
-                    isIn(change) &&
-                    !added.has(change)) ||
-                isAlong(change),
+                change.owner === author && isIn(change) && !added.has(change),
         ),
     );
     if (![...own].some((change) => codeIn(change.text) + goneIn(change) > 0)) {
@@ -206,7 +193,8 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
             const entry = options && entriesByName(options).get(name);
             return entry && codeAt(theirs, entry.value) === value;
         })?.owner ??
-        ownerIn(made, optionsIn, name, (each) => each.value, value);
+        ownerIn(made, optionsIn, name, (each) => each.value, value) ??
+        author;
     const last = optionsIn(textOf(before), seen.start);
     const lasts = last && entriesByName(last);
     // They took it out, now or before, and it is there.
@@ -226,15 +214,12 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     // Each plays as it did, and what it was changed to is held by who did that.
     let held = moved;
     for (const [name, { value }] of [...news].toReversed()) {
-        const old = olds.get(name)!.value;
-        const text = codeAt(playing, old);
+        const text = codeAt(playing, olds.get(name)!.value);
         const given = codeAt(moved.playing, value);
         if (text !== given) {
             const { end, start } = value;
             const holder = holderOf(name, given);
-            held = holder
-                ? rebase(held, [start, end], text, holder, isNone)
-                : withShared(before, held, author, old, value);
+            held = rebase(held, [start, end], text, holder, isNone);
         }
     }
     const next = withGone(held, [was, playing], author, optionsIn);
@@ -346,23 +331,6 @@ function withGone(
         next = rebase(next, [at, at], text, author, isNone);
     }
     return next;
-}
-
-/** Whether changes take out or replace all the code of an entry that plays. */
-function isAllGone(
-    { changes, playing }: State,
-    { end, start }: SourceSpan,
-): boolean {
-    const cuts = changes.map(({ from, owner, to }) => {
-        const at = Math.min(Math.max(from, start), end);
-        return {
-            from: at,
-            owner,
-            text: '',
-            to: Math.max(at, Math.min(to, end)),
-        };
-    });
-    return codeIn(read(playing, cuts, start, end)) === 0;
 }
 
 /** How much code is in some text, beside space and commas. */

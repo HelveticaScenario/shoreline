@@ -4,7 +4,7 @@ import schemasJson from '../../../../crates/modular/schemas.json';
 import { createSessionSim, type SessionSim } from './sessionSim';
 
 /** Code replaced where it is between two `|`, as `by`. */
-type Edit = readonly [who: 'bob' | 'cy' | 'fred', at: string, by: string];
+type Edit = readonly [who: 'bob' | 'fred', at: string, by: string];
 
 interface Case {
     readonly what: string;
@@ -170,7 +170,7 @@ async function edited(
     isTyped: boolean,
 ): Promise<void> {
     sim = createSessionSim({
-        guestPeerIds: ['bob', 'cy', 'fred'],
+        guestPeerIds: ['bob', 'fred'],
         hostPeerId: 'host',
         initialSource: `const [a, b] = [$noise(), $sine('c')]\n${playing}\n`,
         schemas: schemasJson as unknown as ModuleSchema[],
@@ -313,208 +313,6 @@ it.each<[where: string, edits: readonly Edit[], bobs: string, freds: string]>([
         const plays = (who: string) => track(sim.preview(who).source);
         expect(plays('bob')).toBe(`x:$saw('c',{${bobs}})`);
         expect(plays('fred')).toBe(`x:$saw('c',{${freds}})`);
-    },
-);
-
-describe.each([
-    ['a module', (option: string) => `$sine('c', { ${option} })`],
-    ['an object', (option: string) => `{ ${option} }`],
-])('an option in %s that is an option', (_, valueOf) => {
-    const [was, is] = [valueOf('fm: 2'), valueOf('fm: 7')];
-    const playing = `x: $saw('c', { gate: 1, pw: ${was} })`;
-    const change: Edit = ['bob', 'fm: |2|', '7'];
-    const out: Edit = ['fred', `|, pw: ${is}|`, ''];
-
-    it.each<[how: string, edits: readonly Edit[], added: string]>([
-        [
-            'cuts it and pastes it before another',
-            [out, ['fred', '||gate', `pw: ${is}, `]],
-            '',
-        ],
-        [
-            'writes both in the other order at once',
-            [['fred', `|gate: 1, pw: ${is}|`, `pw: ${is}, gate: 1`]],
-            '',
-        ],
-        [
-            'moves it once they added one of its name beside it',
-            [
-                ['fred', 'gate: 1||', ', fm: 3'],
-                out,
-                ['fred', '||gate', `pw: ${is}, `],
-            ],
-            ', fm: 3',
-        ],
-        [
-            'moves it once they added one with another in it',
-            [
-                ['fred', 'gate: 1||', `, shape: ${was}`],
-                out,
-                ['fred', '||gate', `pw: ${is}, `],
-            ],
-            `, shape: ${was}`,
-        ],
-    ])('keeps who changed it when someone %s', async (_how, edits, added) => {
-        await edited(playing, [change, ...edits], false);
-        const plays = (who: string) => track(sim.preview(who).source);
-        expect(plays('bob')).toBe(bare(`x: $saw('c', { pw: ${is}, gate: 1 })`));
-        expect(plays('fred')).toBe(
-            bare(`x: $saw('c', { pw: ${was}, gate: 1${added} })`),
-        );
-        expect(sim.preview('fred').needs).toEqual([]);
-        await sim.run('fred');
-        expect(plays('bob')).toBe(track(sim.docText()));
-    });
-
-    it('is not one that someone writes beside it once they took it out', async () => {
-        const edits: readonly Edit[] = [
-            ['bob', 'sync: 1||', ', fm: 7'],
-            ['fred', '|, fm: 7|', ''],
-            ['fred', 'gate: 1||', ', fm: 7'],
-        ];
-        const before = `x: $saw('c', { gate: 1, pw: ${valueOf('sync: 1')} })`;
-        await edited(before, edits, false);
-        const plays = (who: string) => track(sim.preview(who).source);
-        expect(plays('bob')).toBe(bare(before));
-        expect(plays('fred')).toBe(track(sim.docText()));
-    });
-});
-
-/** Values that several edit, and what plays of each's once fred moved them. */
-const SHARED: readonly {
-    readonly what: string;
-    readonly was: string;
-    readonly edits: readonly Edit[];
-    readonly is: string;
-    readonly bob: string;
-    readonly cy?: string;
-    readonly fred?: string;
-}[] = [
-    {
-        bob: "$sine('c').lpf(7).hpf(8)",
-        edits: [
-            ['bob', 'lpf(|2|', '7'],
-            ['bob', 'hpf(|3|', '8'],
-        ],
-        is: "$sine('c').lpf(7).hpf(8)",
-        was: "$sine('c').lpf(2).hpf(3)",
-        what: 'two edits of one performer',
-    },
-    {
-        bob: "$sine('c', { fm: 7, sync: 3 })",
-        cy: "$sine('c', { fm: 2, sync: 8 })",
-        edits: [
-            ['bob', 'fm: |2|', '7'],
-            ['cy', 'sync: |3|', '8'],
-        ],
-        is: "$sine('c', { fm: 7, sync: 8 })",
-        was: "$sine('c', { fm: 2, sync: 3 })",
-        what: 'an edit each of two others',
-    },
-    {
-        bob: "$sine('c', { fm: 7, sync: 3 })",
-        edits: [
-            ['bob', 'fm: |2|', '7'],
-            ['fred', 'sync: |3|', '8'],
-        ],
-        fred: "$sine('c', { fm: 2, sync: 8 })",
-        is: "$sine('c', { fm: 7, sync: 8 })",
-        was: "$sine('c', { fm: 2, sync: 3 })",
-        what: 'an edit of theirs and one of whoever moves it',
-    },
-    {
-        bob: "$sine('c', { fm: 2, sync: 8 })",
-        cy: "$sine('c', { fm: 2, pw: 9 })",
-        edits: [
-            ['bob', 'fm: 2||', ', sync: 8'],
-            ['cy', 'sync: 8||', ', pw: 9'],
-        ],
-        is: "$sine('c', { fm: 2, sync: 8, pw: 9 })",
-        was: "$sine('c', { fm: 2 })",
-        what: 'an option in it from each of two others',
-    },
-    {
-        bob: "$sine('c', { fm: 2, sync: 8 })",
-        edits: [
-            ['bob', 'fm: 2||', ', sync: 8'],
-            ['fred', 'sync: 8||', ', pw: 9'],
-        ],
-        fred: "$sine('c', { fm: 2, pw: 9 })",
-        is: "$sine('c', { fm: 2, sync: 8, pw: 9 })",
-        was: "$sine('c', { fm: 2 })",
-        what: 'an option in it from them and one from whoever moves it',
-    },
-    {
-        bob: "$sine('c', { fm: 7 })",
-        edits: [['bob', "$sine('c'||", ', { fm: 7 }']],
-        is: "$sine('c', { fm: 7 })",
-        was: "$sine('c')",
-        what: 'new options of theirs',
-    },
-    {
-        bob: "$sine('d', { sync: 3 })",
-        edits: [
-            ['bob', "$sine('|c|", 'd'],
-            ['bob', '|fm: 2, |', ''],
-        ],
-        is: "$sine('d', { sync: 3 })",
-        was: "$sine('c', { fm: 2, sync: 3 })",
-        what: 'a changed and a deleted argument of theirs',
-    },
-    {
-        bob: "$sine('c', { fm: 2, sync: 8 })",
-        edits: [
-            ['bob', 'fm: |2|', '7'],
-            ['bob', 'sync: |3|', '8'],
-            ['fred', 'fm: |7|', '7 + 1'],
-        ],
-        fred: "$sine('c', { fm: 7 + 1, sync: 3 })",
-        is: "$sine('c', { fm: 7 + 1, sync: 8 })",
-        was: "$sine('c', { fm: 2, sync: 3 })",
-        what: 'an edit of theirs that whoever moves it took over',
-    },
-    {
-        bob: "$sine('c').lpf(7)",
-        edits: [
-            ['bob', 'lpf(|2|', '7'],
-            ['bob', '|.hpf(3)|', ''],
-        ],
-        is: "$sine('c').lpf(7)",
-        was: "$sine('c').lpf(2).hpf(3)",
-        what: 'a method that they deleted at its end',
-    },
-];
-
-describe.each(SHARED)(
-    'an option with $what',
-    ({ bob, cy, edits, fred, is, was }) => {
-        it.each<[how: string, moves: readonly Edit[]]>([
-            [
-                'cut and pasted',
-                [
-                    ['fred', `|, pw: ${is}|`, ''],
-                    ['fred', '||gate', `pw: ${is}, `],
-                ],
-            ],
-            [
-                'moved at once',
-                [['fred', `|gate: 1, pw: ${is}|`, `pw: ${is}, gate: 1`]],
-            ],
-        ])('stays whose each is when it is %s', async (_, moves) => {
-            const playing = `x: $saw('c', { gate: 1, pw: ${was} })`;
-            await edited(playing, [...edits, ...moves], false);
-            const plays = (who: string) => track(sim.preview(who).source);
-            const moved = (value = was) =>
-                bare(`x: $saw('c', { pw: ${value}, gate: 1 })`);
-            expect({
-                bob: plays('bob'),
-                cy: plays('cy'),
-                fred: plays('fred'),
-            }).toEqual({ bob: moved(bob), cy: moved(cy), fred: moved(fred) });
-            await sim.run('fred');
-            await sim.run('cy');
-            expect(plays('bob')).toBe(moved(is));
-        });
     },
 );
 

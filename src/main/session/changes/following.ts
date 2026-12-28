@@ -185,15 +185,6 @@ function followerIn(
         ? before
         : followedOn(before, before, diffEdits(before.playing, after.playing));
     const priorOf = followedIn(known.followed);
-    // Where the changes before the edit have what plays after it.
-    const back = diffEdits(after.playing, before.playing);
-    const ownOf = ({ end, start }: SourceSpan) => {
-        const from = offsetAfter(back, start);
-        const last = offsetAfter(back, end - 1);
-        return from === null || last === null
-            ? null
-            : liveSpan(places, { end: last + 1, start: from });
-    };
     const isKey = isBackspace(edits);
     const placeOf = (kind: Item['kind'], was: SourceSpan) =>
         edits.reduceRight<SourceSpan | null>((span, edit) => {
@@ -227,9 +218,8 @@ function followerIn(
         if (was === null) {
             return first;
         }
-        const own = ownOf(core);
-        const isMoved =
-            own !== null && (was.end <= own.start || own.end <= was.start);
+        const own = liveSpan(places, core);
+        const isMoved = was.end <= own.start || own.end <= was.start;
         const at = placeOf(kind, was);
         const had =
             prior?.code ?? (isKey ? item.code : codeAt(text, kind, was));
