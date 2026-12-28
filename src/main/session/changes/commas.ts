@@ -87,6 +87,7 @@ export function commasFor(
     return joinedAtSeams({
         ends,
         leads,
+        plays: 1,
         seams: [...seams],
         source,
         stretches,

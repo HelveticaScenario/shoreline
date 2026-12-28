@@ -153,14 +153,20 @@ function lessAdded(
     return { ...at, start: item?.head.start ?? at.start };
 }
 
-/** `at` up to a comma that was written in it, after which another entry goes on. */
-function upToComma(
+/** What comes between two items of a kind. */
+const APART = { entry: ',', statement: '\n' };
+
+/**
+ * `at` up to a comma or a line break that was written in it, after which another
+ * entry or statement goes on.
+ */
+function upToNext(
     text: string,
     kind: Item['kind'],
     at: SourceSpan,
     edit: SourceEdit,
 ): SourceSpan {
-    if (kind !== 'entry' || !edit.text.includes(',')) {
+    if (kind === 'method' || !edit.text.includes(APART[kind])) {
         return at;
     }
     const item = itemsIn(text).find(
@@ -212,7 +218,7 @@ function followerIn(
             // Lines below one that was cut are not what is left of it.
             return /^\s*\n/.test(next.slice(at.start, at.end))
                 ? null
-                : upToComma(
+                : upToNext(
                       next,
                       kind,
                       grown(next, kind, lessAdded(next, kind, at, edit), edit),
@@ -276,7 +282,8 @@ function followerIn(
 /**
  * The items that play and are not where the changes that `edits` left have them:
  * of `a(b)` and a new `c(d)`, less `a(b`, they have `c(d` in place of that. All
- * that changed is in `span` of what plays.
+ * that changed is in `span` of what plays. One that is deleted key by key is with
+ * them, as what it was before that.
  */
 function misplacedIn(
     before: Tracked,
@@ -284,7 +291,7 @@ function misplacedIn(
     after: State,
     span: SourceSpan,
 ): Followed[] {
-    const text = textOf(after);
+    const [was, text] = [before, after].map(textOf);
     const [places, news] = [before, after].map(({ changes }) =>
         placesOf(changes),
     );
@@ -299,28 +306,25 @@ function misplacedIn(
         }
         const core = { end: to, start: head.start };
         const prior = priorOf({ item });
-        const was = prior ? prior.at : liveSpan(places, core);
+        const first = prior ? prior.at : liveSpan(places, core);
         const at = edits.reduceRight(
             (place, edit) => place && placeAfter(place, edit),
-            was,
+            first,
         );
         const told = liveSpan(news, core);
-        return gone.has(item) ||
-            !at ||
-            (at.start === told.start && at.end === told.end)
-            ? []
-            : [
-                  {
-                      at,
-                      by: null,
-                      code:
-                          prior?.code ??
-                          (isKey ? item.code : codeAt(text, kind, at)),
-                      from,
-                      kind,
-                      to,
-                  },
-              ];
+        const isInPlace = at?.start === told.start && at.end === told.end;
+        const isCut =
+            isKey &&
+            first !== null &&
+            edits.some(
+                ({ end, start }) => start <= first.end && first.start <= end,
+            );
+        if (gone.has(item) || !at || (isInPlace && !isCut)) {
+            return [];
+        }
+        const now = isCut ? codeAt(was, kind, first) : item.code;
+        const code = isKey ? now : codeAt(text, kind, at);
+        return [{ at, by: null, code: prior?.code ?? code, from, kind, to }];
     });
 }
 

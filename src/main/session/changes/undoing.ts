@@ -18,6 +18,7 @@ import { isSameCode } from './patches';
 import { type Place, placesOf } from './places';
 import { settle } from './settle';
 import { habitsOf, tidy } from './typing';
+import { heldBy } from './untouched';
 
 /**
  * The state after someone undid or redid an edit. Every change that they took
@@ -60,8 +61,38 @@ export function undoIn(
             .filter(
                 (each) => each.owner === author && !has(state.changes, each),
             )
-            .reduce(laidOutBack, undone)
+            .reduce(
+                (now, each) => stillTheirs(state, laidOutBack(now, each), each),
+                undone,
+            )
     );
+}
+
+/**
+ * `now` with `change`, a deletion that an undo in `before` left, whoever's it was
+ * before that if all the code it takes away is code that they alone deleted.
+ */
+function stillTheirs(before: State, now: State, change: Change): State {
+    const { from, owner, to } = change;
+    const k = now.changes.indexOf(change);
+    const was = before.changes.filter(
+        (each) =>
+            each.text === '' &&
+            each.from < to &&
+            from < each.to &&
+            /\S/.test(
+                before.playing.slice(
+                    Math.max(from, each.from),
+                    Math.min(to, each.to),
+                ),
+            ),
+    );
+    return change.text === '' &&
+        k !== -1 &&
+        was.length === 1 &&
+        ![owner, NOBODY].includes(was[0].owner)
+        ? heldBy(now, k, was[0].owner)
+        : now;
 }
 
 /**

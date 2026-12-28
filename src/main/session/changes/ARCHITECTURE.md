@@ -216,12 +216,15 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
 - **Who holds an option that moved.** Whoever moved it, as with any code that is cut
   and pasted, and it goes from one to another whole: whoever changes or deletes it
   where it is takes the deletion of it from where it plays too, and gives both back
-  (`optionMoves.ts`), so nobody is asked for the other half. An update has the
+  (`optionMoves.ts`), so nobody is asked for the other half. An option that reads the
+  same in another track moved there. An update has the
   options in the order that it was written in, which plays the same. Once an option
   is back where whoever wrote it had it, it is theirs again.
 - **What an undo gives back.** `reversing.ts` finds the edit that an undo takes back
   among the latest ones, with whose the code was then: what someone deleted and has
   back is not told by how it reads, where others can have written the same.
+  `restoring.ts` has all that comes back held as it was then, however many
+  performers' edits were in it. What someone else deleted beside it stays theirs.
   Once someone undoes part of code that someone else holds, `originals.ts` has what
   each had of it before remembered without that part, so that it still goes back to
   them.
@@ -231,9 +234,13 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   from what plays have no outline.
 - **Whether an update can play.** `marks.ts` first brings along the braces that
   others typed around the sender's own entries, or puts some there where whoever
-  typed them has deleted only one of the two and it does not play without, and `commas.ts` leaves one comma
-  between each two, looking only where code that was apart now meets
-  (`src/lang/edits/seams.ts`), and what someone commented out in the comment.
+  typed them has deleted only one of the two and it does not play without. Whoever
+  deletes one of two braces that someone else typed, or the comma before them, has
+  only their own update broken: they hold the other brace (`loneBraces.ts`), and
+  an update leaves out braces that no single comma parts from the argument before
+  them. `commas.ts` leaves one comma between each two entries, looking only where
+  code that was apart now meets (`src/lang/edits/seams.ts`) or where a new option
+  has a comma beside one that plays, and what someone commented out in the comment.
   `needs.ts` refuses an update whose own code still does not play (`faults.ts`),
   and finds the changes of others that it makes no sense without: those that
   declare a name it uses, that hold an argument without which its own does not
@@ -251,8 +258,9 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   read off the text, where two can look alike. Each item that is gone (`items.ts`)
   is followed from edit to edit (`following.ts`): what is left of it where it was,
   or, once whoever took it away writes the same again, that (`finding.ts`), with
-  whatever anyone makes of it from then on. A comment or an entry that is written
-  before it is none of it. An item is followed too if it plays and is not where
+  whatever anyone makes of it from then on. One that is deleted key by key is what
+  it was before the first key. A comment or an entry that is written before it is
+  none of it, nor is one written after it in the same place. An item is followed too if it plays and is not where
   the changes have it, since code that is part of a change can be told in more
   than one place. Someone who deletes a method, list entry or statement from
   where it moved to is asked for the change that took it away. Someone who edits it
@@ -294,6 +302,9 @@ else's, and `src/main/session/__tests__/movedHalves.test.ts` and
 place whoever changes or deletes it, and `src/main/session/__tests__/movedInTurn.test.ts`
 that what is beside it stays whose it is. `src/main/session/__tests__/mergedIn.test.ts` checks that
 making what others typed in other statements again leaves what it left.
+`src/main/session/__tests__/movedByKeys.test.ts` checks code that is moved, by keys
+as by a paste, and that someone else changes there, and
+`src/main/session/__tests__/undoneMoves.test.ts` undoing such a move.
 `src/main/session/__tests__/undoneEdits.test.ts` checks that undoing an edit to
 someone else's gives it back, whatever else happened since, and
 `src/main/session/__tests__/undoneInTurn.test.ts` that two performers can undo and

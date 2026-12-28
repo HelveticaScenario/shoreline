@@ -4,7 +4,7 @@ import { applyEdits, type SourceEdit } from '../textEdit';
 import { dropBreaks } from './backLines';
 import { bracesFor } from './braces';
 import { madeWithOlder } from './inPlace';
-import { type Retold, retold } from './retold';
+import { remade, type Retold, retold } from './retold';
 import { GAP, joinedAtSeams, type Pieced } from './seams';
 import { waitsIn, written } from './spoiled';
 import { dropStrays, goesOn, goesOnFrom } from './strays';
@@ -44,8 +44,9 @@ export function undone(all: readonly UndoneChar[]): Undone {
         return left;
     }
     const next = versionOf(all, (_, i) => left.stays[i]);
+    const { chars, from } = remade(all);
     const waits = new Set([
-        ...madeWithOlder(all),
+        ...madeWithOlder(chars).map((i) => from[i]),
         ...waitsIn(all, left.edits.reduce(written, next)),
     ]);
     if (waits.size === 0) {
