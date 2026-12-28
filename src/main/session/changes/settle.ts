@@ -1,9 +1,19 @@
 import type { FacetParamResolver, Hunk } from '@shoreline/lang';
-import { growth, retell, type State, updateOf } from './changes';
+import {
+    type Change,
+    growth,
+    has,
+    rediff,
+    type State,
+    updateOf,
+} from './changes';
 import { dividerOf, type Limits, plainly } from './dividing';
-import { type Patch, readPatch } from './patches';
+import { readPatch } from './patches';
+import { bracesAround, legible, withoutCommas } from './marks';
 import { meets } from './places';
+import { isSeparator } from './telling';
 import { type Unit, type Units, unitsOf } from './units';
+import { type Read, wholesIn } from './wholes';
 
 /**
  * Tells the changes of `author` as one for each thing they edited: a param, a
@@ -15,10 +25,16 @@ export function settle(
     author: string,
     paramResolver: FacetParamResolver | undefined,
 ): State {
-    const now = readPatch(updateOf(state, ({ owner }) => owner === author));
+    const own = new Set(
+        state.changes.filter((change) => change.owner === author),
+    );
+    const { read: both } = readWith(state, own);
+    const text = updateOf(state, (change) => both.has(change));
+    const { commas, source } = legible(state, both);
+    const now = readPatch(source);
     const played = readPatch(state.playing);
-    const own = state.changes.filter((change) => change.owner === author);
-    const told = unitsOf(played, now, own, paramResolver);
+    const made = state.changes.filter((change) => both.has(change));
+    const told = unitsOf(played, now, made, paramResolver);
     let next = state;
     let end = state.changes.length;
     while (end > 0) {
@@ -30,79 +46,117 @@ export function settle(
         while (start > 0 && state.changes[start - 1].owner === author) {
             start--;
         }
-        next = settleRun(next, [start, end], now, told);
+        const before = growth(
+            state.changes.slice(0, start).filter((each) => both.has(each)),
+        );
+        next = settleRun(next, [start, end], {
+            before,
+            commas,
+            now,
+            text,
+            told,
+        });
         end = start;
     }
     return next;
+}
+
+/**
+ * What someone's changes are read with: the braces of someone else that they put
+ * code in. Where that does not parse, it is only their own, as a brace beside it
+ * is one too many, or all that is new there, as one of theirs is missing.
+ */
+function readWith(
+    state: State,
+    own: ReadonlySet<Change>,
+): { isMended: boolean; read: ReadonlySet<Change> } {
+    const inBraces = new Set([...own, ...bracesAround(state, own)]);
+    const isWhole = (changes: ReadonlySet<Change>) =>
+        readPatch(legible(state, changes).source).broken.length === 0;
+    if (isWhole(inBraces)) {
+        return { isMended: false, read: inBraces };
+    }
+    const beside = state.changes.filter((change) => isBeside(change, own));
+    const mended = [own, new Set([...own, ...beside])].find(
+        (each) => each.size !== inBraces.size && isWhole(each),
+    );
+    return { isMended: mended !== undefined, read: mended ?? inBraces };
+}
+
+/** Whether new code is in one place with some of `changes`. */
+const isBeside = ({ from, to }: Change, changes: Iterable<Change>): boolean =>
+    from === to &&
+    [...changes].some((each) => each.from === from && each.to === from);
+
+/** Has the code of others settled that parses with what `author` wrote there. */
+export function settleBeside(
+    state: State,
+    author: string,
+    paramResolver: FacetParamResolver | undefined,
+): State {
+    const changesOf = (owner: string) =>
+        new Set(state.changes.filter((change) => change.owner === owner));
+    const own = changesOf(author);
+    const owners = state.changes
+        .filter((change) => !own.has(change) && isBeside(change, own))
+        .map(({ owner }) => owner);
+    return [...new Set(owners)]
+        .filter((owner) => readWith(state, changesOf(owner)).isMended)
+        .reduce(
+            (settled, owner) => settle(settled, owner, paramResolver),
+            state,
+        );
+}
+
+/** Their update as it is, and as it is read. */
+interface Reading extends Read {
+    readonly text: string;
 }
 
 /** Settles changes `first` up to `last`, with nobody else's between them. */
 function settleRun(
     state: State,
     [first, last]: readonly [number, number],
-    now: Patch,
-    told: Units,
+    { before, commas, now, text: update, told }: Reading,
 ): State {
     const { changes, playing } = state;
     const run = changes.slice(first, last);
     const { owner } = run[0];
-    const before = growth(
-        changes.slice(0, first).filter((each) => each.owner === owner),
-    );
     const least = changes.at(first - 1)?.to ?? 0;
     const limits: Limits = {
         least: first === 0 ? 0 : least,
         most: changes.at(last)?.from ?? playing.length,
     };
     const { divide, unmix } = dividerOf(playing, now, told);
-    // Code that ends where something broken starts is not in it.
-    const isBroken = ({ a, b }: Hunk) =>
-        now.broken.some(
-            ({ end, start }) => (start < b || start === a) && a <= end,
-        );
-    const wholes: Hunk[] = [];
-    let shift = before;
-    for (const { from, text, to } of run) {
-        const a = from + shift;
-        const whole = { a, b: a + text.length, from, to };
-        const prior = wholes.at(-1);
-        // What is typed at the start of a line is not in place of those above.
-        const isOnLine =
-            text !== '' &&
-            !text.includes('\n') &&
-            prior?.a === prior?.b &&
-            /(^|\n)$/.test(playing.slice(0, prior?.from)) &&
-            playing[from - 1] === '\n';
-        const both =
-            prior?.to === from && !isOnLine
-                ? { ...prior, b: whole.b, to }
-                : null;
-        if (both && !isBroken(both)) {
-            wholes[wholes.length - 1] = both;
-        } else {
-            wholes.push(whole);
-        }
-        shift = whole.b - to;
-    }
-    const divided = wholes.flatMap((whole, i) =>
-        divide(whole, i > 0 ? wholes[i - 1].to : limits.least),
+    const wholes = wholesIn(run, { before, commas, now, told }, playing);
+    const divided = aligned(wholes, told).flatMap((whole, i, all) =>
+        divide(whole, i > 0 ? all[i - 1].to : limits.least),
     );
     const groups = unmix(
-        joined(closed(divided, playing), told.units, limits, before).map(
-            (each) => plainly(each, playing, now.source),
-        ),
+        joined(
+            closed(divided, playing),
+            told.units,
+            limits,
+            wholes[0].a - wholes[0].from,
+        )
+            .flatMap((each) => tight(each, told.units, playing, now.source))
+            .map((each) => plainly(each, playing, now.source)),
         limits,
     );
-    const cs = groups
+    const settled = groups
         .map((group) => plainly(group, playing, now.source))
         .map(({ a, b, from, to }) => ({
             from,
             owner,
-            text: now.source.slice(a, b),
+            text: update.slice(
+                withoutCommas(commas, a),
+                withoutCommas(commas, b),
+            ),
             to,
         }))
         .filter(({ from, text, to }) => text !== playing.slice(from, to));
-    return retell(
+    const cs = asWritten(settled, run, playing);
+    return rediff(
         state,
         [first, last],
         [
@@ -111,6 +165,81 @@ function settleRun(
         ],
         cs,
     );
+}
+
+/** New statements beside deleted ones, on the side of them that they were in `run`. */
+function asWritten(
+    cs: readonly Change[],
+    run: readonly Change[],
+    playing: string,
+): Change[] {
+    const { slots } = readPatch(playing).tree;
+    const isStatement = ({ from, to }: Change) =>
+        slots.some(({ span }) => from <= span.start && span.end <= to);
+    const out = [...cs];
+    for (let i = 0; i + 1 < out.length; i++) {
+        const [added, gone] = [out[i], out[i + 1]];
+        const wasAfter = { ...added, from: gone.to, to: gone.to };
+        if (
+            added.from === added.to &&
+            gone.from === added.to &&
+            gone.text === '' &&
+            has(run, gone) &&
+            has(run, wasAfter) &&
+            isStatement(gone)
+        ) {
+            [out[i], out[i + 1]] = [gone, wasAfter];
+        }
+    }
+    for (let i = 0; i + 1 < out.length; i++) {
+        const gone = out[i];
+        const { to } = gone;
+        let end = i + 1;
+        while (out[end]?.from === to && out[end].to === to) {
+            end++;
+        }
+        const text = out.slice(i + 1, end).map((each) => each.text);
+        const wasBefore = { ...gone, text: text.join(''), to: gone.from };
+        if (
+            gone.text === '' &&
+            has(run, gone) &&
+            has(run, wasBefore) &&
+            isStatement(gone)
+        ) {
+            out.splice(i, end - i, wasBefore, gone);
+        }
+    }
+    return out;
+}
+
+/**
+ * Hunks of which none has an entry that another has the played text of, or some
+ * of a statement that reads the same as it did.
+ */
+function aligned(
+    hunks: readonly Hunk[],
+    { keptEntries, respaced }: Units,
+): Hunk[] {
+    const out = [...hunks];
+    const merge = (one: number, other: number) => {
+        const [first, last] = [Math.min(one, other), Math.max(one, other)];
+        if (first !== -1 && first < last) {
+            const { a, from } = out[first];
+            out.splice(first, last - first + 1, { ...out[last], a, from });
+        }
+    };
+    for (const { a, b, from, to } of keptEntries) {
+        merge(
+            out.findIndex((each) => each.a <= a && b <= each.b),
+            out.findIndex((each) => each.from <= from && to <= each.to),
+        );
+    }
+    for (const { a, b, from, to } of respaced) {
+        const isIn = (each: Hunk) =>
+            a <= each.a && each.b <= b && from <= each.from && each.to <= to;
+        merge(out.findIndex(isIn), out.findLastIndex(isIn));
+    }
+    return out;
 }
 
 /**
@@ -135,6 +264,46 @@ function closed(hunks: readonly Hunk[], playing: string): Hunk[] {
         }
     }
     return out;
+}
+
+/** What was changed into something else, apart from the space around the two. */
+function tight(
+    hunk: Hunk,
+    units: readonly Unit[],
+    playing: string,
+    source: string,
+): Hunk[] {
+    const isSpace = ({ a, b, from, to }: Hunk) =>
+        isSeparator(source.slice(a, b)) && isSeparator(playing.slice(from, to));
+    let { a, b, from, to } = hunk;
+    const spaces: Hunk[] = [];
+    for (const { now, played } of units) {
+        const isIn =
+            now !== null &&
+            played !== null &&
+            a <= now.start &&
+            now.end <= b &&
+            from <= played.start &&
+            played.end <= to;
+        const before = isIn && { a, b: now.start, from, to: played.start };
+        if (before && isSpace(before)) {
+            spaces.push(before);
+            [a, from] = [before.b, before.to];
+        }
+        const after = isIn && { a: now.end, b, from: played.end, to };
+        if (after && isSpace(after)) {
+            spaces.push(after);
+            [b, to] = [after.a, after.from];
+        }
+    }
+    return [...spaces, { a, b, from, to }]
+        .filter(
+            (part) =>
+                part.a === a ||
+                source.slice(part.a, part.b) !==
+                    playing.slice(part.from, part.to),
+        )
+        .sort((one, other) => one.a - other.a || one.from - other.from);
 }
 
 /** Hunks of one unit as one, over all of it where nobody else's is in the way. */
@@ -179,16 +348,13 @@ function joined(
             );
             const floor = first === 0 ? least : groups[first - 1].to;
             const ceiling = groups.at(last + 1)?.from ?? most;
-            const isAround = unit.whole === 'around';
-            const start = isAround ? Math.max(from, floor) : from;
-            const stop = isAround ? Math.min(to, ceiling) : to;
-            if (floor <= start && start < whole.from) {
-                whole.a -= whole.from - start;
-                whole.from = start;
+            if (floor <= from && from < whole.from) {
+                whole.a -= whole.from - from;
+                whole.from = from;
             }
-            if (whole.to < stop && stop <= ceiling) {
-                whole.b += stop - whole.to;
-                whole.to = stop;
+            if (whole.to < to && to <= ceiling) {
+                whole.b += to - whole.to;
+                whole.to = to;
             }
         }
         groups = groups.toSpliced(first, last - first + 1, whole);

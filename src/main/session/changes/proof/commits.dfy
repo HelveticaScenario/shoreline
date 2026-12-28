@@ -2,7 +2,7 @@ include "texts.dfy"
 include "edits.dfy"
 
 /** What is left once an update plays. */
-module Landings {
+module Commits {
   import opened Texts
   import opened Edits
 
@@ -121,7 +121,7 @@ module Landings {
   }
 
   /** What `pick` picks of `s` plays. */
-  function Play(s: State, pick: Change -> bool): State requires Valid(s) {
+  function Commit(s: State, pick: Change -> bool): State requires Valid(s) {
     PickFits(s.changes, pick, 0, |s.playing|);
     State(
       Update(s, pick),
@@ -201,10 +201,10 @@ module Landings {
 
   // 4. When changes play, every update since plays them too, and the text
   // everyone sees stays as it is.
-  lemma PlayKeepsOthers(s: State, pick: Change -> bool, also: string -> bool)
+  lemma CommitKeepsOthers(s: State, pick: Change -> bool, also: string -> bool)
     requires Valid(s)
-    ensures Valid(Play(s, pick))
-    ensures Update(Play(s, pick), By(also)) == Update(s, (c: Change) => pick(c) || also(c.owner))
+    ensures Valid(Commit(s, pick))
+    ensures Update(Commit(s, pick), By(also)) == Update(s, (c: Change) => pick(c) || also(c.owner))
   {
     var (p, cs, q) := (s.playing, s.changes, Update(s, pick));
     PickFits(cs, pick, 0, |p|);
@@ -212,13 +212,13 @@ module Landings {
     RestReads(p, cs, pick, also, 0, 0, |p|, q, |q|);
   }
 
-  lemma PlayKeepsText(s: State, pick: Change -> bool)
+  lemma CommitKeepsText(s: State, pick: Change -> bool)
     requires Valid(s)
-    ensures Valid(Play(s, pick)) && Text(Play(s, pick)) == Text(s)
+    ensures Valid(Commit(s, pick)) && Text(Commit(s, pick)) == Text(s)
   {
     var all := (who: string) => true;
-    PlayKeepsOthers(s, pick, all);
-    PickAll(Play(s, pick).changes, By(all));
+    CommitKeepsOthers(s, pick, all);
+    PickAll(Commit(s, pick).changes, By(all));
     PickAll(s.changes, (c: Change) => pick(c) || all(c.owner));
   }
 
@@ -299,11 +299,11 @@ module Landings {
   }
 
   // An update that plays none of your edits leaves you every one of them.
-  lemma PlayKeepsPending(s: State, pick: Change -> bool, you: string)
+  lemma CommitKeepsPending(s: State, pick: Change -> bool, you: string)
     requires Valid(s) && forall c <- s.changes :: c.owner == you ==> !pick(c)
-    ensures Valid(Play(s, pick)) && Pending(Play(s, pick), you) == Pending(s, you)
+    ensures Valid(Commit(s, pick)) && Pending(Commit(s, pick), you) == Pending(s, you)
   {
-    PlayKeepsText(s, pick);
+    CommitKeepsText(s, pick);
     PickFits(s.changes, pick, 0, |s.playing|);
     var q := Update(s, pick);
     assert q[0..|q|] == q;

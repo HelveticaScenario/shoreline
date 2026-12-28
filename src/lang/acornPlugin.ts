@@ -16,6 +16,7 @@ import type {
     ParserConstructor,
     ParserInternals,
 } from './parserInternals';
+import { startsOwnStatement } from './statementStart';
 import { labelTargetMessage } from './trackLabels';
 import { typescriptPlugin } from './typescriptPlugin';
 
@@ -72,12 +73,11 @@ function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
             label: Identifier,
             context: string | null,
         ): ShorelineNode {
-            // A track still to be written, above the next one.
+            // A track still to be written, above the next statement.
             if (
                 !context &&
                 this.startLoc.column === 0 &&
-                this.atName() &&
-                this.labelColonFollows()
+                startsOwnStatement(this.input, this.start)
             ) {
                 this.raise(label.start, labelTargetMessage(name));
             }
@@ -141,6 +141,14 @@ function shorelinePlugin(BaseParser: typeof Parser): typeof Parser {
                     Object.assign(node, { rawString }),
                     'InvalidPatternQuote',
                 );
+            }
+            // An entry still without its comma, on the line above the next.
+            if (
+                base.type === 'ArrayExpression' &&
+                this.type === tokTypes.bracketL &&
+                this.input.slice(this.lastTokEnd, this.start).includes('\n')
+            ) {
+                this.raise(this.start, 'A comma goes between two entries');
             }
             const read = (): ShorelineNode => super.parseSubscript(...args);
             return maybeAsyncArrow && this.type === tokTypes.parenL

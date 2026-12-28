@@ -100,6 +100,30 @@ describe("an update that uses someone else's edit", () => {
         expect(playing()).toEqual(PATCH);
     });
 
+    it.each([
+        ['up', 1],
+        ['down', 3],
+    ])('is asked for the rest of a track moved %s', async (__, to) => {
+        const [bass, lead] = PATCH;
+        const kick = "kick: $pulse('g2')";
+        const patch = [bass, lead, 'hat: $noise()'];
+        patch.splice(to === 1 ? 3 : 1, 0, kick);
+        await start(patch);
+        edit('fred', `\n${kick}`, '');
+        const left = sim.docText().split('\n');
+        edit('fred', left[to - 1], `${left[to - 1]}\n${kick}`);
+        // Another edit of theirs, right where the track was.
+        const above = patch[patch.indexOf(kick) - 1];
+        edit('fred', above, `${above}.hpf(1)`);
+        edit('ana', "'g2'", "'d2'");
+        const edits = [{ peerId: 'fred', statement: 'kick' }];
+        expect(await sim.ask('ana')).toMatchObject({ edits, kind: 'needs' });
+        await sim.ask('ana', 'Immediate', edits);
+        const now = [bass, lead, 'hat: $noise()'];
+        now.splice(to, 0, kick.replace('g2', 'd2'));
+        expect(sim.committedSource()).toBe(now.join('\n'));
+    });
+
     it('stays held back while that edit is unfinished', async () => {
         await start();
         share();
@@ -143,6 +167,42 @@ describe("an update that uses someone else's edit", () => {
     });
 });
 
+describe('an edit that an update asks for', () => {
+    const [bass, lead] = PATCH;
+
+    it('is named by the track that it deletes', async () => {
+        await start([...PATCH, "pad: $pulse('g3')"]);
+        edit('fred', `\n${lead}`, '');
+        for (let at = bass.length; at >= 0; at--) {
+            sim.editAt('ana', at, 1, '');
+        }
+        expect(await sim.ask('ana')).toMatchObject({
+            edits: [{ peerId: 'fred', statement: 'lead' }],
+            kind: 'needs',
+        });
+    });
+
+    it('is named by the track whose comment mark it takes out', async () => {
+        await start([`// ${bass}`, lead]);
+        edit('fred', '// ', '');
+        edit('ana', '800', '900');
+        const edits = [{ peerId: 'fred', statement: 'bass' }];
+        expect(await sim.ask('ana')).toMatchObject({ edits, kind: 'needs' });
+        await sim.ask('ana', 'Immediate', edits);
+        expect(playing()).toEqual([bass.replace('800', '900'), lead]);
+    });
+
+    it('is named by that track once it is deleted', async () => {
+        await start([`// ${bass}`, lead]);
+        edit('fred', '// ', '');
+        edit('ana', `${bass}\n`, '');
+        expect(await sim.ask('ana')).toMatchObject({
+            edits: [{ peerId: 'fred', statement: 'bass' }],
+            kind: 'needs',
+        });
+    });
+});
+
 describe('code that has never played', () => {
     it('is one claim, of whoever edited it last', async () => {
         await start();
@@ -165,6 +225,15 @@ describe('code that has never played', () => {
         await sim.run('ana');
         expect(playing()).toContain("bass: $saw('c2').lpf(800).hpf(200)");
     });
+
+    it('goes back to its author past an update that changes nothing', async () => {
+        await start();
+        edit('fred', '.lpf(800)', '.lpf(800).hpf(100)');
+        edit('ana', '100', '200');
+        await sim.run('fred');
+        edit('ana', '200', '100');
+        expect(Object.values(sim.claimOwners())).toEqual(['fred']);
+    });
 });
 
 describe('several performers', () => {
@@ -183,6 +252,24 @@ describe('several performers', () => {
         ]);
         expect(sim.claimOwners()).toEqual({});
     });
+
+    it.each(['', '\n'])(
+        'change a line that someone types in front of, with %j at the end',
+        async (last) => {
+            const [bass, lead] = PATCH;
+            await start([bass, lead + last]);
+            edit('ana', 'lead:', 'pad: $trlead:');
+            edit('fred', "'e4'", "'g4'");
+            edit('ana', '$trlead:', "$tri('a3')\nlead:");
+            const own = `${bass}\n${lead.replace('e4', 'g4')}${last}`;
+            await sim.run('fred');
+            expect(sim.committedSource()).toBe(own);
+            await sim.run('ana');
+            expect(sim.committedSource()).toBe(
+                own.replace('lead:', "pad: $tri('a3')\nlead:"),
+            );
+        },
+    );
 
     it('leave unfinished code as typed, and only whoever typed it waits', async () => {
         await start();

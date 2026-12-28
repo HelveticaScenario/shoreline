@@ -5,6 +5,7 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
 import type { EditKind } from '../../shared/sessionTypes';
+import { replaceInText } from '../../shared/yText';
 import { seedDocFromYjsState } from './docInitialState';
 import {
     type DocTextMutation,
@@ -285,14 +286,12 @@ export class WorkspaceDocStore {
         const origin = new EditOrigin('host', kind, authorPeerId);
         entry.doc.transact(() => {
             for (const edit of edits) {
-                const deleteCount = Math.max(0, edit.end - edit.start);
-                const replacement = normalizeLf(edit.text);
-                if (deleteCount > 0) {
-                    entry.text.delete(edit.start, deleteCount);
-                }
-                if (replacement.length > 0) {
-                    entry.text.insert(edit.start, replacement);
-                }
+                replaceInText(
+                    entry.text,
+                    edit.start,
+                    edit.end - edit.start,
+                    normalizeLf(edit.text),
+                );
             }
         }, origin);
     }

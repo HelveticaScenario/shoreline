@@ -1,5 +1,9 @@
-import type { CodeStyle, PatchSlotNode } from '@shoreline/lang';
-import { slotsOf, slotTextsOf } from '../../shared/patchSlots';
+import {
+    type CodeStyle,
+    isSameButLayout,
+    type PatchSlotNode,
+} from '@shoreline/lang';
+import { slotsOf } from '../../shared/patchSlots';
 import {
     controlApplyEventToIntent,
     type LiveControlAnchor,
@@ -98,12 +102,22 @@ export function recordSlotRun(run: PendingSlotRun, wasPlaying = false): void {
     const moves = isSameBuffer ? run.moves : [];
     const source = moves.reduce((moved, move) => move(moved), run.source);
     const before = isSameBuffer ? currentState.source : null;
-    const played = slotTextsOf(wasPlaying ? source : (before ?? ''));
+    const played = new Map(
+        slotsOf(wasPlaying ? source : (before ?? '')).map((slot) => [
+            slot.id,
+            slot,
+        ]),
+    );
+    // An update has the layout that others gave the rest of the patch too.
+    const isChanged = (slot: PatchSlotNode) => {
+        const was = played.get(slot.id);
+        return !was || !isSameButLayout(was, slot);
+    };
     currentState = {
         bufferId,
         changedSlotIds: new Set(
             slotsOf(source)
-                .filter(({ id, sourceText }) => played.get(id) !== sourceText)
+                .filter(isChanged)
                 .map(({ id }) => id),
         ),
         runSeq: currentState.runSeq + 1,

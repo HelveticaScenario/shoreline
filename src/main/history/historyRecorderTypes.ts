@@ -17,7 +17,7 @@ export interface HistoryRecorderDeps {
     playedRuns: Pick<PlayedRuns, 'check' | 'waiting' | 'watchPlayed'>;
     /** The tempo and bar of the transport now. */
     transport: () => { bpm: number; bar: number };
-    resolveParamName?: () => FacetParamResolver | undefined;
+    paramResolver?: () => FacetParamResolver | undefined;
     /** The name of session peer `peerId`, while in a session. */
     peerName?: (peerId: string) => string | undefined;
 }

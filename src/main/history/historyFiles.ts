@@ -9,7 +9,7 @@ const { O_APPEND, O_CREAT, O_RDONLY, O_RDWR } = fs.constants;
 
 /**
  * Refuses to open a link, as one a workspace came with could lead anywhere.
- * Windows has no such flag.
+ * Windows has no such flag, so what is there is looked at before it is opened.
  */
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 
@@ -69,19 +69,24 @@ export async function unlessFailed<T>(
     }
 }
 
-/** `file`'s stamp, or null when there is no such file; a link or a pipe is none. */
-export async function statOf(file: string): Promise<FileStamp | null> {
+/** What is at `file`, be it a link, or null when nothing is. */
+async function lstatOf(file: string): Promise<fs.Stats | null> {
     try {
-        const stats = await fs.promises.lstat(file);
-        return stats.isFile()
-            ? { mtimeMs: stats.mtimeMs, size: stats.size }
-            : null;
+        return await fs.promises.lstat(file);
     } catch (error) {
         if (isMissing(error)) {
             return null;
         }
         throw error;
     }
+}
+
+const stampOf = ({ mtimeMs, size }: fs.Stats): FileStamp => ({ mtimeMs, size });
+
+/** `file`'s stamp, or null when there is no such file; a link or a pipe is none. */
+export async function statOf(file: string): Promise<FileStamp | null> {
+    const stats = await lstatOf(file);
+    return stats?.isFile() ? stampOf(stats) : null;
 }
 
 /**
@@ -137,20 +142,20 @@ export async function appendLines(
     file: string,
     lines: string,
 ): Promise<FileAppend> {
-    const before = await statOf(file);
+    const there = await lstatOf(file);
+    if (there && !there.isFile()) {
+        throw new Error(`${file} is not a file`);
+    }
     const handle = await fs.promises.open(
         file,
         O_APPEND | O_CREAT | O_RDWR | O_NOFOLLOW,
     );
     let text = lines;
     try {
-        const stats = await handle.stat();
-        if (!stats.isFile()) {
-            throw new Error(`${file} is not a file`);
-        }
-        if (stats.size > 0) {
+        const { size } = await handle.stat();
+        if (size > 0) {
             const last = Buffer.alloc(1);
-            await handle.read(last, 0, 1, stats.size - 1);
+            await handle.read(last, 0, 1, size - 1);
             text = last[0] === 0x0a ? lines : `\n${lines}`;
         }
         await handle.appendFile(text, 'utf8');
@@ -159,7 +164,7 @@ export async function appendLines(
     }
     return {
         after: await statOf(file),
-        before,
+        before: there && stampOf(there),
         written: Buffer.byteLength(text, 'utf8'),
     };
 }

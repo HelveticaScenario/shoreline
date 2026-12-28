@@ -1,20 +1,28 @@
 import type { FacetParamResolver } from '@shoreline/lang';
 import {
     type Change,
+    edit,
     growth,
     type Habits,
-    NOBODY,
     type State,
     textOf,
-    type,
     updateOf,
 } from './changes';
 import type { Written } from './backlog';
+import { isBraceOf } from './marks';
 import { readPatch } from './patches';
 import { placesOf } from './places';
-import { isWord, placeBeside, withRest, withWords } from './placing';
+import { placeBeside, withRest, withWords } from './placing';
 import { givenBack } from './returning';
 import { settle } from './settle';
+import {
+    depthOf,
+    isOpenTo,
+    isSeparator,
+    isWord,
+    startsLine,
+    withoutNone,
+} from './telling';
 
 /** The state after someone typed an edit. */
 export function typeIn(
@@ -22,8 +30,15 @@ export function typeIn(
     made: Written,
     paramResolver: FacetParamResolver | undefined,
 ): State {
-    return type(state, made, made.author, habitsOf(state, made), (plain) =>
-        givenBack(state, tidy(plain, made, paramResolver), made),
+    const giveBack = (now: State) => givenBack(state, now, made);
+    const isOpen = isOpenTo(state, made);
+    const isLoose = (change: Change) =>
+        isSeparator(change.text) && isOpen(change);
+    return edit(state, made, made.author, habitsOf(state, made), (plain) =>
+        giveBack(
+            // A comma that is put in and one that is taken out are no edit.
+            withoutNone(tidy(giveBack(plain), made, paramResolver), isLoose),
+        ),
     );
 }
 
@@ -33,11 +48,47 @@ export const tidy = (
     made: Written,
     paramResolver: FacetParamResolver | undefined,
 ): State =>
-    settle(
-        withRest(placeBeside(plain, made), made.author),
+    withoutPairs(
+        settle(
+            withRest(placeBeside(plain, made), made.author),
+            made.author,
+            paramResolver,
+        ),
         made.author,
-        paramResolver,
     );
+
+/**
+ * `state` less the code that its author deleted and wrote again with nothing but
+ * what is deleted between the two: that is where it was.
+ */
+function withoutPairs(state: State, author: string): State {
+    const { changes, playing } = state;
+    for (const [i, gone] of changes.entries()) {
+        const code = playing.slice(gone.from, gone.to);
+        for (const by of gone.owner === author && gone.text === ''
+            ? [1, -1]
+            : []) {
+            let j = i;
+            do {
+                j += by;
+            } while (changes[j]?.text === '' && isBeside(changes, j, j - by));
+            const made = changes[j];
+            if (
+                made?.owner === author &&
+                made.from === made.to &&
+                made.text === code &&
+                isBeside(changes, j, j - by)
+            ) {
+                const rest = changes.filter((_, k) => k !== i && k !== j);
+                return withoutPairs({ ...state, changes: rest }, author);
+            }
+        }
+    }
+    return state;
+}
+
+const isBeside = (changes: readonly Change[], i: number, j: number) =>
+    changes[Math.min(i, j)]?.to === changes[Math.max(i, j)]?.from;
 
 /** Whether a deletion leaves its author's update unreadable where it is. */
 function isUndone(state: State, change: Change): boolean {
@@ -65,12 +116,31 @@ export function habitsOf(
         before === '\n' &&
         (after === undefined || after === '\n') &&
         placesOf(changes).some(
-            ({ change, ...place }) =>
+            ({ change, ...place }, k) =>
                 place.end === start &&
                 change.owner === author &&
-                change.text.endsWith('\n'),
+                startsLine(state, k),
         );
-    const isBefore = isStarted || (before !== undefined && before !== '\n');
+    // A new entry goes after those deleted where it is, as it does in the text
+    // once they are back.
+    const isTyping = placesOf(changes).some(
+        ({ change, ...place }) =>
+            place.start < start &&
+            place.end === start &&
+            change.owner === author,
+    );
+    const isEntry =
+        !isTyping &&
+        // One that ends a call or a list that was started before it is in that.
+        depthOf(text) >= 0 &&
+        (/^\s*,/.test(text) || /[,[{(]\s*$/.test(live.slice(0, start)));
+    const isBefore =
+        isStarted || (!isEntry && before !== undefined && before !== '\n');
+    // A line goes after the one before it, whoever wrote that anew.
+    const isNext = (change: Change) =>
+        before === '\n' &&
+        change.text.endsWith('\n') &&
+        !startsLine(state, changes.indexOf(change));
     const canJoin = (change: Change, isDeletion: boolean, isLeft: boolean) => {
         const isOneWord =
             !isDeletion &&
@@ -86,12 +156,12 @@ export function habitsOf(
         // undo goes in the change that they made there.
         const isApart =
             kind !== 'undo' &&
-            (isLine || (text === '' && !isUndone(state, change)));
-        return (
-            isOneWord ||
-            change.owner === NOBODY ||
-            (change.owner === author && !isApart)
-        );
+            (isLine ||
+                (isLeft && isNext(change)) ||
+                (text === '' && !isUndone(state, change)));
+        // The braces of options stay that when code is put beside them.
+        const isBrace = !isSeparator(text) && isBraceOf(state, change);
+        return isOneWord || (change.owner === author && !isApart && !isBrace);
     };
     // The changes that end where the edit starts, and that start where it ends,
     // each in the order they are from it.

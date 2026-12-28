@@ -1,13 +1,26 @@
+import type { PatchSlotNode, SourceEdit, SourceSpan } from '@shoreline/lang';
 import {
-    buildScopes,
-    type PatchSlotNode,
-    type SourceSpan,
-    walkAst,
-} from '@shoreline/lang';
-import { type Change, growth, type State, textOf, updateOf } from './changes';
+    type Change,
+    growth,
+    isUnasked,
+    NOBODY,
+    type State,
+    textOf,
+    updateOf,
+} from './changes';
+import {
+    boundIn,
+    type Fault,
+    faultsIn,
+    idAt,
+    type Named,
+    othersIn,
+} from './faults';
+import { lostTo, type Move, movesOf, withHalves } from './halves';
+import { goneFrom, type Tracked } from './items';
+import { bracesAround, checked } from './marks';
 import { type Patch, readPatch } from './patches';
 import { type Place, placesOf } from './places';
-import { otherHalves } from './renaming';
 import { straysIn } from './straying';
 
 /** Someone else's edit that an update makes no sense without. */
@@ -20,6 +33,8 @@ export interface Need {
 export interface Update {
     /** What the update plays with what it needs, or null if it cannot. */
     readonly source: string | null;
+    /** The commas in it, as edits to what it plays without them. */
+    readonly commas: readonly SourceEdit[];
     /** What stops it, in code it plays, in the order of the text. */
     readonly problems: readonly {
         readonly author: string;
@@ -29,13 +44,10 @@ export interface Update {
         readonly name: string | null;
     }[];
     readonly needs: readonly Need[];
-    /** The changes it plays, those it needs too. */
+    /** The changes it plays, those it needs too and those that go unasked. */
     readonly plays: ReadonlySet<Change>;
-}
-
-interface Fault {
-    readonly name: string | null;
-    readonly span: SourceSpan;
+    /** Those of them that its sender has to agree to. */
+    readonly asked: ReadonlySet<Change>;
 }
 
 /**
@@ -44,71 +56,97 @@ interface Fault {
  * refused whole if that does not parse. Changes it does not need never matter to
  * it.
  */
-export function compose(state: State, author: string): Update {
+export function compose(state: Tracked, author: string): Update {
     const plays = new Set(
         state.changes.filter(({ owner }) => owner === author),
     );
+    const asked = new Set<Change>();
     const needs = new Map<string, Need>();
+    const moves = movesOf(state);
     const bring = (change: Change, need = needOf(state, change)) => {
         plays.add(change);
-        needs.set(JSON.stringify(need), need);
+        if (!isUnasked(state, change)) {
+            asked.add(change);
+            needs.set(JSON.stringify(need), need);
+        }
     };
-    otherHalves(state, plays).forEach((change) => bring(change));
-    let faults = plays.size > 0 ? faultsOf(state, plays) : [];
-    while (faults.length > 0) {
-        const found = neededFor(state, plays, faults);
+    const mended = () => {
+        withHalves(moves, plays).forEach((change) => {
+            if (!plays.has(change)) {
+                bring(change);
+            }
+        });
+        bracesAround(state, plays).forEach((change) => bring(change));
+        return checked(state, plays);
+    };
+    lostTo(state, author)
+        .filter((change) => !plays.has(change))
+        .forEach((change) => bring(change));
+    let update = mended();
+    while (update.without.length > 0) {
+        const { faults, without } = update;
+        const found =
+            neededFor(state, plays, without, [NOBODY]) ??
+            neededFor(state, plays, faults, othersIn(state));
         if (!found) {
             break;
         }
         found.forEach((need, change) => bring(change, need));
-        faults = faultsOf(state, plays);
+        update = mended();
     }
-    if (faults.length === 0) {
-        holdersOf(state, plays).forEach((change) => bring(change));
+    if (update.faults.length === 0) {
+        const holders = holdersOf(state, plays, moves);
+        holders.forEach((change) => bring(change));
+        update = holders.length > 0 ? mended() : update;
     }
+    const { edits, faults, source } = update;
     const problems = faults.map(({ name, span }) => ({
-        author: ownerAt(state, plays, span) ?? author,
+        author: ownerAt(state, plays, span, author) ?? author,
         line: lineOf(state, plays, span.start),
         name,
     }));
     return {
+        asked,
+        commas: edits,
         needs: [...needs.values()],
         plays,
         problems: problems.sort((a, b) => a.line - b.line),
-        source: faults.length > 0 ? null : read(state, plays).source,
+        source: faults.length > 0 ? null : source,
     };
 }
 
 /**
  * Others' changes that keep what `plays` in the statement it was written in.
- * Without them, some of it would be in the one beside that.
+ * Without them, some of it would be in the one beside that, or in a comment.
  */
-function holdersOf(state: State, plays: ReadonlySet<Change>): Change[] {
-    const picked = new Set(plays);
-    const strays = () => straysIn(state, (change) => picked.has(change));
-    const holders: Change[] = [];
-    let left = strays();
+function holdersOf(
+    state: Tracked,
+    plays: ReadonlySet<Change>,
+    moves: readonly Move[],
+): Change[] {
+    let picked = plays;
+    let left = straysIn(state, plays);
     const isBetterWith = (change: Change) => {
-        picked.add(change);
-        const rest = strays();
-        if (rest < left && read(state, picked).broken.length === 0) {
-            left = rest;
-            return true;
+        const more = withHalves(moves, [...picked, change]);
+        const rest = straysIn(state, more);
+        if (rest >= left || checked(state, more).faults.length > 0) {
+            return false;
         }
-        picked.delete(change);
-        return false;
+        [picked, left] = [more, rest];
+        return true;
     };
-    let holder: Change | undefined;
-    do {
-        holder =
-            left > 0
-                ? placesIn(state, new Set(state.changes))
-                      .map(({ change }) => change)
-                      .find((each) => !picked.has(each) && isBetterWith(each))
-                : undefined;
-        holders.push(...(holder ? [holder] : []));
-    } while (holder);
-    return holders;
+    let isBetter = true;
+    while (isBetter) {
+        isBetter =
+            left > 0 &&
+            state.changes.some(
+                (each) =>
+                    each.owner !== NOBODY &&
+                    !picked.has(each) &&
+                    isBetterWith(each),
+            );
+    }
+    return [...picked].filter((change) => !plays.has(change));
 }
 
 /** What someone else's change is, to whoever is asked about it. */
@@ -118,10 +156,20 @@ function needOf(state: State, change: Change): Need {
         (each) => each.change === change,
     );
     const was = { end: to, start: from };
-    const slot =
-        slotAt(readPatch(textOf(state)), place ?? was) ??
-        slotAt(readPatch(state.playing), was);
+    const live = readPatch(textOf(state));
     const code = text.trim() || state.playing.slice(from, to).trim();
+    const slot =
+        goneFrom(state).find(
+            (each) => each.change === change && each.item.kind === 'statement',
+        )?.item.slot ??
+        slotAt(live, place ?? was) ??
+        slotAt(readPatch(state.playing), was) ??
+        // The mark of a comment says less than what is or was in it.
+        (code === '//'
+            ? [read(state, new Set([change])), readPatch(state.playing)]
+                  .flatMap(({ tree }) => tree.slots)
+                  .find(({ span }) => span.start === from)
+            : undefined);
     return { author: owner, what: slot ? nameOf(slot) : startOf(code) };
 }
 
@@ -137,93 +185,14 @@ const startOf = (code: string): string => code.split('\n')[0].slice(0, 40);
 const read = (state: State, plays: ReadonlySet<Change>): Patch =>
     readPatch(updateOf(state, (change) => plays.has(change)));
 
-/**
- * What cannot play: text that does not parse, names nothing declares, and what
- * is left of the entries of an array without the one before them.
- */
-function faultsOf(state: State, plays: ReadonlySet<Change>): Fault[] {
-    const patch = read(state, plays);
-    if (patch.broken.length > 0) {
-        return patch.broken.map((span) => ({ name: null, span }));
-    }
-    const known = new Set(
-        [
-            state.playing,
-            textOf(state),
-            ...ownersOf(state).map((each) =>
-                updateOf(state, ({ owner }) => owner === each),
-            ),
-        ].flatMap((text) => declaredIn(readPatch(text))),
-    );
-    const { byId } = readPatch(state.playing).tree;
-    const isWhole = holesIn(readPatch(textOf(state))).length === 0;
-    return [
-        ...(isWhole ? holesIn(patch) : []).map((span) => ({
-            name: null,
-            span,
-        })),
-        ...unknownIn(patch).filter(({ name }) => known.has(name)),
-        // Two statements of one name, where only one of them plays.
-        ...patch.tree.slots.flatMap(({ id, name, span }) =>
-            name !== null && id.includes('#') && !byId.has(id)
-                ? [{ name: null, span }]
-                : [],
-        ),
-    ];
-}
-
-const ownersOf = ({ changes }: State) => [
-    ...new Set(changes.map(({ owner }) => owner)),
-];
-
-const declaredIn = ({ tree }: Patch) =>
-    tree.slots.flatMap(({ declaredNames }) => declaredNames);
-
-/** Names there is always something behind, whoever else declares one. */
-const isBuiltIn = (name: string) => name.startsWith('$') || name in globalThis;
-
-/** The names used that nothing in the patch declares. */
-function unknownIn({ tree }: Patch): { name: string; span: SourceSpan }[] {
-    const { program } = tree.parsed;
-    const scopes = buildScopes(program);
-    const found: { name: string; span: SourceSpan }[] = [];
-    walkAst(program, (node) => {
-        if (
-            node.type === 'Identifier' &&
-            scopes.meaningOf(node) !== null &&
-            !isBuiltIn(node.name) &&
-            !scopes.resolve(node)
-        ) {
-            found.push({ name: node.name, span: node });
-        }
-    });
-    return found;
-}
-
-/** Where an array has a comma with no entry before it. */
-function holesIn({ tree }: Patch): SourceSpan[] {
-    const found: SourceSpan[] = [];
-    walkAst(tree.parsed.program, (node) => {
-        if (node.type === 'ArrayExpression') {
-            let at = node.start + 1;
-            for (const entry of node.elements) {
-                if (!entry) {
-                    found.push({ end: at, start: at });
-                }
-                at = entry?.end ?? at;
-            }
-        }
-    });
-    return found;
-}
-
-/** Someone else's changes that put right what `plays` alone leaves wrong. */
+/** Changes of one of `owners` that put right what `plays` alone leaves wrong. */
 function neededFor(
     state: State,
     plays: ReadonlySet<Change>,
     faults: readonly Fault[],
+    owners: readonly string[],
 ): ReadonlyMap<Change, Need> | null {
-    for (const owner of ownersOf(state)) {
+    for (const owner of owners) {
         const theirs = state.changes.filter(
             (change) => change.owner === owner && !plays.has(change),
         );
@@ -231,24 +200,26 @@ function neededFor(
             continue;
         }
         const both = new Set([...plays, ...theirs]);
-        const patch = read(state, both);
         const places = placesIn(state, both).filter(
             ({ change }) => !plays.has(change),
         );
         const needed = new Map<Change, Need>();
-        for (const span of helpIn(state, plays, faults, patch, both)) {
-            const slot = patch.tree.slots.find(
-                (each) =>
-                    each.span.start <= span.start && span.end <= each.span.end,
+        for (const { span, what } of helpIn(state, plays, faults, both)) {
+            const beside = places.filter((place) => touches(place, span));
+            // Code that is gone needs only what deletes it.
+            const deletes = beside.filter(
+                ({ change: { from, to } }) =>
+                    span.start === span.end && from < to,
             );
-            const inside = places.filter((place) =>
-                touches(place, slot?.span ?? span),
-            );
+            const inside = deletes.length > 0 ? deletes : beside;
             for (const { change } of inside) {
-                needed.set(change, {
-                    author: owner,
-                    what: slot ? nameOf(slot) : '',
-                });
+                // What it deletes is not in the statement that is left.
+                needed.set(
+                    change,
+                    what === null || change.text === ''
+                        ? needOf(state, change)
+                        : { author: owner, what },
+                );
             }
         }
         if (needed.size > 0) {
@@ -258,31 +229,59 @@ function neededFor(
     return null;
 }
 
+/** Some code that puts a fault right, and the name of the statement it is in. */
+interface Help {
+    readonly span: SourceSpan;
+    readonly what: string | null;
+}
+
 /** Where, with someone else's changes made too, is what puts faults right. */
 function helpIn(
     state: State,
     plays: ReadonlySet<Change>,
     faults: readonly Fault[],
-    patch: Patch,
     both: ReadonlySet<Change>,
-): SourceSpan[] {
-    const unknown = new Set(unknownIn(patch).map(({ name }) => name));
-    return faults.flatMap(({ name, span }) => {
+): Help[] {
+    const patch = read(state, both);
+    const left = faultsIn(state, patch);
+    const news = placesIn(state, both).filter(
+        ({ change }) => !plays.has(change),
+    );
+    const statementAt = (at: SourceSpan): Help[] => {
+        // What does not parse goes on to the statement after it.
+        const code = patch.source.slice(at.start, at.end).trimEnd();
+        const end = at.start + code.length;
+        const slot = patch.tree.slots.find(
+            ({ span }) => span.start <= at.start && end <= span.end,
+        );
+        return [{ span: slot?.span ?? at, what: slot ? nameOf(slot) : null }];
+    };
+    return faults.flatMap(({ name, span, twin }) => {
+        const at = moveTo(state, plays, both, span);
         if (name !== null) {
-            const declaring = patch.tree.slots.find(({ declaredNames }) =>
-                declaredNames.includes(name),
-            );
+            // What `:=` names is known only in its own statement.
+            const isKnown = (bound: Named) =>
+                bound.name === name &&
+                idAt(patch, bound.span) === idAt(patch, at);
+            const declaring =
+                patch.tree.slots.find(({ declaredNames }) =>
+                    declaredNames.includes(name),
+                ) ?? boundIn(patch).find(isKnown);
             if (declaring) {
-                return [declaring.span];
-            }
-            if (unknown.has(name)) {
-                return [];
+                return statementAt(declaring.span);
             }
         }
-        // Their change here is what takes the fault away.
-        const at = moveTo(state, plays, both, span);
-        const isRight = !patch.broken.some((each) => touches(each, at));
-        return isRight ? [at] : [];
+        if (left.some((each) => each.name === name && touches(each.span, at))) {
+            return [];
+        }
+        if (!twin) {
+            return statementAt(at);
+        }
+        // Either of the two can be the one that is not there with theirs.
+        const theirs = [moveTo(state, plays, both, twin.span), at].find((one) =>
+            news.some((place) => touches(place, one)),
+        );
+        return theirs ? [{ span: theirs, what: nameOf(twin) }] : [];
     });
 }
 
@@ -345,8 +344,14 @@ function ownerAt(
     state: State,
     plays: ReadonlySet<Change>,
     span: SourceSpan,
+    author: string,
 ): string | null {
-    const near = placesIn(state, plays).filter((place) => touches(place, span));
+    const near = placesIn(state, plays).filter(
+        ({ change, ...place }) =>
+            touches(place, span) &&
+            // The marks that others typed are not what is wrong.
+            (change.owner === author || !isUnasked(state, change)),
+    );
     // Code in it before code deleted beside it.
     const at = near.findLast(({ end, start }) => start < end) ?? near.at(-1);
     return at?.change.owner ?? null;

@@ -1,6 +1,7 @@
 import { isTrackStatement } from './ast';
 import { blankComments, isCastArrow } from './castArrow';
 import { isOpenNode, openNode, type BaseNode, type OpenNode } from './nodeBase';
+import { oncePer } from './oncePer';
 import type { ParseResult } from './parser';
 import { isPlainName } from './prettierQuotes';
 import { canonicalizeTrackLabel } from './trackLabels';
@@ -192,28 +193,31 @@ function casts({ comments: found, program, source }: ParseResult): boolean[] {
         .map((arrow) => isCastArrow(arrow, code));
 }
 
-/** Null for a patch nested deeper than the call stack. */
-function fingerprint(parsed: ParseResult): string | null {
-    try {
-        return JSON.stringify([
-            canonical(openNode(parsed.program)),
-            comments(parsed),
-            words(parsed),
-            casts(parsed),
-        ]);
-    } catch (err) {
-        if (err instanceof RangeError) {
-            return null;
+/** What a patch reads as: null for one nested deeper than the call stack. */
+const fingerprintOf = oncePer(
+    (parsed: ParseResult): { readonly text: string | null } => {
+        try {
+            const text = JSON.stringify([
+                canonical(openNode(parsed.program)),
+                comments(parsed),
+                words(parsed),
+                casts(parsed),
+            ]);
+            return { text };
+        } catch (err) {
+            if (err instanceof RangeError) {
+                return { text: null };
+            }
+            throw err;
         }
-        throw err;
-    }
-}
+    },
+);
 
 /**
  * Whether two patches are the same program with the same comments, laid out
  * and quoted in any way. Patches nested too deeply to tell are not.
  */
 export function sameProgram(a: ParseResult, b: ParseResult): boolean {
-    const first = fingerprint(a);
-    return first !== null && first === fingerprint(b);
+    const { text } = fingerprintOf(a);
+    return text !== null && text === fingerprintOf(b).text;
 }

@@ -52,7 +52,7 @@ describe.each(TRACKS.map((track, i) => [track[0], i] as const))(
         );
 
         it('plays under one name once the other renames it too', async () => {
-            sim.peer('ben').undo.undo();
+            sim.peer('ben').undoStep();
             sim.editAt('ben', after(`${name}x`), 0, 'y');
             const edits = [{ peerId: 'ana', statement: name }];
             expect(await sim.ask('ben')).toMatchObject({
@@ -76,7 +76,7 @@ describe.each(TRACKS.map((track, i) => [track[0], i] as const))(
         });
 
         it('is renamed by its performer once the edit is undone', async () => {
-            sim.peer('ben').undo.undo();
+            sim.peer('ben').undoStep();
             await sim.run('ben');
             expect(lines()).toEqual(TRACKS);
             await sim.run('ana');

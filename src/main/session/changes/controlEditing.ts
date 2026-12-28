@@ -1,27 +1,37 @@
 import { type FacetParamResolver, hunksOf, pairSlots } from '@shoreline/lang';
-import { NOBODY, type State, type TextEdit, textOf, turn } from './changes';
+import {
+    controlEdit,
+    NOBODY,
+    type State,
+    type TextEdit,
+    textOf,
+} from './changes';
 import type { Written } from './backlog';
 import { readPatch } from './patches';
 import type { Place } from './places';
-import { habitsIn, isWord, placesBeside } from './placing';
+import { habitsIn, placesBeside } from './placing';
+import { isWord } from './telling';
 import { settle } from './settle';
 
 /** The state after a control that `author` moved wrote its value. */
-export function turnIn(
+export function controlEditIn(
     state: State,
     { author, end, start, text }: Written,
     paramResolver: FacetParamResolver | undefined,
 ): State {
     const made = { end, start, text };
     const write = (next: State, each: TextEdit, place = placeOf(next, each)) =>
-        turn(
+        controlEdit(
             next,
             each,
             author,
             habitsIn(next, each, place ? [place.change] : []),
             (plain) => settle(plain, author, paramResolver),
         );
-    if (!heldBeside(state, made).some((place) => isWithin(place, made))) {
+    const held = heldBeside(state, made).filter((place) =>
+        isWithin(place, made),
+    );
+    if (held.every((place) => place.start <= start && end <= place.end)) {
         return write(state, made);
     }
     // Only what is new is written, so that nobody's code becomes another's.

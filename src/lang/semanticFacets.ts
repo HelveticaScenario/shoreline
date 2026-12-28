@@ -5,7 +5,6 @@
  */
 export {
     facetCovers,
-    formatFacetLabel,
     makeFacetId,
     type DirtyFacetKind,
     type DirtySlotFacet,
@@ -15,4 +14,5 @@ export {
     createFacetParamResolver,
     type FacetParamResolver,
 } from './facets/params';
-export { diffSlotFacets } from './facets/slotDiff';
+export { entriesByName, optionsAround, orderedEntries } from './facets/options';
+export { diffSlot, diffSlotFacets } from './facets/slotDiff';

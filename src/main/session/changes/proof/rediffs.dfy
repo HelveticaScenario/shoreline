@@ -1,11 +1,13 @@
 include "texts.dfy"
+include "marks.dfy"
 
 /** Changes, those that are remembered too, told another way. */
-module Tellings {
+module Rediffs {
   import opened Texts
+  import opened Marks
 
   /** Whether `cs` say from `from` to `to` what changes `i` up to `j` do, by the same one. */
-  predicate IsRetold(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>)
+  predicate IsRediffed(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>)
     requires Valid(s)
   {
     i < j <= |s.changes| && from <= to <= |s.playing| &&
@@ -15,20 +17,20 @@ module Tellings {
     forall c <- mid + cs :: c.owner == mid[0].owner
   }
 
-  function Retell(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>): State
+  function Rediff(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>): State
     requires Valid(s)
   {
-    if IsRetold(s, i, j, from, to, cs)
+    if IsRediffed(s, i, j, from, to, cs)
     then s.(changes := s.changes[..i] + cs + s.changes[j..])
     else s
   }
 
   // The text everyone sees is the same.
-  lemma RetellKeepsText(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>)
+  lemma RediffKeepsText(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>)
     requires Valid(s)
-    ensures var t := Retell(s, i, j, from, to, cs); Valid(t) && Text(t) == Text(s)
+    ensures var t := Rediff(s, i, j, from, to, cs); Valid(t) && Text(t) == Text(s)
   {
-    if IsRetold(s, i, j, from, to, cs) {
+    if IsRediffed(s, i, j, from, to, cs) {
       var (left, mid, right) := (s.changes[..i], s.changes[i..j], s.changes[j..]);
       assert s.changes == left + mid + right;
       ThreeRead(s.playing, left, mid, right, from, to);
@@ -37,14 +39,14 @@ module Tellings {
   }
 
   // So is everyone's update, whose changes were told otherwise too.
-  lemma RetellKeepsUpdates(
+  lemma RediffKeepsUpdates(
     s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>, who: string -> bool
   )
     requires Valid(s)
-    ensures var t := Retell(s, i, j, from, to, cs); Valid(t) && Update(t, By(who)) == Update(s, By(who))
+    ensures var t := Rediff(s, i, j, from, to, cs); Valid(t) && Update(t, By(who)) == Update(s, By(who))
   {
-    RetellKeepsText(s, i, j, from, to, cs);
-    if IsRetold(s, i, j, from, to, cs) {
+    RediffKeepsText(s, i, j, from, to, cs);
+    if IsRediffed(s, i, j, from, to, cs) {
       var (left, mid, right) := (s.changes[..i], s.changes[i..j], s.changes[j..]);
       assert s.changes == left + mid + right;
       if who(mid[0].owner) {
@@ -70,24 +72,24 @@ module Tellings {
   }
 
   // Everyone else holds just what they held.
-  lemma RetellKeepsPending(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>, you: string)
+  lemma RediffKeepsPending(s: State, i: nat, j: nat, from: nat, to: nat, cs: seq<Change>, you: string)
     requires Valid(s) && (i < |s.changes| ==> s.changes[i].owner != you)
-    ensures var t := Retell(s, i, j, from, to, cs);
+    ensures var t := Rediff(s, i, j, from, to, cs);
       Valid(t) && Pick(t.changes, IsBy(you)) == Pick(s.changes, IsBy(you))
   {
-    RetellKeepsText(s, i, j, from, to, cs);
-    if IsRetold(s, i, j, from, to, cs) {
+    RediffKeepsText(s, i, j, from, to, cs);
+    if IsRediffed(s, i, j, from, to, cs) {
       var (left, mid, right) := (s.changes[..i], s.changes[i..j], s.changes[j..]);
       assert s.changes == left + mid + right && mid[0] == s.changes[i];
       PickSwap(left, mid, right, cs, IsBy(you));
     }
   }
 
-  /** Whether both change what plays into the same, by the same one. */
+  /** Whether both change what plays into the same but for marks, by the same one. */
   predicate IsAsGood(p: string, c: Change, d: Change) {
     && c.owner == d.owner
     && Fits([c], 0, |p|) && Fits([d], 0, |p|)
-    && Read(p, [c], 0, |p|) == Read(p, [d], 0, |p|)
+    && Code(Read(p, [c], 0, |p|)) == Code(Read(p, [d], 0, |p|))
   }
 
   lemma AsGoodJoin(p: string, c: Change, d: Change, e: Change)
@@ -95,16 +97,30 @@ module Tellings {
     ensures IsAsGood(p, c, e)
   {}
 
-  /** Whether each of `cs` does what a change that is remembered does. */
-  predicate IsRecalled(s: State, cs: seq<Change>) {
-    forall c <- cs :: c in s.taken || exists d <- s.taken :: IsAsGood(s.playing, d, c)
+  /** Whether a change leaves the code that plays as it is, whatever it does to the marks. */
+  predicate IsNoCode(p: string, c: Change) {
+    Fits([c], 0, |p|) && Code(Read(p, [c], 0, |p|)) == Code(p)
+  }
+
+  lemma AsGoodAsNoCode(p: string, c: Change, d: Change)
+    requires IsAsGood(p, c, d) && IsNoCode(p, c)
+    ensures IsNoCode(p, d)
+  {}
+
+  /**
+   * Whether each of `cs` does what a change that is remembered does, or changes
+   * no code.
+   */
+  predicate IsTakenRediffed(s: State, cs: seq<Change>) {
+    forall c <- cs ::
+      c in s.taken || IsNoCode(s.playing, c) || exists d <- s.taken :: IsAsGood(s.playing, d, c)
   }
 
   /** What is remembered of others' edits told as `cs`. */
-  function Recall(s: State, cs: seq<Change>): (t: State)
+  function RediffTaken(s: State, cs: seq<Change>): (t: State)
     requires Valid(s)
     ensures Valid(t) && t.playing == s.playing && t.changes == s.changes
   {
-    if IsRecalled(s, cs) then s.(taken := cs) else s
+    if IsTakenRediffed(s, cs) then s.(taken := cs) else s
   }
 }

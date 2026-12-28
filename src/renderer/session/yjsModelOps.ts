@@ -1,6 +1,7 @@
 import { diffEdits, type SourceEdit } from '@shoreline/lang';
 import * as Y from 'yjs';
 import { normalizeLf } from '../../shared/sessionPaths';
+import { replaceInText } from '../../shared/yText';
 import { rangeOfSpan } from '../components/monaco/positions';
 
 /** Minimal subset of Monaco `ITextModel` needed by `YjsModelBinding` (easy to mock in unit tests). */
@@ -46,7 +47,12 @@ export function yDeltaToEditOps(delta: Y.YTextEvent['delta']): SourceEdit[] {
         } else if (typeof item.delete === 'number') {
             const start = preOffset;
             preOffset += item.delete;
-            ops.push({ end: preOffset, start, text: '' });
+            const prev = ops.at(-1);
+            if (prev?.end === start) {
+                prev.end = preOffset;
+            } else {
+                ops.push({ end: preOffset, start, text: '' });
+            }
         } else if (typeof item.insert === 'string') {
             const prev = ops.at(-1);
             if (prev && prev.end === preOffset) {
@@ -79,13 +85,12 @@ export function applyLocalChangesToYText(
                     change.rangeLength,
                     yText.length - change.rangeOffset,
                 );
-                if (maxDel > 0) {
-                    yText.delete(change.rangeOffset, maxDel);
-                }
-                const text = normalizeLf(change.text);
-                if (text.length > 0) {
-                    yText.insert(change.rangeOffset, text);
-                }
+                replaceInText(
+                    yText,
+                    change.rangeOffset,
+                    maxDel,
+                    normalizeLf(change.text),
+                );
             }
         }
     }, origin);

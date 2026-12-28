@@ -117,6 +117,7 @@ export class HostSlotClaims {
             return;
         }
         buffer.edit(editsOf(mutation.delta), author, kind);
+        this.deps.playback.layOut(filePath, buffer.playing);
         if (this.updateClaims(buffer)) {
             this.broadcastClaims();
         }
@@ -166,12 +167,21 @@ export class HostSlotClaims {
         text: string,
         author = this.deps.hostId(),
     ): SharedBuffer | null {
-        const playing = this.deps.playback.playingSource(path);
-        const buffer =
-            this.buffers.find((each) => each.path === path) ??
-            (playing === null ? null : this.track(path, playing));
-        buffer?.playingIs(playing);
-        buffer?.become(text, author);
+        const { playback } = this.deps;
+        const playing = playback.playingSource(path);
+        const known = this.buffers.find((each) => each.path === path);
+        if (known) {
+            known.playingIs(playing);
+            known.become(text, author, 'typing');
+            return known;
+        }
+        if (playing === null) {
+            return null;
+        }
+        // It can differ only in its layout from what played before the session.
+        const buffer = this.track(path, playing);
+        buffer.become(text, author, 'format');
+        playback.layOut(path, buffer.playing);
         return buffer;
     }
 
@@ -251,6 +261,7 @@ export class HostSlotClaims {
                 buffer.playingIs(null);
             } else {
                 buffer.commit(senderId, accepted.length > 0, moment, playing);
+                this.deps.playback.layOut(buffer.path, buffer.playing);
             }
         }
         this.dropIdle();

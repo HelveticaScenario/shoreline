@@ -140,14 +140,17 @@ function diffHead(
     l: ChainHead,
     isAligned: boolean,
     keyAt: (key: string) => string,
+    source: string,
     ctx: DiffContext,
 ): void {
     if (!isAligned) {
-        reportFacet(ctx, keyAt('base'), 'modified', l.name, l.outer, c.outer);
+        const isNamed = l.kind === 'call' || l.name === 'pattern';
+        const label = isNamed ? l.name : source;
+        reportFacet(ctx, keyAt('base'), 'modified', label, l.outer, c.outer);
     } else if (c.kind === 'call' && l.kind === 'call') {
         diffCallArgs(c, l, keyAt(c.key), ctx);
     } else if (c.name !== 'pattern') {
-        ctx.diffExpr(c.node, l.node, keyAt('base'), 'base');
+        ctx.diffExpr(c.node, l.node, keyAt('base'), source);
     } else if (!canonicalEqual(c.node, l.node)) {
         const key = keyAt('pattern');
         reportFacet(ctx, key, 'modified', 'pattern', l.node, c.node);
@@ -156,17 +159,19 @@ function diffHead(
 
 /**
  * Diffs two fluent chains step by step: added, removed and swapped steps,
- * member taps, and argument edits each change as their own facet. Returns
- * false, with nothing reported, when the chains do not line up.
+ * member taps, and argument edits each change as their own facet. `label` names
+ * what the chain is the value of. Returns false, with nothing reported, when the
+ * chains do not line up.
  */
 export function diffChain(
     cUn: ShorelineNode,
     lUn: ShorelineNode,
     prefix: string,
+    label: string,
     ctx: DiffContext,
 ): boolean {
-    const c = unwindChain(cUn);
-    const l = unwindChain(lUn);
+    const c = unwindChain(cUn, ctx.paramsOf);
+    const l = unwindChain(lUn, ctx.paramsOf);
     const plan = planChain(c, l);
     if (!plan) {
         return false;
@@ -176,7 +181,7 @@ export function diffChain(
     const cSpan = (step: TailStep) => stepSpan(ctx.committedSource, step);
     const lSpan = (step: TailStep) => stepSpan(ctx.liveSource, step);
 
-    diffHead(c.head, l.head, plan.headAligned, keyAt, ctx);
+    diffHead(c.head, l.head, plan.headAligned, keyAt, label, ctx);
     for (const { ci, li } of plan.paired) {
         const cStep = c.tail[ci];
         const lStep = l.tail[li];
@@ -184,13 +189,13 @@ export function diffChain(
             diffCallArgs(cStep, lStep, keyAt(cStep.key), ctx);
         }
     }
-    for (const { cEnd, ci, key, label, lEnd, li } of plan.replaced) {
+    for (const { cEnd, ci, key, label: what, lEnd, li } of plan.replaced) {
         const isOrder = cEnd > ci + 1;
         reportFacet(
             ctx,
             keyAt(key),
             isOrder ? 'structural' : 'modified',
-            label,
+            what,
             { end: l.tail[lEnd - 1].node.end, start: lSpan(l.tail[li]).start },
             { end: c.tail[cEnd - 1].node.end, start: cSpan(c.tail[ci]).start },
         );

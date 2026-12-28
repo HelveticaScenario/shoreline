@@ -84,7 +84,8 @@ is struck through on a line of its own (`components/monaco/removedSlotZones.ts`)
 which stays put, or goes below the caret, so that the line you type on stays where
 it is. While a statement does not parse, it is compared as it last parsed
 (`components/monaco/keptMarks.ts`): its marks move with the text, and go once their
-code is what plays or an edit replaces the whole statement.
+code is what plays or an edit replaces the whole statement. The `showPlayingCode`
+setting turns the playing code off, struck through or not, and leaves the outlines.
 
 ## Pressing Update
 
