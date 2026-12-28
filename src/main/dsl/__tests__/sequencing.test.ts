@@ -281,6 +281,9 @@ describe('sequencing', () => {
         '$`c4 e4`.glide($`0 0.1`)',
         "$`0 2`.scale('c(maj)').trans.out($`0 2`.trans('1'))",
         '$`c4 e4`.trans($arrange([1, $`0`], [1, $`7`]))',
+        '$`c4 e4`.shift(-0.5)',
+        "$`c4 e4`.shift('0 ~ <0.5 -1>')",
+        "$`0 2`.scale('c(maj)').shift.squeeze($`0 1`.shift(1).slow(2))",
     ])('the engine plays %s', (pattern) => {
         const patch = execPatch(`out: ${pattern}`);
         expect(validatePatchGraph(patch)).toEqual([]);
@@ -291,10 +294,14 @@ describe('sequencing', () => {
         expect(() =>
             execPatch("out: $`c4`.fast($`1`.scale('c(maj)'))"),
         ).toThrow(/line 1: .*takes a pattern of numbers/);
+        expect(() =>
+            execPatch("out: $`c4`.shift($`1`.scale('c(maj)'))"),
+        ).toThrow(/line 1: .*takes a pattern of numbers/);
     });
 
     test.each([
         '$`c4`.fast("c e g")',
+        '$`c4`.shift("c e g")',
         '$`c4`.fast($`c e g`)',
         '$`c4`.slow("440hz")',
         '$`c4`.beat("x", 4)',

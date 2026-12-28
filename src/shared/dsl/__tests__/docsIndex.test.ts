@@ -330,6 +330,8 @@ describe('a name', () => {
         ['Collection.track', 'type Collection'],
         ['Pattern.fast', 'type Pattern'],
         ['Pattern.trans', 'type Pattern'],
+        ['Pattern.shift', 'type Pattern'],
+        ['Shift', 'type Pattern'],
         ['Pattern.cycle', 'module $cycle'],
         ['KitPattern.cycle', 'module $cycle'],
         ['CycleConfig', 'module $cycle'],

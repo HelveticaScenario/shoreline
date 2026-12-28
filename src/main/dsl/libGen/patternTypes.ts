@@ -29,7 +29,7 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * \`_trig\`, \`_velocity\`) and chain any collection method. Every such use
  * of one pattern shares one sequencer, whichever tracks read it.
  * \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`,
- * \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
+ * \`.shift\`, \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
  * give a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through
  * an explicit sequencer of its own with other settings.
  */
@@ -64,9 +64,9 @@ interface Pattern extends PatternModule {
    * euclidean structure, and so on.
    *
    * It can also be a pattern object, to share a rhythm or take another
-   * pattern's: every note of a scale pattern, a transposed or gliding
-   * pattern or a kit is an onset, degree \`0\` included. One symbol of a kit
-   * is a pattern too: \`.struct(drums.k.bd)\`.
+   * pattern's: every note of a scale pattern, a transposed, shifted or
+   * gliding pattern or a kit is an onset, degree \`0\` included. One symbol of
+   * a kit is a pattern too: \`.struct(drums.k.bd)\`.
    *
    * Steps that start together play one note, as long as the shortest of them.
    *
@@ -165,10 +165,9 @@ interface Pattern extends PatternModule {
    * (\`.trans("0+")\`) raise or lower every note that degree moves.
    *
    * Without \`.scale(...)\`, it interprets the pattern's values as V/Oct pitches
-   * and shifts them by integer semitones (\`1/12 V\` per semitone).
+   * and shifts them by integer semitones (\`1/12 V\` per semitone). To move by
+   * volts, use {@link Pattern.shift}.
    *
-   * \`.add(...)\` and \`.sub(...)\` are the collection's: they add to and
-   * subtract from the sequencer's output signal, in volts.
    * Bare \`.trans(x)\` defaults to \`.trans.in(x)\`; explicit
    * mode methods cover all seven Strudel alignments:
    *
@@ -190,6 +189,31 @@ interface Pattern extends PatternModule {
    * \`\`\`
    */
   readonly trans: Transpose;
+  /**
+   * Add volts to each note of this pattern: \`1\` is an octave up, \`-1\` an
+   * octave down, and \`0.01\` a slight detune. The volts are a constant or a
+   * pattern of numbers, as mini-notation or a pattern object. A rest in them
+   * silences the notes it meets.
+   *
+   * On a scale pattern the volts are added after the scale, so they can leave
+   * it. To move by scale degrees or semitones, use {@link Pattern.trans}.
+   *
+   * The result is a pattern, so the other pattern methods still apply.
+   * \`.add(...)\` and \`.sub(...)\` are the collection's: they add to and
+   * subtract from the sequencer's output signal, and give back a signal.
+   *
+   * Bare \`.shift(x)\` reads the volts at the start of each note, as
+   * \`.shift.in(x)\` does. The other alignments (\`.shift.out\`, \`.mix\`,
+   * \`.squeeze\`, \`.squeezeout\`, \`.reset\` and \`.restart\`) are those of
+   * {@link Pattern.trans}.
+   *
+   * \`\`\`js
+   * bass: $\`c2 e2 g2 e2\`.shift("<0 1>").saw()   // up an octave every other cycle
+   * const octaves = $\`0 1 0 -1\`.slow(2)
+   * lead: $\`0 2 4 7\`.scale("c(major)").shift(octaves).fast(2).saw()
+   * \`\`\`
+   */
+  readonly shift: Shift;
   /**
    * Play this pattern from \`playhead\`, a position in cycles, in place of
    * the global clock: every \`$cycle\` that plays it reads the pattern there,
@@ -234,7 +258,7 @@ interface Pattern extends PatternModule {
    * by position (\`drums[1]\`). \`drums.k.sd\` is also a pattern of those
    * hits alone. With no symbols, it plays the default kit,
    * \`bd sd ch oh cp rs lt ht\`. A kit has no pitch, so its CV
-   * is 0 and it has no \`.glide\`, \`.scale\` or \`.trans\`.
+   * is 0 and it has no \`.glide\`, \`.scale\`, \`.trans\` or \`.shift\`.
    *
    * \`\`\`js
    * const drums = $\`[bd ch oh ch] [sd ch [ch bd'3] oh]\`.kit()
@@ -305,8 +329,8 @@ type KitOutputs<K extends string> = CycleOutputs & {
                 'KitPattern',
                 `/**
  * A pattern \`.kit\` plays as the hits of a kit with the symbols \`K\`. It
- * keeps the timing methods, and has no pitch for \`.glide\`, \`.scale\` or
- * \`.trans\`.
+ * keeps the timing methods, and has no pitch for \`.glide\`, \`.scale\`,
+ * \`.trans\` or \`.shift\`.
  */
 interface KitPattern<K extends string> extends PatternModule {
   /**
@@ -350,7 +374,7 @@ interface KitPattern<K extends string> extends PatternModule {
         declared(
             'AlignmentMode',
             `/**
- * One Strudel-style alignment for \`.trans\`.
+ * One Strudel-style alignment for \`.trans\` and \`.shift\`.
  */
 type AlignmentMode = ${literalUnion(ALIGNMENT_MODES)};`,
         ),
@@ -362,6 +386,16 @@ type AlignmentMode = ${literalUnion(ALIGNMENT_MODES)};`,
  */
 type Transpose = ((rhs: string | Pattern) => Pattern) & {
   readonly [M in AlignmentMode]: (rhs: string | Pattern) => Pattern;
+};`,
+        ),
+        declared(
+            'Shift',
+            `/**
+ * \`.shift\` on a {@link Pattern}: callable, with a method for each
+ * alignment. Called bare, it is \`.in\`.
+ */
+type Shift = ((volts: number | string | Pattern) => Pattern) & {
+  readonly [M in AlignmentMode]: (volts: number | string | Pattern) => Pattern;
 };`,
         ),
         declared(

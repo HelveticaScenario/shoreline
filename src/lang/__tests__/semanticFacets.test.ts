@@ -766,6 +766,8 @@ describe('the label of an edit', () => {
         ['x: $v.buffer().write(pen)', 'pen', 'ink', 'write.signal'],
         ["x: $`0`.trans('0 2')", '0 2', '0 3', 'trans.rhs'],
         ["x: $`0`.trans.in('0 2')", '0 2', '0 3', 'in.rhs'],
+        ['x: $`0`.shift(2)', '2', '3', 'shift.volts'],
+        ["x: $`0`.shift.out('0 2')", '0 2', '0 3', 'out.volts'],
         ['x: pen.hsv(1).write(trails)', 'trails', 'echo', 'write.buffer'],
         ["x: $`0`.trans.out('4').range(1, 5)", '5', '6', 'range.outMax'],
         ["x: $`0`.trans.mix('4')", '4', '5', 'mix.rhs'],

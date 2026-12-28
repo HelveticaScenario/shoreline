@@ -8,11 +8,11 @@
 //! [`DegreeValue`]s, each note carrying the scale it resolves through, and
 //! turns into voltages only at its root. That is what lets `.trans` add
 //! degrees after `.fast` or across an arrangement whose sections use different
-//! scales.
+//! scales. `.shift` adds volts in either domain, after a degree's scale.
 //!
 //! Every wrapper (`.fast`, `.struct`, `$arrange`, …) lowers the same way in
 //! both domains; [`Domain`] supplies the parts that differ. A method's pattern
-//! argument (a `.struct` rhythm, a `.fast` factor, a `.trans` offset) lowers
+//! argument (a `.struct` rhythm, a `.fast` factor, `.shift`'s volts) lowers
 //! the same way in a domain of its own, from `super::operand`.
 
 use std::sync::Arc;
@@ -23,12 +23,12 @@ use modular_pattern::{Fraction, Pattern, mini};
 
 use super::glide_curve::GlideEase;
 use super::interval_value::{EMPTY_PATTERN_SOURCE_ERR, IntervalValue};
-use super::operand::SemitoneValue;
+use super::operand::{SemitoneValue, VoltsValue};
 use super::seq_value::{
     ArrangePatternPayload, BeatPatternPayload, FactorPayload, FastPatternPayload,
     GlidePatternPayload, KitPatternPayload, ParsedPatternPayload, ScalePatternPayload,
-    SeqPatternSource, SeqSourceMeta, SeqValue, SlowPatternPayload, StructPatternPayload,
-    TransPatternPayload,
+    SeqPatternSource, SeqSourceMeta, SeqValue, ShiftPatternPayload, SlowPatternPayload,
+    StructPatternPayload, TransPatternPayload,
 };
 
 /// A lowered pattern and the sources its haps' `pattern_idx` index into.
@@ -46,6 +46,8 @@ pub(crate) enum DegreeValue {
         degree: i32,
         /// Chromatic steps added after `degree` resolves through the scale.
         semitones: i32,
+        /// Volts added to what `degree` and `semitones` resolve to.
+        shift: f64,
         /// The scale of the nearest enclosing `.scale(...)`. Every note that
         /// reaches a scale pattern's root has one: `is_scaled` admits only
         /// trees whose every source sits under a `.scale`.
@@ -67,6 +69,7 @@ impl DegreeValue {
             } => DegreeValue::Note {
                 degree: *degree,
                 semitones: *semitones,
+                shift: 0.0,
                 scale: None,
                 glide: 0.0,
                 ease: GlideEase::default(),
@@ -81,12 +84,13 @@ impl DegreeValue {
             DegreeValue::Note {
                 degree,
                 semitones,
+                shift,
                 scale: Some(scale),
                 glide,
                 ease,
                 velocity,
             } => SeqValue::Voltage {
-                volts: scale.degree_voltage(*degree, *semitones),
+                volts: scale.degree_voltage(*degree, *semitones) + shift,
                 glide: *glide,
                 ease: *ease,
                 velocity: *velocity,
@@ -102,6 +106,7 @@ fn is_scaled(source: &SeqPatternSource) -> bool {
     match source {
         SeqPatternSource::Scale(_) => true,
         SeqPatternSource::Trans(p) => is_scaled(&p.pattern),
+        SeqPatternSource::Shift(p) => is_scaled(&p.pattern),
         SeqPatternSource::Fast(p) => is_scaled(&p.pattern),
         SeqPatternSource::Slow(p) => is_scaled(&p.pattern),
         SeqPatternSource::Struct(p) => is_scaled(&p.pattern),
@@ -127,6 +132,9 @@ pub(super) trait Domain: Clone + Send + Sync + 'static {
     }
     fn trans(_payload: TransPatternPayload) -> Lowered<Self> {
         Err(not_numbers_err("trans"))
+    }
+    fn shift(_payload: ShiftPatternPayload) -> Lowered<Self> {
+        Err(not_numbers_err("shift"))
     }
     fn glide(_payload: GlidePatternPayload) -> Lowered<Self> {
         Err(not_numbers_err("glide"))
@@ -164,25 +172,14 @@ impl Domain for SeqValue {
     /// Shift each V/Oct pitch by `rhs` semitones (`1/12 V` per semitone),
     /// aligned by `mode`. A note keeps its glide and velocity.
     fn trans(payload: TransPatternPayload) -> Lowered<Self> {
-        lower_trans(payload, |note, step| match (*note, *step) {
-            (
-                SeqValue::Voltage {
-                    volts,
-                    glide,
-                    ease,
-                    velocity,
-                    lane,
-                },
-                SemitoneValue::Semitones(semitones),
-            ) => SeqValue::Voltage {
-                volts: volts + f64::from(semitones) / 12.0,
-                glide,
-                ease,
-                velocity,
-                lane,
-            },
-            _ => SeqValue::Rest,
+        lower_trans(payload, |note, step| match step {
+            SemitoneValue::Semitones(n) => note.shifted(f64::from(*n) / 12.0),
+            SemitoneValue::Rest => SeqValue::Rest,
         })
+    }
+
+    fn shift(payload: ShiftPatternPayload) -> Lowered<Self> {
+        lower_shift(payload, SeqValue::shifted, SeqValue::Rest)
     }
 
     fn glide(payload: GlidePatternPayload) -> Lowered<Self> {
@@ -216,6 +213,15 @@ impl SeqValue {
             },
             SeqValue::Rest => SeqValue::Rest,
         }
+    }
+
+    /// This note `by` volts higher.
+    fn shifted(&self, by: f64) -> Self {
+        let mut note = *self;
+        if let SeqValue::Voltage { volts, .. } = &mut note {
+            *volts += by;
+        }
+        note
     }
 }
 
@@ -267,6 +273,10 @@ impl Domain for DegreeValue {
         })
     }
 
+    fn shift(payload: ShiftPatternPayload) -> Lowered<Self> {
+        lower_shift(payload, DegreeValue::shifted, DegreeValue::Rest)
+    }
+
     fn glide(payload: GlidePatternPayload) -> Lowered<Self> {
         lower_glide(payload, DegreeValue::with_glide)
     }
@@ -289,6 +299,15 @@ impl DegreeValue {
         }
         note
     }
+
+    /// This note `by` volts higher than its degree resolves to.
+    fn shifted(&self, by: f64) -> Self {
+        let mut note = self.clone();
+        if let DegreeValue::Note { shift, .. } = &mut note {
+            *shift += by;
+        }
+        note
+    }
 }
 
 /// Lower `source` in domain `V`, recursing through `V::lower`.
@@ -297,6 +316,7 @@ pub(super) fn lower_in<V: Domain>(source: SeqPatternSource) -> Lowered<V> {
         SeqPatternSource::Single(p) => V::leaf(p),
         SeqPatternSource::Scale(p) => V::scale(p),
         SeqPatternSource::Trans(p) => V::trans(p),
+        SeqPatternSource::Shift(p) => V::shift(p),
         SeqPatternSource::Fast(p) => lower_fast::<V>(p),
         SeqPatternSource::Slow(p) => lower_slow::<V>(p),
         SeqPatternSource::Struct(p) => lower_struct::<V>(p),
@@ -415,6 +435,28 @@ pub(super) fn lower_trans<V: Domain, O: Domain>(
     Ok((shifted, per_source))
 }
 
+/// Lower a `.shift(...)` wrapper: raise each inner value by the volts lined up
+/// with it by the payload's mode, with `shifted`. A rest in the volts makes a
+/// value it meets `rest`.
+pub(super) fn lower_shift<V: Domain>(
+    payload: ShiftPatternPayload,
+    shifted: fn(&V, f64) -> V,
+    rest: V,
+) -> Lowered<V> {
+    let (inner, mut per_source) = V::lower(*payload.pattern)?;
+    let volts = lower_factor::<VoltsValue>(payload.volts, &mut per_source)?;
+    let pattern = combine_sp(
+        &inner,
+        &volts,
+        payload.mode.to_rt(),
+        move |value, by| match by {
+            VoltsValue::Volts(by) => shifted(value, *by),
+            VoltsValue::Rest => rest.clone(),
+        },
+    );
+    Ok((pattern, per_source))
+}
+
 /// Lower a `.glide(...)` wrapper: give each note the glide length at its
 /// onset, or zero where the length pattern is silent. Notes keep their own
 /// timing.
@@ -423,7 +465,7 @@ fn lower_glide<V: Domain>(
     with_glide: fn(&V, f64, GlideEase) -> V,
 ) -> Lowered<V> {
     let (inner, mut per_source) = V::lower(*payload.pattern)?;
-    let length = lower_factor(payload.length, &mut per_source)?;
+    let length = lower_factor::<Fraction>(payload.length, &mut per_source)?;
     let ease = GlideEase {
         curve: payload.curve,
         mode: payload.mode,
@@ -435,18 +477,18 @@ fn lower_glide<V: Domain>(
 }
 
 /// Lower a numeric pattern-method argument (`.fast`/`.slow` factor, `.beat`
-/// t/div, `.glide` length). A constant has no source; a pattern's join
-/// `per_source`.
-fn lower_factor(
+/// t/div, `.glide` length, `.shift` volts). A constant has no source; a
+/// pattern's join `per_source`.
+fn lower_factor<V: Domain + From<f64>>(
     factor: FactorPayload,
     per_source: &mut Vec<SeqSourceMeta>,
-) -> Result<Pattern<Fraction>, String> {
+) -> Result<Pattern<V>, String> {
     match factor {
         FactorPayload::Const(n) => {
             if !n.is_finite() {
                 return Err("pattern method argument must be a finite number".to_string());
             }
-            Ok(modular_pattern::pure(Fraction::from(n)))
+            Ok(modular_pattern::pure(V::from(n)))
         }
         FactorPayload::Pattern(source) => lower_operand(*source, per_source),
     }
@@ -463,7 +505,7 @@ mod tests {
         // otherwise pass as factor 0 (silence).
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(
-                lower_factor(FactorPayload::Const(bad), &mut Vec::new()).is_err(),
+                lower_factor::<Fraction>(FactorPayload::Const(bad), &mut Vec::new()).is_err(),
                 "non-finite const factor {bad} must be rejected"
             );
         }

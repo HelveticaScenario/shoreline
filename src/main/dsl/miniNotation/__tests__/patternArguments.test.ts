@@ -17,6 +17,8 @@ const TAKERS: ReadonlyArray<
     ['glide', 'length', (arg) => $('c4').glide(arg)],
     ['trans', 'rhs', (arg) => $('c4').trans(arg)],
     ['trans.squeeze', 'rhs', (arg) => $('c4').trans.squeeze(arg)],
+    ['shift', 'volts', (arg) => $('c4').shift(arg)],
+    ['shift.out', 'volts', (arg) => $('c4').shift.out(arg)],
 ];
 
 describe.each(TAKERS)('.%s', (_name, field, take) => {
