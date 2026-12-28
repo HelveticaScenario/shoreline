@@ -279,6 +279,70 @@ it.each<[where: string, edits: readonly Edit[], bobs: string, freds: string]>([
     },
 );
 
+describe.each([
+    ['a module', (option: string) => `$sine('c', { ${option} })`],
+    ['an object', (option: string) => `{ ${option} }`],
+])('an option in %s that is an option', (_, valueOf) => {
+    const [was, is] = [valueOf('fm: 2'), valueOf('fm: 7')];
+    const playing = `x: $saw('c', { gate: 1, pw: ${was} })`;
+    const change: Edit = ['bob', 'fm: |2|', '7'];
+    const out: Edit = ['fred', `|, pw: ${is}|`, ''];
+
+    it.each<[how: string, edits: readonly Edit[], added: string]>([
+        [
+            'cuts it and pastes it before another',
+            [out, ['fred', '||gate', `pw: ${is}, `]],
+            '',
+        ],
+        [
+            'writes both in the other order at once',
+            [['fred', `|gate: 1, pw: ${is}|`, `pw: ${is}, gate: 1`]],
+            '',
+        ],
+        [
+            'moves it once they added one of its name beside it',
+            [
+                ['fred', 'gate: 1||', ', fm: 3'],
+                out,
+                ['fred', '||gate', `pw: ${is}, `],
+            ],
+            ', fm: 3',
+        ],
+        [
+            'moves it once they added one with another in it',
+            [
+                ['fred', 'gate: 1||', `, shape: ${was}`],
+                out,
+                ['fred', '||gate', `pw: ${is}, `],
+            ],
+            `, shape: ${was}`,
+        ],
+    ])('keeps who changed it when someone %s', async (_how, edits, added) => {
+        await edited(playing, [change, ...edits], false);
+        const plays = (who: string) => track(sim.preview(who).source);
+        expect(plays('bob')).toBe(bare(`x: $saw('c', { pw: ${is}, gate: 1 })`));
+        expect(plays('fred')).toBe(
+            bare(`x: $saw('c', { pw: ${was}, gate: 1${added} })`),
+        );
+        expect(sim.preview('fred').needs).toEqual([]);
+        await sim.run('fred');
+        expect(plays('bob')).toBe(track(sim.docText()));
+    });
+
+    it('is not one that someone writes beside it once they took it out', async () => {
+        const edits: readonly Edit[] = [
+            ['bob', 'sync: 1||', ', fm: 7'],
+            ['fred', '|, fm: 7|', ''],
+            ['fred', 'gate: 1||', ', fm: 7'],
+        ];
+        const before = `x: $saw('c', { gate: 1, pw: ${valueOf('sync: 1')} })`;
+        await edited(before, edits, false);
+        const plays = (who: string) => track(sim.preview(who).source);
+        expect(plays('bob')).toBe(bare(before));
+        expect(plays('fred')).toBe(track(sim.docText()));
+    });
+});
+
 it('a new entry keeps who wrote it when whoever moved it types beside it', async () => {
     const edits: readonly Edit[] = [
         ['bob', '{||}', ' fm: 1'],
