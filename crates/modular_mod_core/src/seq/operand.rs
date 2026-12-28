@@ -5,181 +5,40 @@
 //! An argument is any pattern a patch can build, so each of these is a
 //! [`Domain`] and the timing wrappers lower in it as they do for notes.
 
-use std::marker::PhantomData;
-
 use modular_pattern::Fraction;
 use modular_pattern::mini::{
     self,
     ast::AtomValue,
     convert::{ALTERED_OUTSIDE_SCALE_ERR, ConvertError},
 };
-use modular_pattern::sp_combine::combine_sp;
 
 use super::interval_value::IntervalValue;
-use super::lower::{
-    Domain, Lowered, is_scaled, lower_glide, lower_in, lower_operand, parse_scale, parse_source,
-};
-use super::seq_value::{
-    GlidePatternPayload, KitPatternPayload, ParsedPatternPayload, ScalePatternPayload,
-    SeqPatternSource, SeqValue, TransPatternPayload,
-};
+use super::lower::{Domain, Lowered, lower_in, lower_trans, parse_source};
+use super::seq_value::{ParsedPatternPayload, SeqPatternSource, SeqValue, TransPatternPayload};
 
 /// `.struct` steps. A bare pattern's `0` is an off step. A pitched pattern (one
 /// with `.scale`, `.trans`, `.glide` or `.kit`) plays notes, whose `0` is a
 /// degree or a pitch, so each of its notes is an on step.
 impl Domain for bool {
+    fn lower(source: SeqPatternSource) -> Lowered<Self> {
+        match source {
+            SeqPatternSource::Scale(_)
+            | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Glide(_)
+            | SeqPatternSource::Kit(_) => {
+                let (notes, per_source) = SeqValue::lower(source)?;
+                Ok((notes.fmap(|note| !note.is_rest()), per_source))
+            }
+            _ => lower_in(source),
+        }
+    }
+
     fn leaf(payload: ParsedPatternPayload) -> Lowered<Self> {
         parse_source::<bool>(payload)
     }
 
-    fn scale(payload: ScalePatternPayload) -> Lowered<Self> {
-        note_steps(SeqPatternSource::Scale(payload))
-    }
-
-    fn trans(payload: TransPatternPayload) -> Lowered<Self> {
-        note_steps(SeqPatternSource::Trans(payload))
-    }
-
-    fn glide(payload: GlidePatternPayload) -> Lowered<Self> {
-        note_steps(SeqPatternSource::Glide(payload))
-    }
-
-    fn kit(payload: KitPatternPayload) -> Lowered<Self> {
-        note_steps(SeqPatternSource::Kit(payload))
-    }
-
     fn rest() -> Option<Self> {
         Some(false)
-    }
-}
-
-/// The notes of `source` as on steps, its rests as off steps.
-fn note_steps(source: SeqPatternSource) -> Lowered<bool> {
-    let (notes, per_source) = NoteStep::<SeqValue>::lower(source)?;
-    Ok((notes.fmap(|note| note.on), per_source))
-}
-
-/// The atoms and `.trans` offsets of a pitched pattern: a value is only
-/// checked, since a step keeps none.
-trait Pitched: mini::FromMiniAtom {
-    type Offset: Domain;
-
-    fn is_rest(offset: &Self::Offset) -> bool;
-
-    fn lower_steps(source: SeqPatternSource) -> Lowered<NoteStep<Self>> {
-        lower_in(source)
-    }
-}
-
-impl Pitched for SeqValue {
-    type Offset = SemitoneValue;
-
-    fn is_rest(offset: &SemitoneValue) -> bool {
-        matches!(offset, SemitoneValue::Rest)
-    }
-
-    fn lower_steps(source: SeqPatternSource) -> Lowered<NoteStep<Self>> {
-        if is_scaled(&source) {
-            let (degrees, per_source) = NoteStep::<IntervalValue>::lower(source)?;
-            Ok((degrees.fmap(|step| NoteStep::new(step.on)), per_source))
-        } else {
-            lower_in(source)
-        }
-    }
-}
-
-impl Pitched for IntervalValue {
-    type Offset = IntervalValue;
-
-    fn is_rest(offset: &IntervalValue) -> bool {
-        matches!(offset, IntervalValue::Rest)
-    }
-}
-
-/// Whether a pitched pattern whose atoms read as `P` plays a note at a step.
-/// A chord is one note.
-struct NoteStep<P> {
-    on: bool,
-    atoms: PhantomData<P>,
-}
-
-impl<P> NoteStep<P> {
-    fn new(on: bool) -> Self {
-        NoteStep {
-            on,
-            atoms: PhantomData,
-        }
-    }
-}
-
-impl<P> Clone for NoteStep<P> {
-    fn clone(&self) -> Self {
-        NoteStep::new(self.on)
-    }
-}
-
-impl<P: Pitched> mini::FromMiniAtom for NoteStep<P> {
-    fn from_atom(atom: &AtomValue) -> Result<Self, ConvertError> {
-        P::from_atom(atom)?;
-        Ok(NoteStep::new(true))
-    }
-
-    fn from_notes(atom: &AtomValue) -> Result<Vec<Self>, ConvertError> {
-        P::from_notes(atom)?;
-        Ok(vec![NoteStep::new(true)])
-    }
-
-    fn combine_with_head(_head_atoms: &[AtomValue], _tail: &Self) -> Result<Self, ConvertError> {
-        Err(ConvertError::ListNotSupported)
-    }
-
-    fn rest_value() -> Option<Self> {
-        Some(NoteStep::new(false))
-    }
-
-    fn supports_rest() -> bool {
-        true
-    }
-
-    fn supports_velocity() -> bool {
-        true
-    }
-}
-
-impl<P: Pitched> Domain for NoteStep<P> {
-    fn lower(source: SeqPatternSource) -> Lowered<Self> {
-        P::lower_steps(source)
-    }
-
-    fn leaf(payload: ParsedPatternPayload) -> Lowered<Self> {
-        parse_source::<Self>(payload)
-    }
-
-    fn scale(payload: ScalePatternPayload) -> Lowered<Self> {
-        parse_scale(&payload.scale)?;
-        Self::lower(*payload.pattern)
-    }
-
-    fn trans(payload: TransPatternPayload) -> Lowered<Self> {
-        let (notes, mut per_source) = Self::lower(*payload.pattern)?;
-        let offsets = lower_operand::<P::Offset>(*payload.rhs, &mut per_source)?;
-        let steps = combine_sp(&notes, &offsets, payload.mode.to_rt(), |note, offset| {
-            NoteStep::new(note.on && !P::is_rest(offset))
-        });
-        Ok((steps, per_source))
-    }
-
-    /// A glide moves no onset, but its length is a source like any other.
-    fn glide(payload: GlidePatternPayload) -> Lowered<Self> {
-        lower_glide(payload, |note, _, _| note.clone())
-    }
-
-    fn kit(payload: KitPatternPayload) -> Lowered<Self> {
-        Self::lower(*payload.pattern)
-    }
-
-    fn rest() -> Option<Self> {
-        Some(NoteStep::new(false))
     }
 }
 
@@ -205,18 +64,8 @@ impl mini::FromMiniAtom for Number {
         }
     }
 
-    fn from_list(atoms: &[AtomValue]) -> Result<Self, ConvertError> {
-        for atom in atoms {
-            Self::from_atom(atom)?;
-        }
-        f64::from_list(atoms).map(Number)
-    }
-
-    fn combine_with_head(head_atoms: &[AtomValue], tail: &Self) -> Result<Self, ConvertError> {
-        for atom in head_atoms {
-            Self::from_atom(atom)?;
-        }
-        f64::combine_with_head(head_atoms, &tail.0).map(Number)
+    fn combine_with_head(_head_atoms: &[AtomValue], _tail: &Self) -> Result<Self, ConvertError> {
+        Err(ConvertError::ListNotSupported)
     }
 }
 
@@ -242,7 +91,7 @@ impl Domain for IntervalValue {
     }
 
     fn trans(payload: TransPatternPayload) -> Lowered<Self> {
-        add_offsets(payload, |offset, step| match (offset, step) {
+        lower_trans(payload, |offset, step| match (offset, step) {
             (
                 IntervalValue::Degree {
                     degree,
@@ -274,7 +123,7 @@ impl Domain for SemitoneValue {
     }
 
     fn trans(payload: TransPatternPayload) -> Lowered<Self> {
-        add_offsets(payload, |offset, step| match (offset, step) {
+        lower_trans(payload, |offset, step| match (offset, step) {
             (SemitoneValue::Semitones(n), SemitoneValue::Semitones(step)) => {
                 SemitoneValue::Semitones(n.saturating_add(*step))
             }
@@ -285,17 +134,6 @@ impl Domain for SemitoneValue {
     fn rest() -> Option<Self> {
         Some(SemitoneValue::Rest)
     }
-}
-
-/// Lower a `.trans(...)` inside an argument: both sides are in domain `V`,
-/// lined up as for notes.
-fn add_offsets<V: Domain>(payload: TransPatternPayload, add: fn(&V, &V) -> V) -> Lowered<V> {
-    let (lhs, mut per_source) = V::lower(*payload.pattern)?;
-    let rhs = lower_operand::<V>(*payload.rhs, &mut per_source)?;
-    Ok((
-        combine_sp(&lhs, &rhs, payload.mode.to_rt(), add),
-        per_source,
-    ))
 }
 
 /// Integer semitone offset (or rest) for `.trans(...)` on a non-scale pattern.
@@ -574,6 +412,15 @@ mod tests {
         // Degrees 1 and 3 of C major.
         let degrees = trans(scaled(mini("0 0")), offsets);
         assert_eq!(notes(degrees), [(0, 2), (8, 5)]);
+    }
+
+    #[test]
+    fn a_step_cut_short_hides_no_other_that_starts_with_it() {
+        for rhythm in ["x*[1 0], x", "x, x*[1 0]"] {
+            let held = structured(mini("c4"), mini(rhythm));
+            let late = method("BeatPattern", held, json!({ "t": 3, "div": 4 }));
+            assert_eq!(notes(late), [(12, 0)], "{rhythm}");
+        }
     }
 
     #[test]

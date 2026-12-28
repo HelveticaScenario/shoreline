@@ -654,8 +654,9 @@ pub enum GlideKindTag {
 /// A `.fast`/`.slow` factor. A bare number (`.fast(2)`) is a constant speed —
 /// not a highlightable source. A pattern (`.fast("2 4")`) is any
 /// [`SeqPatternSource`] of plain numbers, whose active value lights up in the
-/// editor as it drives the speed. A non-positive factor (`0` or negative) yields silence,
-/// matching how the in-string `*`/`/` operators lower the same factors.
+/// editor as it drives the speed. A non-positive factor (`0` or negative)
+/// yields silence, matching how the in-string `*`/`/` operators lower the same
+/// factors.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum FactorPayload {
@@ -691,7 +692,8 @@ pub struct SlowPatternPayload {
 }
 
 /// JSON payload for `$(...).struct(boolPattern)`: take event timing from a
-/// boolean pattern (`"x ~ x x"`, `"1 0 1"`), sampling values from `pattern`. Falsy and rest slots become rests.
+/// boolean pattern (`"x ~ x x"`, `"1 0 1"`), sampling values from `pattern`.
+/// Falsy and rest slots become rests.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct StructPatternPayload {
     /// Discriminator — TS-side `.struct` sets this so the `SeqPatternSource`

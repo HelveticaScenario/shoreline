@@ -65,7 +65,8 @@ pub trait FromMiniAtom: Clone + Send + Sync + 'static {
         false
     }
 
-    /// Whether values of this type carry a velocity, so `'` may mark them.
+    /// Whether `'` may mark values of this type. One that carries no velocity
+    /// ignores the mark.
     fn supports_velocity() -> bool {
         false
     }
@@ -288,6 +289,11 @@ impl FromMiniAtom for bool {
     }
 
     fn supports_rest() -> bool {
+        true
+    }
+
+    // A melody lends its rhythm whatever the velocity of its notes.
+    fn supports_velocity() -> bool {
         true
     }
 }

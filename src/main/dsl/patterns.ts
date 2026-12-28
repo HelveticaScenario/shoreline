@@ -9,6 +9,7 @@ import {
     captureSourceLocation,
     withSourceLocation,
 } from './captureSourceLocation';
+import type { PatternPayload } from './miniNotation';
 
 /**
  * The wire payload behind each pattern a patch script holds. The script's
@@ -97,7 +98,7 @@ export function patternPayload<T>(pattern: T): PayloadOf<T> {
 }
 
 /** Whether `value` is the wire payload of a pattern. */
-export function isPatternPayload(value: unknown): boolean {
+export function isPatternPayload(value: unknown): value is PatternPayload {
     return typeof value === 'object' && value !== null && BUILT_AT.has(value);
 }
 

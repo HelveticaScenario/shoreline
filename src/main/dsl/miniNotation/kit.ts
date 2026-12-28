@@ -10,7 +10,7 @@
 import type { SourceSpan } from '@shoreline/lang';
 import type { AtomValue, MiniAST, ParsedPattern } from './ast';
 import { MiniParseError } from './parser';
-import type { PatternPayload } from './index';
+import type { KitPattern, PatternPayload } from './index';
 
 /** The kit `.kit()` plays when given no symbols; `DEFAULT_KIT` in the pattern crate lists the same hits. */
 export const DEFAULT_KIT = ['bd', 'sd', 'ch', 'oh', 'cp', 'rs', 'lt', 'ht'];
@@ -48,16 +48,17 @@ export function kitSymbolsArg(symbols: unknown): string[] {
     return [...symbols];
 }
 
-/** A kit's `.k`: what `read` gives for each symbol's lane, by name. */
+/** A kit's `.k`: what `read` gives for each symbol's lane, by name, read once. */
 export function kitLanes(
     symbols: readonly string[],
     read: (lane: number) => unknown,
 ): object {
     const lanes = {};
+    const made: unknown[] = [];
     symbols.forEach((symbol, lane) => {
         Object.defineProperty(lanes, symbol, {
             enumerable: true,
-            get: () => read(lane),
+            get: () => (made[lane] ??= read(lane)),
         });
     });
     return Object.freeze(lanes);
@@ -153,9 +154,7 @@ function mapSources(
     pattern: PatternPayload,
     map: {
         parsed: (pattern: ParsedPattern) => ParsedPattern;
-        kit: (
-            pattern: Extract<PatternPayload, { __kind: 'KitPattern' }>,
-        ) => PatternPayload;
+        kit: (pattern: KitPattern) => PatternPayload;
     },
 ): PatternPayload {
     switch (pattern.__kind) {

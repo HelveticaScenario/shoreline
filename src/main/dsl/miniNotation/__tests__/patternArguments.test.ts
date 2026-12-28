@@ -30,8 +30,7 @@ describe.each(TAKERS)('.%s', (_name, field, take) => {
     });
 
     test('appends a span for each source of the pattern', () => {
-        const spans = (arg: Pattern) =>
-            patternPayload(take(arg) as Pattern & { fast: unknown });
+        const spans = (arg: Pattern) => patternPayload(take(arg));
         expect(spans($('1'))).toHaveProperty('argument_spans.length', 2);
         expect(spans($('1').fast('2 4'))).toHaveProperty(
             'argument_spans.length',
@@ -41,7 +40,7 @@ describe.each(TAKERS)('.%s', (_name, field, take) => {
 
     test('refuses a pattern carrying sequencer settings', () => {
         expect(() => take($('1').ribbon(0, 2))).toThrow(
-            /set the sequencer that plays a pattern/,
+            /cannot take a pattern with \.ribbon, which sets the sequencer/,
         );
     });
 

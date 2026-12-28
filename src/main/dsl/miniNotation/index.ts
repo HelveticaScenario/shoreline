@@ -210,17 +210,14 @@ function patternArgument(
             `${method}() expects ${expected}, got ${typeof arg}`,
         );
     }
-    if (Object.keys(cycleSettings(payload)).length > 0) {
+    const [setting] = Object.keys(cycleSettings(payload));
+    if (setting !== undefined) {
         throw new MiniParseError(
-            `${method}(): .playhead, .ribbon, .groove, .velocity and .lanes set the sequencer that plays a pattern, so call them ` +
-                `on the .${method}(...) result, not on the pattern given to it`,
+            `${method}() cannot take a pattern with .${setting}, which sets the sequencer that plays it. ` +
+                `Name the pattern, or its kit, before calling .${setting} and give that to .${method}`,
         );
     }
-    const pattern = payload as PatternPayload;
-    return {
-        value: pattern,
-        spans: collectPatternSpans(pattern, `${method}()`),
-    };
+    return { value: payload, spans: patternSpans(payload) };
 }
 
 /**
@@ -262,7 +259,7 @@ function makeScale(
         __kind: SCALE_KIND,
         pattern: inner,
         scale,
-        argument_spans: collectPatternSpans(inner, '$(...).scale()'),
+        argument_spans: patternSpans(inner),
     });
 }
 
@@ -279,10 +276,7 @@ function transposer(inner: PatternPayload): Transpose {
             pattern: inner,
             rhs: offsets.value,
             mode,
-            argument_spans: [
-                ...collectPatternSpans(inner, '$(...).trans()'),
-                ...offsets.spans,
-            ],
+            argument_spans: [...patternSpans(inner), ...offsets.spans],
         });
     };
 
@@ -380,6 +374,12 @@ export function $arrange(
         }
         const [cyclesRaw, sectionPattern] = sectionArg;
         const pattern = patternPayload(sectionPattern);
+        if (!isPatternPayload(pattern)) {
+            throw new MiniParseError(
+                `$arrange() section ${i}: pattern must be a $(...) or $arrange(...) value, ` +
+                    `or a pattern method's result`,
+            );
+        }
         if (Object.keys(cycleSettings(pattern)).length > 0) {
             throw new MiniParseError(
                 `$arrange() section ${i}: .playhead, .ribbon, .groove, .velocity, and .lanes set the sequencer that plays the whole arrangement, so call them ` +
@@ -387,8 +387,7 @@ export function $arrange(
             );
         }
 
-        const sectionKit =
-            (isPatternPayload(pattern) && kitSymbols(pattern)?.join(' ')) || '';
+        const sectionKit = kitSymbols(pattern)?.join(' ');
         if (i > 0 && sectionKit !== kit) {
             throw new MiniParseError(
                 `$arrange() section ${i}: every section plays the same kit, or none does`,
@@ -420,9 +419,7 @@ export function $arrange(
 
         // Collect each section's flat argument spans in order so the factory can
         // map them to `pattern.0`, `pattern.1`, … (mirroring the Rust per_source).
-        argument_spans.push(
-            ...collectPatternSpans(pattern, `$arrange() section ${i}`),
-        );
+        argument_spans.push(...patternSpans(pattern));
         wireSections.push({ cycles, pattern });
     });
 
@@ -623,7 +620,7 @@ function makeKit(
             __kind: KIT_KIND,
             pattern: resolveKit(inner, symbols),
             symbols,
-            argument_spans: collectPatternSpans(inner, '$(...).kit()'),
+            argument_spans: patternSpans(inner),
         },
         settings,
     );
@@ -638,22 +635,13 @@ function pitched(pattern: PatternPayload, method: string): PatternPayload {
 }
 
 /**
- * Collect a pattern's flat per-source argument spans in the same order the Rust
- * side flattens `per_source`: of each `$arrange` section, and of the pattern
- * a pattern method wraps. Throws on a non-pattern value.
+ * A pattern's flat per-source argument spans, in the order the Rust side
+ * flattens `per_source`: of each `$arrange` section, and of the pattern a
+ * pattern method wraps.
  */
-function collectPatternSpans(
-    pattern: PatternPayload,
-    context: string,
-): SourceSpan[] {
-    if (!isPatternPayload(pattern)) {
-        throw new MiniParseError(
-            `${context}: pattern must be a $(...) or $arrange(...) value, ` +
-                `or a pattern method's result`,
-        );
-    }
+function patternSpans(pattern: PatternPayload): SourceSpan[] {
     return 'argument_spans' in pattern
-        ? [...pattern.argument_spans]
+        ? pattern.argument_spans
         : [pattern.argument_span ?? { start: 0, end: 0 }];
 }
 
@@ -667,10 +655,7 @@ function makeFast(
         __kind: FAST_KIND,
         pattern: inner,
         factor: factor.value,
-        argument_spans: [
-            ...collectPatternSpans(inner, '$(...).fast()'),
-            ...factor.spans,
-        ],
+        argument_spans: [...patternSpans(inner), ...factor.spans],
     });
 }
 
@@ -684,10 +669,7 @@ function makeSlow(
         __kind: SLOW_KIND,
         pattern: inner,
         factor: factor.value,
-        argument_spans: [
-            ...collectPatternSpans(inner, '$(...).slow()'),
-            ...factor.spans,
-        ],
+        argument_spans: [...patternSpans(inner), ...factor.spans],
     });
 }
 
@@ -719,10 +701,7 @@ function makeGlide(
         length: length.value,
         curve: expectOneOf(curve, GLIDE_CURVES, 'curve'),
         mode: expectOneOf(mode, GLIDE_MODES, 'mode'),
-        argument_spans: [
-            ...collectPatternSpans(inner, '$(...).glide()'),
-            ...length.spans,
-        ],
+        argument_spans: [...patternSpans(inner), ...length.spans],
     });
 }
 
@@ -736,10 +715,7 @@ function makeStruct(
         __kind: STRUCT_KIND,
         pattern: inner,
         bool_pattern: steps.value,
-        argument_spans: [
-            ...collectPatternSpans(inner, '$(...).struct()'),
-            ...steps.spans,
-        ],
+        argument_spans: [...patternSpans(inner), ...steps.spans],
     });
 }
 
@@ -757,11 +733,7 @@ function makeBeat(
         t: t.value,
         div: div.value,
         // Ordered as the Rust `per_source` is: inner sources, t, then div.
-        argument_spans: [
-            ...collectPatternSpans(inner, '$(...).beat()'),
-            ...t.spans,
-            ...div.spans,
-        ],
+        argument_spans: [...patternSpans(inner), ...t.spans, ...div.spans],
     });
 }
 
@@ -836,21 +808,16 @@ function patternHandle<T extends PatternPayload>(
     playedBy?: () => unknown,
 ): Pattern<T> {
     const symbols = kitSymbols(pattern);
-    const hits = new Map<number, Pattern>();
     /** A kit's `.k`: each symbol's hits, heard on their lane of the kit's `$cycle`. */
     const k =
         symbols &&
-        kitLanes(symbols, (lane) => {
-            const hit =
-                hits.get(lane) ??
-                patternHandle(
-                    kitLane(pattern, lane),
-                    settings,
-                    () => (cycleOf(pattern) as Record<number, unknown>)[lane],
-                );
-            hits.set(lane, hit);
-            return hit;
-        });
+        kitLanes(symbols, (lane) =>
+            patternHandle(
+                kitLane(pattern, lane),
+                settings,
+                () => (cycleOf(pattern) as Record<number, unknown>)[lane],
+            ),
+        );
     // The same wire payload under other settings is a pattern of its own,
     // with a `$cycle` of its own.
     const withSettings = (change: CycleSettings) =>
@@ -883,6 +850,7 @@ function patternHandle<T extends PatternPayload>(
             return transposer(pitched(pattern, 'trans'));
         },
         velocity: (velocity: unknown) => withSettings({ velocity }),
+        ...(k && { k }),
     } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
     const handle = new Proxy(
         {},
@@ -890,9 +858,6 @@ function patternHandle<T extends PatternPayload>(
             get: (target, prop) => {
                 if (Object.hasOwn(methods, prop)) {
                     return Reflect.get(methods, prop);
-                }
-                if (k && prop === 'k') {
-                    return k;
                 }
                 if (isCycleMember(prop)) {
                     const cycle = cycleOf(pattern) as object;
@@ -911,7 +876,6 @@ function patternHandle<T extends PatternPayload>(
             has: (target, prop) =>
                 Object.hasOwn(methods, prop) ||
                 isCycleMember(prop) ||
-                (k !== undefined && prop === 'k') ||
                 Reflect.has(target, prop),
         },
     ) as Pattern<T>;

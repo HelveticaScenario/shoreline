@@ -151,7 +151,9 @@ describe('.kit', () => {
     });
 
     test('$arrange plays one kit in every section, or none', () => {
-        expect(() => $arrange([1, undefined as never])).toThrow(MiniParseError);
+        expect(() =>
+            $arrange([1, $('bd').kit()], [1, undefined as never]),
+        ).toThrow(/section 1: pattern must be/);
         expect(() => $arrange([1, $('bd').kit(['bd'])], [1, $('c4')])).toThrow(
             /same kit, or none/,
         );
@@ -190,17 +192,14 @@ describe('a kit in a pattern', () => {
     });
 
     test('a lane is a kit of its one symbol’s hits, the others resting', () => {
-        const lane = patternPayload(
-            ($("bd'3(3,8) [sd, bd?]*2").kit() as unknown as KitHandle).k.bd,
-        ) as unknown as { pattern: { ast: MiniAST }; symbols: string[] };
-        const alone = patternPayload(
-            $("bd'3(3,8) [~~, bd?]*2").kit(['bd']),
-        ) as unknown as { pattern: { ast: MiniAST } };
-        expect(lane.symbols).toEqual(['bd']);
-        expect(atoms(lane.pattern.ast)).toEqual([{ Kit: 0 }, { Kit: 0 }]);
-        expect(JSON.stringify(lane.pattern.ast)).toContain('"Rest"');
-        expect(JSON.stringify(lane.pattern.ast)).not.toContain('"Kit":1');
-        expect(atoms(alone.pattern.ast)).toEqual(atoms(lane.pattern.ast));
+        const shape = (kit: object) =>
+            JSON.stringify(patternPayload(kit), (key, value: unknown) =>
+                /^(span|Rest|source|all_spans)$/.test(key) ? key : value,
+            );
+        const drums = $("bd'3(3,8) [sd, bd?]*2").kit() as unknown as KitHandle;
+        expect(shape(drums.k.bd)).toBe(
+            shape($("bd'3(3,8) [~, bd?]*2").kit(['bd'])),
+        );
     });
 
     test('a lane reads through every wrapper around the kit', () => {
@@ -236,6 +235,17 @@ describe('a kit in a pattern', () => {
             expect(validatePatchGraph(patch), pattern).toEqual([]);
             expect(findModules(patch, '$cycle'), pattern).toHaveLength(1);
         }
+    });
+
+    test('a rhythm comes from the kit before its sequencer settings', () => {
+        const patch = (rhythm: string) =>
+            'const beat = $("bd sd").kit()\n' +
+            'const drums = beat.velocity(3)\n' +
+            `out: $("c2").struct(${rhythm}).saw()`;
+        expect(() => execPatch(patch('drums.k.bd'))).toThrow(
+            /Name the pattern, or its kit, before calling \.velocity/,
+        );
+        expect(validatePatchGraph(execPatch(patch('beat.k.bd')))).toEqual([]);
     });
 
     test('a changed lane keeps the kit’s sequencer settings', () => {
