@@ -1,4 +1,4 @@
-import type { Written } from './backlog';
+import { isTakenBack, type Written } from './backlog';
 import {
     type Change,
     has,
@@ -93,7 +93,7 @@ function canBeBack(
     const news = placesOf(state.changes).filter(
         ({ change }) => change.owner === made.author && !has(old, change),
     );
-    const isWritten = made.kind !== 'undo' && made.text !== '';
+    const isWritten = !isTakenBack(made) && made.text !== '';
     let at = live.indexOf(was.text);
     while (at !== -1) {
         const end = at + was.text.length;
@@ -121,7 +121,7 @@ export function withBack(
     gone: readonly Stretch[],
 ): State {
     const { changes, playing } = state;
-    const isDeletion = made.kind !== 'undo' && made.text === '';
+    const isDeletion = !isTakenBack(made) && made.text === '';
     const isTakenOut = isDeletion && old.some((each) => !has(changes, each));
     if (!canBeBack(state, was, made, old)) {
         return state;
@@ -174,7 +174,8 @@ function toldAs(
         old: readonly Change[];
     },
 ): State {
-    const { author, kind, start, text } = made;
+    const { author, start, text } = made;
+    const isUndo = isTakenBack(made);
     const { playing } = state;
     const live = textOf(state);
     const run = placesOf(state.changes).slice(i, j);
@@ -184,7 +185,7 @@ function toldAs(
     const first = one.start - (one.change.from - from);
     const last = other.end + (to - other.change.to);
     const isEntryBack =
-        kind === 'undo' && !text.includes('\n') && !was.text.includes('\n');
+        isUndo && !text.includes('\n') && !was.text.includes('\n');
     const seams = [
         first,
         ...run.flatMap((each) => [each.start, each.end]),
@@ -225,7 +226,7 @@ function toldAs(
         const added = [...before, ...after];
         const hasMore = added.length > 0;
         let isBack: boolean;
-        if (kind === 'undo') {
+        if (isUndo) {
             // With code where it was, a deletion is not what is there.
             isBack = !hasMore || !isSeparator(was.text);
         } else if (text === '') {

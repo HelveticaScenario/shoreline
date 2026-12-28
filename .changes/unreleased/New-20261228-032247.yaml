@@ -1,0 +1,3 @@
+kind: New
+body: '`.shift` moves each note of a pattern by volts, where 1 is an octave: `` $`c2 e2 g2`.shift("<0 1>") `` goes up an octave every other cycle, and `.shift(-1)` goes down one. It takes a number, a string or a pattern, lines up like `.trans` (`.shift.squeeze`, `.shift.out`, ...), and gives back a pattern, so `.fast` and `.struct` still work after it.'
+time: 2026-12-28T03:22:47.008834-05:00

@@ -51,13 +51,17 @@ const UNDO_KIND = 'undo-kind';
 
 /** What undoing an edit of `kind` is. Only undoing typing is a kind of its own. */
 const undoKindOf = (kind: EditKind): UndoKind =>
-    kind === 'typing' ? 'undo' : kind;
+    kind === 'typing' || kind === 'redo' ? 'undo' : kind;
 
 /** What made a change from `origin`. */
-const kindOf = (undoManager: Y.UndoManager, origin: unknown): EditKind =>
-    origin === undoManager
-        ? (undoManager.currStackItem?.meta.get(UNDO_KIND) ?? 'undo')
-        : (KIND_BY_ORIGIN.get(origin) ?? 'typing');
+function kindOf(undoManager: Y.UndoManager, origin: unknown): EditKind {
+    if (origin !== undoManager) {
+        return KIND_BY_ORIGIN.get(origin) ?? 'typing';
+    }
+    const kind: UndoKind =
+        undoManager.currStackItem?.meta.get(UNDO_KIND) ?? 'undo';
+    return kind === 'undo' && undoManager.redoing ? 'redo' : kind;
+}
 
 /** A fresh `Y.Doc`, its content text, and an undo manager tracking only local edits. */
 export function createDocParts(): Pick<

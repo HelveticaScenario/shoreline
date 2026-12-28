@@ -407,6 +407,26 @@ impl<T: Clone + Send + Sync + 'static> Pattern<T> {
         result
     }
 
+    /// Only the haps whose value `keep` accepts.
+    pub fn filter<F>(&self, keep: F) -> Pattern<T>
+    where
+        F: Fn(&T) -> bool + Send + Sync + 'static,
+    {
+        let pat = self.clone();
+        let mut result = Pattern::new_into(
+            move |state: &State,
+                  bump: &bumpalo::Bump,
+                  out: &mut bumpalo::collections::Vec<'_, ArenaHap<'_, T>>| {
+                let mut scratch: bumpalo::collections::Vec<'_, ArenaHap<'_, T>> =
+                    bumpalo::collections::Vec::new_in(bump);
+                pat.query_into(state, bump, &mut scratch);
+                out.extend(scratch.into_iter().filter(|hap| keep(&hap.value)));
+            },
+        );
+        result.steps = self.steps.clone();
+        result
+    }
+
     /// Add a modifier span to all haps in this pattern.
     /// Used for tracking which operators are active during editor highlighting.
     pub fn with_modifier_span(&self, span: SourceSpan) -> Pattern<T> {

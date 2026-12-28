@@ -441,7 +441,7 @@ fn value_to_json<V: IntoValue>(value: deserr::Value<V>) -> serde_json::Value {
     }
 }
 
-/// Strudel-style alignment mode of a `.trans` link. Wire form uses
+/// Strudel-style alignment mode of a `.trans` or `.shift` link. Wire form uses
 /// lowercase strings (`"in"`, `"out"`, `"mix"`, `"squeeze"`,
 /// `"squeezeout"`, `"reset"`, `"restart"`) to match the TS builder.
 /// Mirrors [`modular_pattern::sp_combine::SpAlignmentMode`].
@@ -494,7 +494,8 @@ pub enum ScaleKindTag {
 
 /// JSON payload for `pattern.trans(rhs)`: add `rhs` to `pattern`, aligned by
 /// `mode` — as scale degrees on a scale pattern, or as V/Oct semitone offsets
-/// otherwise. `rhs` is its own highlightable source, after `pattern`'s.
+/// otherwise. `rhs` is any [`SeqPatternSource`] of plain offsets, its sources
+/// highlighted after `pattern`'s.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct TransPatternPayload {
     /// Discriminator — TS-side `.trans` sets this so the `SeqPatternSource`
@@ -502,7 +503,7 @@ pub struct TransPatternPayload {
     #[serde(rename = "__kind")]
     pub kind: TransKindTag,
     pub pattern: Box<SeqPatternSource>,
-    pub rhs: ParsedPatternPayload,
+    pub rhs: Box<SeqPatternSource>,
     pub mode: SpAlignmentMode,
 }
 
@@ -511,6 +512,28 @@ pub struct TransPatternPayload {
 #[serde(rename_all = "PascalCase")]
 pub enum TransKindTag {
     TransPattern,
+}
+
+/// JSON payload for `pattern.shift(volts)`: add `volts` to each note of
+/// `pattern`, aligned by `mode`. On a scale pattern they are added once the
+/// degree has resolved to a voltage. `volts` follows [`FactorPayload`]'s
+/// const-vs-pattern duality.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ShiftPatternPayload {
+    /// Discriminator — TS-side `.shift` sets this so the `SeqPatternSource`
+    /// untagged enum picks the `Shift` variant.
+    #[serde(rename = "__kind")]
+    pub kind: ShiftKindTag,
+    pub pattern: Box<SeqPatternSource>,
+    pub volts: FactorPayload,
+    pub mode: SpAlignmentMode,
+}
+
+/// Phantom discriminator matching the literal `"ShiftPattern"` string.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "PascalCase")]
+pub enum ShiftKindTag {
+    ShiftPattern,
 }
 
 /// Cycle count for an `$arrange(...)` section: a finite positive integer, or
@@ -651,17 +674,18 @@ pub enum GlideKindTag {
 }
 
 /// A `.fast`/`.slow` factor. A bare number (`.fast(2)`) is a constant speed —
-/// not a highlightable source. A parsed pattern (`.fast("2 4")`) becomes its own
-/// highlightable source, so its active value lights up in the editor as it
-/// drives the speed. A non-positive factor (`0` or negative) yields silence,
-/// matching how the in-string `*`/`/` operators lower the same factors.
+/// not a highlightable source. A pattern (`.fast("2 4")`) is any
+/// [`SeqPatternSource`] of plain numbers, whose active value lights up in the
+/// editor as it drives the speed. A non-positive factor (`0` or negative)
+/// yields silence, matching how the in-string `*`/`/` operators lower the same
+/// factors.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum FactorPayload {
     /// `.fast(2)` — a constant. JSON numbers match this before `Pattern`.
     Const(f64),
-    /// `.fast("2 4")` — a parsed number pattern.
-    Pattern(ParsedPatternPayload),
+    /// `.fast("2 4")` — a number pattern.
+    Pattern(Box<SeqPatternSource>),
 }
 
 /// JSON payload for `$(...).fast(factor)`: speed `pattern` up by `factor`.
@@ -690,8 +714,8 @@ pub struct SlowPatternPayload {
 }
 
 /// JSON payload for `$(...).struct(boolPattern)`: take event timing from a
-/// boolean mini-notation pattern (`"x ~ x x"`, `"1 0 1"`), sampling values
-/// from `pattern`. Falsy and rest slots become rests.
+/// boolean pattern (`"x ~ x x"`, `"1 0 1"`), sampling values from `pattern`.
+/// Falsy and rest slots become rests.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct StructPatternPayload {
     /// Discriminator — TS-side `.struct` sets this so the `SeqPatternSource`
@@ -699,9 +723,9 @@ pub struct StructPatternPayload {
     #[serde(rename = "__kind")]
     pub kind: StructKindTag,
     pub pattern: Box<SeqPatternSource>,
-    /// The boolean structure pattern — always a parsed mini-notation string,
-    /// its own highlightable source.
-    pub bool_pattern: ParsedPatternPayload,
+    /// The boolean structure pattern: any [`SeqPatternSource`], its sources
+    /// highlighted after `pattern`'s.
+    pub bool_pattern: Box<SeqPatternSource>,
 }
 
 /// JSON payload for `$(...).beat(t, div)`: place the sampled source value
@@ -738,8 +762,8 @@ pub struct GlidePatternPayload {
     pub mode: GlideMode,
 }
 
-/// Wire-level dispatch shape: a `.scale`/`.trans`/`.fast`/`.slow`/`.struct`/
-/// `.beat`/`.glide` wrapper, an `$arrange` payload, or a single
+/// Wire-level dispatch shape: a `.scale`/`.trans`/`.shift`/`.fast`/`.slow`/
+/// `.struct`/`.beat`/`.glide` wrapper, an `$arrange` payload, or a single
 /// `ParsedPatternPayload` (a bare `$(...)`).
 ///
 /// The `__kind`-tagged variants are listed before the untagged `Single`; each
@@ -757,6 +781,7 @@ pub enum SeqPatternSource {
     Arrange(ArrangePatternPayload),
     Scale(ScalePatternPayload),
     Trans(TransPatternPayload),
+    Shift(ShiftPatternPayload),
     Single(ParsedPatternPayload),
 }
 
@@ -781,6 +806,7 @@ impl SeqPatternSource {
             SeqPatternSource::Arrange(p) => p.sections.first()?.pattern.kit_symbols(),
             SeqPatternSource::Scale(_)
             | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Shift(_)
             | SeqPatternSource::Single(_) => None,
         }
     }
@@ -788,7 +814,7 @@ impl SeqPatternSource {
     /// Every distinct word the pattern plays as a value, in source order;
     /// none from a kit, which plays its words. Operand patterns (`.struct`,
     /// `.fast` factors) are skipped, since no kit plays them, and so are
-    /// `.scale` and `.trans`, which a kit refuses.
+    /// `.scale`, `.trans` and `.shift`, which a kit refuses.
     fn collect_value_words(&self, words: &mut Vec<String>) {
         match self {
             SeqPatternSource::Single(p) => collect_words(&p.ast, words),
@@ -801,7 +827,10 @@ impl SeqPatternSource {
                 .sections
                 .iter()
                 .for_each(|section| section.pattern.collect_value_words(words)),
-            SeqPatternSource::Kit(_) | SeqPatternSource::Scale(_) | SeqPatternSource::Trans(_) => {}
+            SeqPatternSource::Kit(_)
+            | SeqPatternSource::Scale(_)
+            | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Shift(_) => {}
         }
     }
 }
@@ -954,7 +983,7 @@ impl SeqPatternParam {
 
     /// Each source the haps at `indices` play from, quoted with their
     /// `symbol` atoms marked `»symbol«`. When fewer atoms than haps are
-    /// marked, an operand such as `.struct("x, x")` stacks them, so its
+    /// marked, an operand such as `.beat("0, 0", 4)` stacks them, so its
     /// atoms are marked too.
     fn mark_atoms(&self, cycle: &SeqCycleStorage, indices: &[usize], symbol: &str) -> String {
         let mut spans: Vec<(usize, usize, usize)> = indices
@@ -1159,7 +1188,7 @@ mod tests {
         SeqPatternSource::Trans(TransPatternPayload {
             kind: TransKindTag::TransPattern,
             pattern: Box::new(inner),
-            rhs,
+            rhs: Box::new(SeqPatternSource::Single(rhs)),
             mode,
         })
     }
@@ -1632,7 +1661,7 @@ mod tests {
         FastPatternPayload {
             kind: FastKindTag::FastPattern,
             pattern: Box::new(pattern),
-            factor: FactorPayload::Pattern(ParsedPatternPayload::parse_for_test(factor)),
+            factor: factor_str(factor),
         }
     }
 
@@ -1640,7 +1669,7 @@ mod tests {
         SlowPatternPayload {
             kind: SlowKindTag::SlowPattern,
             pattern: Box::new(pattern),
-            factor: FactorPayload::Pattern(ParsedPatternPayload::parse_for_test(factor)),
+            factor: factor_str(factor),
         }
     }
 
@@ -1982,7 +2011,7 @@ mod tests {
         StructPatternPayload {
             kind: StructKindTag::StructPattern,
             pattern: Box::new(pattern),
-            bool_pattern: ParsedPatternPayload::parse_for_test(bool_pattern),
+            bool_pattern: Box::new(single_source(bool_pattern)),
         }
     }
 
@@ -2000,7 +2029,7 @@ mod tests {
     }
 
     fn factor_str(source: &str) -> FactorPayload {
-        FactorPayload::Pattern(ParsedPatternPayload::parse_for_test(source))
+        FactorPayload::Pattern(Box::new(single_source(source)))
     }
 
     #[test]

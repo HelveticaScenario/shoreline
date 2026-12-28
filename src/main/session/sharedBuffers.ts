@@ -33,7 +33,7 @@ export class SharedBuffer {
         return textOf(this.timeline.state);
     }
 
-    /** What plays, laid out and with its options in order as the text is. */
+    /** What plays, laid out as the text is. */
     get playing(): string {
         return this.timeline.state.playing;
     }

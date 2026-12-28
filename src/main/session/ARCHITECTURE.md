@@ -79,7 +79,9 @@ it needs, and what they deleted stays gone. Of what would break code, only the
 least waits: the word, the entry or the method, and the rest of the step is undone
 in its turn. It is undone along with the step before it, once that leaves code that
 can play. Code that was broken before the step comes back as it was where nobody
-else has written in its statement since. A step that has nothing left to take back
+else has written in its statement since. Where someone else has changed code that
+was moved, cutting it and pasting it are undone as one step, so it stays where it
+is (`src/renderer/session/yjsUndoMoves.ts`). A step that has nothing left to take back
 is skipped. Redoing gives back just the text there was. Only the statements around
 what a step did are looked at, so undo is quick in a long patch too.
 
@@ -182,8 +184,8 @@ code.
   or toggle that does not play yet changes only the text, so the host reads that
   move from there (`hostLiveControl.ts`).
 - **Whoever holds the code still does.** Each edit is sent with what made it
-  (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, undoing what
-  was typed, or formatting. `src/renderer/session/yjsDocEntry.ts` tells them
+  (`EditKind` in `src/shared/sessionTypes.ts`): typing, a control, undoing or
+  redoing what was typed, or formatting. `src/renderer/session/yjsDocEntry.ts` tells them
   apart, and undoing what a control or formatting wrote is the same kind again.
   Formatting changes the layout of what the host counts as playing too, so it
   leaves nothing pending but the little that would change someone's update.

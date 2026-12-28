@@ -200,8 +200,8 @@ export class HostPlaybackController {
     }
 
     /**
-     * Takes `source` as what plays of `normalizedPath`: the same program, laid out
-     * or with its options in another order.
+     * Takes `source` as what plays of `normalizedPath`: the same program in
+     * another layout.
      */
     layOut(normalizedPath: string, source: string): void {
         const playing = this.playingSource(normalizedPath);

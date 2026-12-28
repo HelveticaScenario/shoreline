@@ -50,6 +50,21 @@ describe('pattern highlight spans', () => {
         ).toBe(true);
     });
 
+    test('a pattern given to a method keeps its own highlight spans', () => {
+        const source =
+            'const rhythm = $`x ~`.fast("2 4")\n' +
+            'out: $`c4 e4`.struct(rhythm)';
+        const { pattern } = findModules(execPatch(source), '$cycle')[0].params;
+        if (!isKind(pattern, 'StructPattern')) {
+            throw new Error('expected a StructPattern');
+        }
+        expect(
+            pattern.argument_spans.map(({ start, end }) =>
+                source.slice(start, end),
+            ),
+        ).toEqual(['`c4 e4`', '`x ~`', '"2 4"']);
+    });
+
     test('.beat captures string t and div argument spans for highlighting', () => {
         const source = 'const pat = $("c2").beat("0,7", "<16 8>")\nout: pat';
         const patch = execPatch(source);

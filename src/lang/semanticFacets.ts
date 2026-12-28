@@ -14,5 +14,4 @@ export {
     createFacetParamResolver,
     type FacetParamResolver,
 } from './facets/params';
-export { entriesByName, optionsAround, orderedEntries } from './facets/options';
 export { diffSlot, diffSlotFacets } from './facets/slotDiff';

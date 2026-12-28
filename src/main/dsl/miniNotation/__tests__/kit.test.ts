@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'vitest';
 
+import { validatePatchGraph } from '@modular/core';
+
 import { execPatch, findModules } from '../../__tests__/patchQueries';
 import { patternPayload } from '../../patterns';
 import { $, $arrange, MiniParseError, type MiniAST } from '../index';
 import { DEFAULT_KIT } from '../kit';
+
+/** A kit as a patch reads it, with its lanes by symbol. */
+type KitHandle = { readonly k: Record<string, object> };
 
 /** Every atom of `ast`, in source order. */
 function atoms(ast: unknown): unknown[] {
@@ -129,6 +134,7 @@ describe('.kit', () => {
         const kit = $('bd sd').kit(['bd', 'sd']);
         expect(() => kit.scale('c(major)')).toThrow(/no pitch for .scale/);
         expect(() => kit.trans('1')).toThrow(/no pitch for .trans/);
+        expect(() => kit.shift(1)).toThrow(/no pitch for .shift/);
         expect(() => kit.glide(0.1)).toThrow(/no pitch for .glide/);
         expect(() => kit.fast(2).glide(0.1)).toThrow(/no pitch for .glide/);
         expect(() => kit.kit(['bd', 'sd'])).toThrow(/already a kit/);
@@ -146,7 +152,9 @@ describe('.kit', () => {
     });
 
     test('$arrange plays one kit in every section, or none', () => {
-        expect(() => $arrange([1, undefined as never])).toThrow(MiniParseError);
+        expect(() =>
+            $arrange([1, $('bd').kit()], [1, undefined as never]),
+        ).toThrow(/section 1: pattern must be/);
         expect(() => $arrange([1, $('bd').kit(['bd'])], [1, $('c4')])).toThrow(
             /same kit, or none/,
         );
@@ -161,9 +169,8 @@ describe('a kit in a pattern', () => {
         execPatch(`
             const d = $("bd sd ch").kit(['bd', 'sd', 'ch'])
             out: (() => {
-                if (d.k.sd !== d[1]) throw new Error('k.sd is lane 1')
                 if (Object.keys(d.k).join() !== 'bd,sd,ch') throw new Error('order')
-                if (d.k.ch !== d.k.ch || d.k.ch !== d[2]) throw new Error('one lane each')
+                if (d.k.ch !== d.k.ch) throw new Error('one lane each')
                 if (d.fast(2).k.bd === undefined) throw new Error('kept')
                 if ($("c4").k !== undefined) throw new Error('plain')
                 if (d[0].k !== undefined) throw new Error('a lane')
@@ -171,6 +178,97 @@ describe('a kit in a pattern', () => {
                 return $perc(d.k.sd)
             })()
         `);
+    });
+
+    test('a lane read as a signal is its lane of the kit’s own $cycle', () => {
+        const kit = 'const drums = $("bd [sd, bd]").kit()\n';
+        for (const output of ['', '._velocity', '[0]', '._trig']) {
+            const byName = execPatch(`${kit}out: $saw(drums.k.sd${output})`);
+            const byLane = execPatch(`${kit}out: $saw(drums[1]${output})`);
+            expect(findModules(byName, '$cycle')).toHaveLength(1);
+            expect(findModules(byName, '$saw')[0].params).toEqual(
+                findModules(byLane, '$saw')[0].params,
+            );
+        }
+    });
+
+    test('a lane is a kit of its one symbol’s hits, the others resting', () => {
+        const shape = (kit: object) =>
+            JSON.stringify(patternPayload(kit), (key, value: unknown) =>
+                /^(span|Rest|source|all_spans)$/.test(key) ? key : value,
+            );
+        const drums = $("bd'3(3,8) [sd, bd?]*2").kit() as unknown as KitHandle;
+        expect(shape(drums.k.bd)).toBe(
+            shape($("bd'3(3,8) [~, bd?]*2").kit(['bd'])),
+        );
+    });
+
+    test('a lane reads through every wrapper around the kit', () => {
+        const kits = [
+            '$("bd sd").kit().fast(2)',
+            '$("bd sd").kit().slow("2 1").struct("x x")',
+            '$("bd sd").fast(2).kit().beat("0,1", 4)',
+            '$arrange([1, $("bd sd").kit()], [1, $("sd").kit()])',
+        ];
+        for (const kit of kits) {
+            const patch = execPatch(`out: ${kit}.k.sd.fast(2)`);
+            const [cycle, ...others] = findModules(patch, '$cycle');
+            expect(others).toEqual([]);
+            const wire = JSON.stringify(cycle.params.pattern);
+            expect(wire).toContain('"symbols":["sd"]');
+            expect(wire).not.toContain('"symbols":["bd"');
+        }
+    });
+
+    test('a lane takes the pattern methods, and lends its rhythm', () => {
+        for (const pattern of [
+            'drums.k.sd.fast(2)',
+            'drums.k.bd.struct(drums.k.ch)',
+            'drums.k.bd.ribbon(0, 2)',
+            'drums.k.bd.cycle({ ribbon: [0, 2] })',
+            '$cycle(drums.k.bd)',
+            '$("c2 e2").struct(drums.k.bd)',
+            '$arrange([1, drums.k.bd], [1, drums.k.bd.fast(2)])',
+        ]) {
+            const patch = execPatch(
+                `const drums = $("bd*2, ~ sd, ch*8").kit()\nout: ${pattern}`,
+            );
+            expect(validatePatchGraph(patch), pattern).toEqual([]);
+            expect(findModules(patch, '$cycle'), pattern).toHaveLength(1);
+        }
+    });
+
+    test('a rhythm comes from the kit before its sequencer settings', () => {
+        const patch = (rhythm: string) =>
+            'const beat = $("bd sd").kit()\n' +
+            'const drums = beat.velocity(3)\n' +
+            `out: $("c2").struct(${rhythm}).saw()`;
+        expect(() => execPatch(patch('drums.k.bd'))).toThrow(
+            /Name the pattern, or its kit, before calling \.velocity/,
+        );
+        expect(validatePatchGraph(execPatch(patch('beat.k.bd')))).toEqual([]);
+    });
+
+    test('a changed lane keeps the kit’s sequencer settings', () => {
+        const [cycle] = findModules(
+            execPatch('out: $("bd sd").kit().ribbon(0, 2).k.sd.fast(2)'),
+            '$cycle',
+        );
+        expect(cycle.params.ribbon).toEqual([0, 2]);
+    });
+
+    test('a lane has no pitch and one lane', () => {
+        for (const [call, error] of [
+            ['scale("c(maj)")', /a kit has no pitch for .scale/],
+            ['trans("1")', /a kit has no pitch for .trans/],
+            ['shift(1)', /a kit has no pitch for .shift/],
+            ['glide(0.1)', /a kit has no pitch for .glide/],
+            ['lanes(2)', /lane count is fixed by its symbols/],
+        ] as const) {
+            expect(() => execPatch(`out: $("bd").kit().k.bd.${call}`)).toThrow(
+                error,
+            );
+        }
     });
 
     test('plays one lane per symbol', () => {
@@ -206,9 +304,10 @@ describe('a kit in a pattern', () => {
         expect(() => execPatch('out: $("[bd,[bd,bd]]").kit()')).toThrow(
             '`bd` starts 3 times at the same moment in `[»bd«,[»bd«,»bd«]]`; keep only one',
         );
-        expect(() => execPatch('out: $("bd").kit().struct("x, x")')).toThrow(
-            '`bd` starts twice at the same moment in `»bd«` and `»x«, »x«`; keep only one',
+        expect(() => execPatch('out: $("bd").kit().beat("0, 0", 4)')).toThrow(
+            '`bd` starts twice at the same moment in `»bd«` and `»0«, »0«`; keep only one',
         );
+        execPatch('out: $("bd").kit().struct("x, x")');
         execPatch('out: $("bd, [~ bd], ch*4, oh*3").kit()');
     });
 

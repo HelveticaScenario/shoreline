@@ -20,6 +20,14 @@ interface Entry {
     holder: Peer | null;
     /** Who took out the one that plays, if they wrote another in its place. */
     goneBy?: Peer | null;
+    /** Who held it with this value before others moved it, and where it was. */
+    before?: readonly Before[];
+}
+
+interface Before {
+    readonly peer: Peer;
+    /** The options right before and after it. */
+    readonly beside: readonly (string | undefined)[];
 }
 
 /** What someone did that they can still undo. */
@@ -108,6 +116,7 @@ class Options {
         } else if (this.playing.includes('{')) {
             this.move(edit, names, name);
         }
+        this.giveBack(peer);
         this.trace.push(`${peer} ${kind}: ${this.sim.docText().trim()}`);
     }
 
@@ -141,7 +150,7 @@ class Options {
         this.write(edit, at, at, isBefore(edit) ? `${entry}, ` : `, ${entry}`);
     }
 
-    /** Puts the entry `name` beside another. Whoever holds it does still. */
+    /** Puts the entry `name` beside another, which makes it the peer's. */
     private move(edit: Edit, names: readonly string[], name: string): void {
         const { peer } = edit;
         const { end, start } = this.placeOf(name);
@@ -157,14 +166,29 @@ class Options {
             return each !== name && each !== near && !isOwn;
         });
         if (others.length > 0) {
+            const beside = this.besideOf(name);
             this.cut(edit, name);
             this.put({ ...edit, isTyped: false }, others, text);
             // Nobody can undo what they did before that.
             this.entries.forEach((entry, each) =>
                 this.entries.set(each, { ...entry }),
             );
-            const all = new Map(this.entries);
-            this.steps.push({ is: all, peer, was: all });
+            const was = new Map(this.entries);
+            const {
+                before = [],
+                goneBy,
+                holder,
+                live,
+                played,
+            } = was.get(name)!;
+            this.entries.set(name, {
+                before: holder ? [...before, { beside, peer: holder }] : before,
+                goneBy,
+                holder: live === played ? null : peer,
+                live,
+                played,
+            });
+            this.steps.push({ is: new Map(this.entries), peer, was });
         }
     }
 
@@ -180,6 +204,37 @@ class Options {
     /** Who else could hold that an entry is gone, once it is taken out. */
     private readonly goneByOf = (name: string) =>
         this.entries.get(name)?.goneBy ?? undefined;
+
+    /** Has an entry that is where someone had it again be theirs. */
+    private giveBack(peer: Peer): void {
+        this.entries.forEach((each, name) => {
+            const { before = [], holder, live } = each;
+            if (holder !== peer || before.length === 0) {
+                return;
+            }
+            const now = this.besideOf(name);
+            const again = before.find(
+                (one) =>
+                    one.beside.some((other, i) => other === now[i]) &&
+                    this.holds(one.peer, name, live),
+            );
+            if (again) {
+                this.entries.set(name, { ...each, holder: again.peer });
+            }
+        });
+    }
+
+    private besideOf(name: string): (string | undefined)[] {
+        const names = Object.keys(optionsIn(this.sim.docText()));
+        const k = names.indexOf(name);
+        return [names[k - 1], names[k + 1]];
+    }
+
+    /** Whether someone's update gives an entry a value. */
+    private holds(peer: Peer, name: string, value: string | null): boolean {
+        const { source } = this.sim.preview(peer);
+        return optionsIn(source!)[name] === value;
+    }
 
     private placeOf(name: string) {
         const { index, 0: entry } = new RegExp(`\\b${name}: \\d+`).exec(
@@ -241,24 +296,9 @@ class Options {
         }
         this.steps.splice(at, 1);
         this.sim.peer(peer).undoStep();
-        // Where the entry beside it is gone by then, it can stay with whoever put
-        // it back.
-        const isBesideGone = this.steps
-            .slice(at)
-            .some(({ is }) =>
-                [...is.values()].some(({ live }) => live === null),
-            );
-        const holds = (name: string, value: string | null) =>
-            optionsIn(this.sim.preview(peer).source!)[name] === value;
         // Someone else's value is there anew, so they cannot undo to before it.
         step.was.forEach((was, name) => {
-            const isKept = was.holder && isBesideGone && holds(name, was.live);
-            this.entries.set(
-                name,
-                was.holder === peer
-                    ? was
-                    : { ...was, holder: isKept ? peer : was.holder },
-            );
+            this.entries.set(name, was.holder === peer ? was : { ...was });
         });
     }
 

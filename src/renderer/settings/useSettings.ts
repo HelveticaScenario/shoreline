@@ -17,6 +17,7 @@ interface Settings {
     fontSize: number;
     prettierConfig: PrettierConfig;
     codeBackdropOpacity: number;
+    showPlayingCode: boolean;
     performanceScale: number;
     performanceView: PerformanceViewSettings;
 }
@@ -31,6 +32,7 @@ function settingsOf(config: AppConfig): Settings {
         performanceScale: config.performanceScale ?? 1,
         performanceView: performanceViewSettings(config),
         prettierConfig: config.prettier ?? {},
+        showPlayingCode: config.showPlayingCode ?? true,
     };
 }
 

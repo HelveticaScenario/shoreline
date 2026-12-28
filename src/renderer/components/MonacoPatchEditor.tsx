@@ -87,8 +87,14 @@ export function MonacoPatchEditor({
     const monaco = useCustomMonaco();
     const { editor, handleMount } = useEditorInstance(onEditorChange);
 
-    const { cursorStyle, font, fontLigatures, fontSize, prettierConfig } =
-        useSettings();
+    const {
+        cursorStyle,
+        font,
+        fontLigatures,
+        fontSize,
+        prettierConfig,
+        showPlayingCode,
+    } = useSettings();
     const codeStyle = codeStyleFromPrettier(
         resolvePrettierOptions(prettierConfig),
     );
@@ -129,7 +135,7 @@ export function MonacoPatchEditor({
         openFiles,
     });
     useMovedModels({ monaco, openFiles, openSourceIds });
-    useSlotDiffHighlights({ editor, monaco });
+    useSlotDiffHighlights({ editor, monaco, showPlayingCode });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
     useEditorMouseGestures({

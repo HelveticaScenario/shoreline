@@ -14,7 +14,14 @@
 import type { SourceSpan } from '@shoreline/lang';
 import type { AtomValue, MiniAST, ParsedPattern, Located } from './ast';
 import { collectLeafSpans } from './collectLeafSpans';
-import { DEFAULT_KIT, kitSymbols, kitSymbolsArg, resolveKit } from './kit';
+import {
+    DEFAULT_KIT,
+    kitLane,
+    kitLanes,
+    kitSymbols,
+    kitSymbolsArg,
+    resolveKit,
+} from './kit';
 import { MiniParseError, parseMini } from './parser';
 import { ALIGNMENT_MODES, type AlignmentMode } from '../alignmentModes';
 import { captureSourceLocation } from '../captureSourceLocation';
@@ -107,16 +114,17 @@ function isTemplateStrings(value: unknown): value is TemplateStringsArray {
 /** The mini-notation factory: `$(source)` or `` $`source` ``. */
 export const $ = $Impl;
 
-// ─── .scale / .trans ────────────────────────────────────────────────────
+// ─── .scale / .trans / .shift ───────────────────────────────────────────
 
 /** Discriminator strings the Rust `SeqPatternSource` untagged enum matches. */
 const SCALE_KIND = 'ScalePattern' as const;
 const TRANS_KIND = 'TransPattern' as const;
+const SHIFT_KIND = 'ShiftPattern' as const;
 
 /**
  * A parsed mini-notation source: a `ParsedPattern` without its kind and
- * call-site span. Carried by pattern-method arguments (`.trans` RHS, `.fast`
- * factor, …).
+ * call-site span. A string given to a pattern method (`.trans` RHS, `.fast`
+ * factor, …) is carried as one.
  */
 export interface ParsedPatternPayload {
     ast: MiniAST;
@@ -124,10 +132,22 @@ export interface ParsedPatternPayload {
     all_spans: Array<[number, number]>;
 }
 
-/** `.trans`: callable, with a method for each alignment mode. */
-export type Transpose = ((rhs: string) => Pattern<TransPatternPayload>) & {
-    [M in AlignmentMode]: (rhs: string) => Pattern<TransPatternPayload>;
+/** A pattern given to a pattern method: a string's, or a pattern object's own. */
+export type PatternArgumentPayload = ParsedPatternPayload | PatternPayload;
+
+/** What a pattern method takes for a pattern: mini-notation or a pattern. */
+export type PatternArgument = string | Pattern;
+
+/** What a pattern method takes for a number, constant or patterned. */
+export type NumberArgument = number | PatternArgument;
+
+/** A pattern method that is callable, with a method for each alignment mode. */
+type Aligned<Arg, P extends PatternPayload> = ((arg: Arg) => Pattern<P>) & {
+    [M in AlignmentMode]: (arg: Arg) => Pattern<P>;
 };
+
+export type Transpose = Aligned<PatternArgument, TransPatternPayload>;
+export type Shift = Aligned<NumberArgument, ShiftPatternPayload>;
 
 /**
  * Wire shape for `pattern.scale(scale)`: `pattern`'s atoms read as degrees of
@@ -149,7 +169,20 @@ export interface ScalePatternPayload {
 export interface TransPatternPayload {
     __kind: typeof TRANS_KIND;
     pattern: PatternPayload;
-    rhs: ParsedPatternPayload;
+    rhs: PatternArgumentPayload;
+    mode: AlignmentMode;
+    argument_spans: Array<SourceSpan>;
+}
+
+/**
+ * Wire shape for `pattern.shift.<mode>(volts)`: `volts` added to each note of
+ * `pattern`. `volts` follows {@link FastPattern.factor}'s const-vs-pattern
+ * duality and, as a pattern, appends its spans after the wrapped pattern's.
+ */
+export interface ShiftPatternPayload {
+    __kind: typeof SHIFT_KIND;
+    pattern: PatternPayload;
+    volts: number | PatternArgumentPayload;
     mode: AlignmentMode;
     argument_spans: Array<SourceSpan>;
 }
@@ -158,6 +191,71 @@ function parsePayload(source: string): ParsedPatternPayload {
     const ast = parseMini(source);
     const all_spans = collectLeafSpans(ast);
     return { ast, source, all_spans };
+}
+
+/** A pattern method's argument on the wire, with the spans of its sources. */
+interface WireArgument<T> {
+    value: T;
+    spans: SourceSpan[];
+}
+
+/**
+ * The pattern argument `argName` of the running `.method(...)` call. A string
+ * is parsed, and its span is the literal's at the call; a pattern object keeps
+ * its own payload and spans.
+ */
+function patternArgument(
+    arg: unknown,
+    method: string,
+    argName: string,
+    expected = 'a mini-notation string or a pattern',
+): WireArgument<PatternArgumentPayload> {
+    if (typeof arg === 'string') {
+        const span = lookupArgumentSpan(captureSourceLocation(), argName);
+        return {
+            value: parsePayload(arg),
+            spans: [span ?? { start: 0, end: 0 }],
+        };
+    }
+    const payload = patternPayload(arg);
+    if (!isPatternPayload(payload)) {
+        throw new MiniParseError(
+            `${method}() expects ${expected}, got ${typeof arg}`,
+        );
+    }
+    const [setting] = Object.keys(cycleSettings(payload));
+    if (setting !== undefined) {
+        throw new MiniParseError(
+            `${method}() cannot take a pattern with .${setting}, which sets the sequencer that plays it. ` +
+                `Name the pattern, or its kit, before calling .${setting} and give that to .${method}`,
+        );
+    }
+    return { value: payload, spans: patternSpans(payload) };
+}
+
+/**
+ * The number argument `argName` of the running `.method(...)` call: a
+ * constant, which has no source to highlight, or a pattern of numbers.
+ */
+function numberArgument(
+    arg: unknown,
+    method: string,
+    argName: string,
+): WireArgument<number | PatternArgumentPayload> {
+    if (typeof arg !== 'number') {
+        return patternArgument(
+            arg,
+            method,
+            argName,
+            'a number, a mini-notation string or a pattern',
+        );
+    }
+    if (!Number.isFinite(arg)) {
+        throw new MiniParseError(
+            `${method}() expects a finite number, got ${arg}`,
+        );
+    }
+    return { value: arg, spans: [] };
 }
 
 /** Build a `ScalePatternPayload` around `inner`. */
@@ -174,44 +272,53 @@ function makeScale(
         __kind: SCALE_KIND,
         pattern: inner,
         scale,
-        argument_spans: collectPatternSpans(inner, '$(...).scale()'),
+        argument_spans: patternSpans(inner),
     });
+}
+
+/**
+ * The method `name` with its alignment modes, each calling `apply`. Called
+ * bare, it is `.in`, Strudel's default alignment.
+ */
+function aligned<Arg, P extends PatternPayload>(
+    name: string,
+    apply: (mode: AlignmentMode, arg: Arg, method: string) => Pattern<P>,
+): Aligned<Arg, P> {
+    const builder = (arg: Arg) => apply('in', arg, name);
+    for (const mode of ALIGNMENT_MODES) {
+        Object.defineProperty(builder, mode, {
+            value: (arg: Arg) => apply(mode, arg, `${name}.${mode}`),
+        });
+    }
+    return builder as Aligned<Arg, P>;
 }
 
 /** `.trans` on the pattern `inner`. */
 function transposer(inner: PatternPayload): Transpose {
-    const apply = (
-        mode: AlignmentMode,
-        rhs: string,
-        label: string,
-    ): Pattern<TransPatternPayload> => {
-        if (typeof rhs !== 'string') {
-            throw new MiniParseError(
-                `${label}() expects a string RHS, got ${typeof rhs}`,
-            );
-        }
-        const innerSpans = collectPatternSpans(inner, '$(...).trans()');
-        // The argument-span analyzer registers each `.trans` RHS under the
-        // chain method's source location, keyed by the param name `rhs`.
-        const loc = captureSourceLocation();
-        const argSpan = lookupArgumentSpan(loc, 'rhs') ?? { start: 0, end: 0 };
+    return aligned('trans', (mode, arg, method) => {
+        const rhs = patternArgument(arg, method, 'rhs');
         return patternHandle({
             __kind: TRANS_KIND,
             pattern: inner,
-            rhs: parsePayload(rhs),
+            rhs: rhs.value,
             mode,
-            argument_spans: [...innerSpans, argSpan],
+            argument_spans: [...patternSpans(inner), ...rhs.spans],
         });
-    };
+    });
+}
 
-    // Bare invocation defaults to `.in` (strudel's default alignment).
-    const builder = ((rhs: string) => apply('in', rhs, 'trans')) as Transpose;
-    for (const mode of ALIGNMENT_MODES) {
-        Object.defineProperty(builder, mode, {
-            value: (rhs: string) => apply(mode, rhs, `trans.${mode}`),
+/** `.shift` on the pattern `inner`. */
+function shifter(inner: PatternPayload): Shift {
+    return aligned('shift', (mode, arg, method) => {
+        const volts = numberArgument(arg, method, 'volts');
+        return patternHandle({
+            __kind: SHIFT_KIND,
+            pattern: inner,
+            volts: volts.value,
+            mode,
+            argument_spans: [...patternSpans(inner), ...volts.spans],
         });
-    }
-    return builder;
+    });
 }
 
 // ─── $arrange ─────────────────────────────────────────────────────────
@@ -224,6 +331,7 @@ export type PatternPayload =
     | ParsedPattern
     | ScalePatternPayload
     | TransPatternPayload
+    | ShiftPatternPayload
     | ArrangePattern
     | FastPattern
     | SlowPattern
@@ -297,6 +405,12 @@ export function $arrange(
         }
         const [cyclesRaw, sectionPattern] = sectionArg;
         const pattern = patternPayload(sectionPattern);
+        if (!isPatternPayload(pattern)) {
+            throw new MiniParseError(
+                `$arrange() section ${i}: pattern must be a $(...) or $arrange(...) value, ` +
+                    `or a pattern method's result`,
+            );
+        }
         if (Object.keys(cycleSettings(pattern)).length > 0) {
             throw new MiniParseError(
                 `$arrange() section ${i}: .playhead, .ribbon, .groove, .velocity, and .lanes set the sequencer that plays the whole arrangement, so call them ` +
@@ -304,8 +418,7 @@ export function $arrange(
             );
         }
 
-        const sectionKit =
-            (isPatternPayload(pattern) && kitSymbols(pattern)?.join(' ')) || '';
+        const sectionKit = kitSymbols(pattern)?.join(' ');
         if (i > 0 && sectionKit !== kit) {
             throw new MiniParseError(
                 `$arrange() section ${i}: every section plays the same kit, or none does`,
@@ -337,9 +450,7 @@ export function $arrange(
 
         // Collect each section's flat argument spans in order so the factory can
         // map them to `pattern.0`, `pattern.1`, … (mirroring the Rust per_source).
-        argument_spans.push(
-            ...collectPatternSpans(pattern, `$arrange() section ${i}`),
-        );
+        argument_spans.push(...patternSpans(pattern));
         wireSections.push({ cycles, pattern });
     });
 
@@ -371,6 +482,8 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  * The `.fast(...)` / `.slow(...)` / `.struct(...)` / `.beat(...)` /
  * `.glide(...)` methods of every pattern, mirroring Strudel.
  *
+ * Every pattern argument below is a mini-notation string or a pattern object.
+ *
  * `.fast`/`.slow`: the factor is a constant (`2`) or a mini-notation number
  * pattern (`"2 4"` → ×2 then ×4 across the cycle). A non-positive factor
  * (`0` or negative) yields silence, matching the in-string `*` / `/`
@@ -399,14 +512,18 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  * `.trans`: transposes the pattern — by scale degrees when scaled, or by
  * integer semitones in V/Oct otherwise.
  *
+ * `.shift`: adds volts to each note, after its scale. The volts are a constant
+ * number or a mini-notation number pattern, aligned as `.trans` aligns its own.
+ *
  * `.playhead` / `.ribbon` / `.groove` / `.velocity` / `.lanes`: set that
  * `$cycle` param of every `$cycle` that plays the pattern, unless the
  * `$cycle`'s own config sets it. The settings carry through every later
  * pattern method, and a later call replaces an earlier one.
  *
  * `.kit(symbols)`: plays the pattern's words as hits, each symbol on its own
- * lane. A kit has no pitch, so `.glide`, `.scale` and `.trans` refuse it, and
- * its lane count is fixed by its symbols so `.lanes` refuses it too.
+ * lane. A kit has no pitch, so `.glide`, `.scale`, `.trans` and `.shift` refuse
+ * it, and its lane count is fixed by its symbols so `.lanes` refuses it too.
+ * `.k.bd` is the pattern of one symbol's hits.
  *
  * `.cycle(...rest)`: shorthand for `$cycle(pattern, ...rest)`, forwarding
  * every argument after the pattern to the `$cycle` factory. The `$cycle` it
@@ -417,12 +534,13 @@ export interface PatternMethods {
     cycle(...rest: unknown[]): unknown;
     scale(scale: string): Pattern<ScalePatternPayload>;
     readonly trans: Transpose;
-    fast(factor: number | string): Pattern<FastPattern>;
-    slow(factor: number | string): Pattern<SlowPattern>;
-    struct(boolPattern: string): Pattern<StructPattern>;
-    beat(t: number | string, div: number | string): Pattern<BeatPattern>;
+    readonly shift: Shift;
+    fast(factor: NumberArgument): Pattern<FastPattern>;
+    slow(factor: NumberArgument): Pattern<SlowPattern>;
+    struct(boolPattern: PatternArgument): Pattern<StructPattern>;
+    beat(t: NumberArgument, div: NumberArgument): Pattern<BeatPattern>;
     glide(
-        g: number | string,
+        g: NumberArgument,
         curve?: GlideCurve,
         mode?: GlideMode,
     ): Pattern<GlidePattern>;
@@ -438,8 +556,8 @@ export interface PatternMethods {
  * Wire shape for `pattern.fast(factor)`. Recognised by the Rust
  * `SeqPatternSource` untagged enum via `__kind === 'FastPattern'`. `pattern` is
  * the wrapped pattern (any `PatternPayload`, so wrappers chain and nest);
- * `argument_spans` is the wrapped pattern's flat per-source span list, plus the
- * factor's span when the factor is a pattern string. The bare interface is the
+ * `argument_spans` is the wrapped pattern's flat per-source span list, then the
+ * factor's when the factor is a pattern. The bare interface is the
  * JSON wire shape; the builders return it behind a `Pattern` handle.
  */
 export interface FastPattern {
@@ -447,10 +565,10 @@ export interface FastPattern {
     pattern: PatternPayload;
     /**
      * The speed factor. A bare `number` is a constant (`.fast(2)`) and is *not*
-     * highlightable. A `ParsedPatternPayload` (`.fast("2 4")`) is its own
-     * highlightable source whose active value lights up as it drives the speed.
+     * highlightable. A pattern (`.fast("2 4")`) brings its own highlightable
+     * sources, whose active value lights up as it drives the speed.
      */
-    factor: number | ParsedPatternPayload;
+    factor: number | PatternArgumentPayload;
     argument_spans: Array<SourceSpan>;
 }
 
@@ -459,48 +577,47 @@ export interface SlowPattern {
     __kind: typeof SLOW_KIND;
     pattern: PatternPayload;
     /** See {@link FastPattern.factor}. */
-    factor: number | ParsedPatternPayload;
+    factor: number | PatternArgumentPayload;
     argument_spans: Array<SourceSpan>;
 }
 
 /**
  * Wire shape for `pattern.struct(boolPattern)`. Recognised by the Rust
  * `SeqPatternSource` untagged enum via `__kind === 'StructPattern'`.
- * `bool_pattern` is always a parsed mini-notation string and always its own
- * highlightable source (appended after the wrapped pattern's spans).
+ * `bool_pattern`'s spans follow the wrapped pattern's.
  */
 export interface StructPattern {
     __kind: typeof STRUCT_KIND;
     pattern: PatternPayload;
-    bool_pattern: ParsedPatternPayload;
+    bool_pattern: PatternArgumentPayload;
     argument_spans: Array<SourceSpan>;
 }
 
 /**
  * Wire shape for `pattern.beat(t, div)`. Recognised by the Rust
  * `SeqPatternSource` untagged enum via `__kind === 'BeatPattern'`. `t` and
- * `div` follow {@link FastPattern.factor}'s const-vs-pattern duality; string
+ * `div` follow {@link FastPattern.factor}'s const-vs-pattern duality; pattern
  * arguments append their spans after the wrapped pattern's (t first, then
  * div — matching the Rust `per_source` order).
  */
 export interface BeatPattern {
     __kind: typeof BEAT_KIND;
     pattern: PatternPayload;
-    t: number | ParsedPatternPayload;
-    div: number | ParsedPatternPayload;
+    t: number | PatternArgumentPayload;
+    div: number | PatternArgumentPayload;
     argument_spans: Array<SourceSpan>;
 }
 
 /**
  * Wire shape for `pattern.glide(g, curve, mode)`. Recognised by the Rust `SeqPatternSource`
  * untagged enum via `__kind === 'GlidePattern'`. `length` follows
- * {@link FastPattern.factor}'s const-vs-pattern duality and, as a string,
- * appends its span after the wrapped pattern's.
+ * {@link FastPattern.factor}'s const-vs-pattern duality and, as a pattern,
+ * appends its spans after the wrapped pattern's.
  */
 export interface GlidePattern {
     __kind: typeof GLIDE_KIND;
     pattern: PatternPayload;
-    length: number | ParsedPatternPayload;
+    length: number | PatternArgumentPayload;
     curve: GlideCurve;
     mode: GlideMode;
     argument_spans: Array<SourceSpan>;
@@ -538,7 +655,7 @@ function makeKit(
             __kind: KIT_KIND,
             pattern: resolveKit(inner, symbols),
             symbols,
-            argument_spans: collectPatternSpans(inner, '$(...).kit()'),
+            argument_spans: patternSpans(inner),
         },
         settings,
     );
@@ -553,70 +670,41 @@ function pitched(pattern: PatternPayload, method: string): PatternPayload {
 }
 
 /**
- * Collect a pattern's flat per-source argument spans in the same order the Rust
- * side flattens `per_source`: of each `$arrange` section, and of the pattern
- * a pattern method wraps. Throws on a non-pattern value.
+ * A pattern's flat per-source argument spans, in the order the Rust side
+ * flattens `per_source`: of each `$arrange` section, and of the pattern a
+ * pattern method wraps.
  */
-function collectPatternSpans(
-    pattern: PatternPayload,
-    context: string,
-): SourceSpan[] {
-    if (!isPatternPayload(pattern)) {
-        throw new MiniParseError(
-            `${context}: pattern must be a $(...) or $arrange(...) value, ` +
-                `or a pattern method's result`,
-        );
-    }
+function patternSpans(pattern: PatternPayload): SourceSpan[] {
     return 'argument_spans' in pattern
-        ? [...pattern.argument_spans]
+        ? pattern.argument_spans
         : [pattern.argument_span ?? { start: 0, end: 0 }];
-}
-
-/**
- * Build the wire payload for a numeric pattern-method argument (`.fast`/
- * `.slow` factor, `.beat` t/div, `.glide` length). A number is carried as a raw constant (not
- * a highlightable source); a string is parsed as full mini-notation (`"2 4"`,
- * `"<1 2>"`, …) into a `ParsedPatternPayload` that the Rust side lowers to a
- * `Pattern<Fraction>` and highlights.
- */
-function factorPayload(
-    arg: number | string,
-    methodName: string,
-): number | ParsedPatternPayload {
-    if (typeof arg === 'number') {
-        if (!Number.isFinite(arg)) {
-            throw new MiniParseError(
-                `${methodName}() expects a finite number, got ${arg}`,
-            );
-        }
-        return arg;
-    }
-    return parsePayload(arg);
 }
 
 /** Build a `FastPattern` wrapper around `inner`. */
 function makeFast(
     inner: PatternPayload,
-    factor: number | string,
+    factorArg: NumberArgument,
 ): Pattern<FastPattern> {
+    const factor = numberArgument(factorArg, 'fast', 'factor');
     return patternHandle({
         __kind: FAST_KIND,
         pattern: inner,
-        factor: factorPayload(factor, 'fast'),
-        argument_spans: factorArgumentSpans(inner, factor, 'fast'),
+        factor: factor.value,
+        argument_spans: [...patternSpans(inner), ...factor.spans],
     });
 }
 
 /** Build a `SlowPattern` wrapper around `inner`. */
 function makeSlow(
     inner: PatternPayload,
-    factor: number | string,
+    factorArg: NumberArgument,
 ): Pattern<SlowPattern> {
+    const factor = numberArgument(factorArg, 'slow', 'factor');
     return patternHandle({
         __kind: SLOW_KIND,
         pattern: inner,
-        factor: factorPayload(factor, 'slow'),
-        argument_spans: factorArgumentSpans(inner, factor, 'slow'),
+        factor: factor.value,
+        argument_spans: [...patternSpans(inner), ...factor.spans],
     });
 }
 
@@ -637,97 +725,51 @@ function expectOneOf<T extends string>(
 /** Build a `GlidePattern` wrapper around `inner`. */
 function makeGlide(
     inner: PatternPayload,
-    g: number | string,
+    g: NumberArgument,
     curve: GlideCurve = 'linear',
     mode: GlideMode = 'in',
 ): Pattern<GlidePattern> {
+    const length = numberArgument(g, 'glide', 'g');
     return patternHandle({
         __kind: GLIDE_KIND,
         pattern: inner,
-        length: factorPayload(g, 'glide'),
+        length: length.value,
         curve: expectOneOf(curve, GLIDE_CURVES, 'curve'),
         mode: expectOneOf(mode, GLIDE_MODES, 'mode'),
-        argument_spans: factorArgumentSpans(inner, g, 'glide'),
+        argument_spans: [...patternSpans(inner), ...length.spans],
     });
 }
 
 /** Build a `StructPattern` wrapper around `inner`. */
 function makeStruct(
     inner: PatternPayload,
-    boolPattern: string,
+    boolPattern: PatternArgument,
 ): Pattern<StructPattern> {
-    if (typeof boolPattern !== 'string') {
-        throw new MiniParseError(
-            `struct() expects a mini-notation string, got ${typeof boolPattern}`,
-        );
-    }
-    const innerSpans = collectPatternSpans(inner, '$(...).struct()');
-    // The bool pattern is always a string source, so unlike a numeric factor
-    // it always appends its own span.
-    const loc = captureSourceLocation();
-    const boolSpan = lookupArgumentSpan(loc, 'boolPattern') ?? {
-        start: 0,
-        end: 0,
-    };
+    const steps = patternArgument(boolPattern, 'struct', 'boolPattern');
     return patternHandle({
         __kind: STRUCT_KIND,
         pattern: inner,
-        bool_pattern: parsePayload(boolPattern),
-        argument_spans: [...innerSpans, boolSpan],
+        bool_pattern: steps.value,
+        argument_spans: [...patternSpans(inner), ...steps.spans],
     });
 }
 
 /** Build a `BeatPattern` wrapper around `inner`. */
 function makeBeat(
     inner: PatternPayload,
-    t: number | string,
-    div: number | string,
+    tArg: NumberArgument,
+    divArg: NumberArgument,
 ): Pattern<BeatPattern> {
-    const innerSpans = collectPatternSpans(inner, '$(...).beat()');
-    // Span order must match the Rust `per_source` push order: inner sources,
-    // then t (string only), then div (string only).
-    const loc = captureSourceLocation();
-    const argument_spans = [...innerSpans];
-    if (typeof t === 'string') {
-        argument_spans.push(
-            lookupArgumentSpan(loc, 't') ?? { start: 0, end: 0 },
-        );
-    }
-    if (typeof div === 'string') {
-        argument_spans.push(
-            lookupArgumentSpan(loc, 'div') ?? { start: 0, end: 0 },
-        );
-    }
+    const t = numberArgument(tArg, 'beat', 't');
+    const div = numberArgument(divArg, 'beat', 'div');
     return patternHandle({
         __kind: BEAT_KIND,
         pattern: inner,
-        t: factorPayload(t, 'beat'),
-        div: factorPayload(div, 'beat'),
-        argument_spans,
+        t: t.value,
+        div: div.value,
+        // Ordered as the Rust `per_source` is: inner sources, t, then div.
+        argument_spans: [...patternSpans(inner), ...t.spans, ...div.spans],
     });
-}
-
-/**
- * Build a wrapper's flat argument spans: the wrapped pattern's spans, then — for
- * a string (pattern) factor only — the factor's own document span (matching the
- * Rust `per_source` order). A number factor is a constant: no span, no source.
- */
-function factorArgumentSpans(
-    inner: PatternPayload,
-    factor: number | string,
-    methodName: 'fast' | 'slow' | 'glide',
-): SourceSpan[] {
-    const innerSpans = collectPatternSpans(inner, `$(...).${methodName}()`);
-    if (typeof factor !== 'string') {
-        return innerSpans;
-    }
-    const loc = captureSourceLocation();
-    const argName = methodName === 'glide' ? 'g' : 'factor';
-    const factorSpan = lookupArgumentSpan(loc, argName) ?? {
-        start: 0,
-        end: 0,
-    };
-    return [...innerSpans, factorSpan];
 }
 
 /**
@@ -743,6 +785,7 @@ export const PATTERN_METHODS = [
     'glide',
     'scale',
     'trans',
+    'shift',
     'playhead',
     'ribbon',
     'kit',
@@ -791,31 +834,41 @@ function isCycleMember(prop: string | symbol): boolean {
  * `$cycle`. The payload is what crosses to the engine: `patternPayload` gives
  * it to host code, and the script cannot reach it.
  * A pattern method's result keeps the `$cycle` settings of the pattern it
- * wraps.
+ * wraps. `playedBy` is as `registerPattern` takes it.
  */
 function patternHandle<T extends PatternPayload>(
     pattern: T,
     settings: CycleSettings = 'pattern' in pattern
         ? cycleSettings(pattern.pattern)
         : {},
+    playedBy?: () => unknown,
 ): Pattern<T> {
-    const isKitLanes = (prop: string | symbol) =>
-        prop === 'k' && kitSymbols(pattern) !== undefined;
+    const symbols = kitSymbols(pattern);
+    /** A kit's `.k`: each symbol's hits, heard on their lane of the kit's `$cycle`. */
+    const k =
+        symbols &&
+        kitLanes(symbols, (lane) =>
+            patternHandle(
+                kitLane(pattern, lane),
+                settings,
+                () => (cycleOf(pattern) as Record<number, unknown>)[lane],
+            ),
+        );
     // The same wire payload under other settings is a pattern of its own,
     // with a `$cycle` of its own.
     const withSettings = (change: CycleSettings) =>
         patternHandle({ ...pattern }, { ...settings, ...change });
     const methods = {
-        beat: (t: number | string, div: number | string) =>
+        beat: (t: NumberArgument, div: NumberArgument) =>
             makeBeat(pattern, t, div),
         cycle: (...rest: unknown[]) => makeCycle(pattern, rest),
-        fast: (factor: number | string) => makeFast(pattern, factor),
-        glide: (g: number | string, curve?: GlideCurve, mode?: GlideMode) =>
+        fast: (factor: NumberArgument) => makeFast(pattern, factor),
+        glide: (g: NumberArgument, curve?: GlideCurve, mode?: GlideMode) =>
             makeGlide(pitched(pattern, 'glide'), g, curve, mode),
         groove: (groove: unknown) => withSettings({ groove }),
-        kit: (symbols?: readonly string[]) => makeKit(pattern, symbols),
+        kit: (named?: readonly string[]) => makeKit(pattern, named),
         lanes: (lanes: number) => {
-            if (kitSymbols(pattern)) {
+            if (symbols) {
                 throw new MiniParseError(
                     "a kit's lane count is fixed by its symbols, so .lanes cannot be used on a kit",
                 );
@@ -826,12 +879,17 @@ function patternHandle<T extends PatternPayload>(
         ribbon: (offset: number, length: number) =>
             withSettings({ ribbon: [offset, length] }),
         scale: (scale: string) => makeScale(pitched(pattern, 'scale'), scale),
-        slow: (factor: number | string) => makeSlow(pattern, factor),
-        struct: (boolPattern: string) => makeStruct(pattern, boolPattern),
+        get shift(): Shift {
+            return shifter(pitched(pattern, 'shift'));
+        },
+        slow: (factor: NumberArgument) => makeSlow(pattern, factor),
+        struct: (boolPattern: PatternArgument) =>
+            makeStruct(pattern, boolPattern),
         get trans(): Transpose {
             return transposer(pitched(pattern, 'trans'));
         },
         velocity: (velocity: unknown) => withSettings({ velocity }),
+        ...(k && { k }),
     } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
     const handle = new Proxy(
         {},
@@ -840,7 +898,7 @@ function patternHandle<T extends PatternPayload>(
                 if (Object.hasOwn(methods, prop)) {
                     return Reflect.get(methods, prop);
                 }
-                if (isCycleMember(prop) || isKitLanes(prop)) {
+                if (isCycleMember(prop)) {
                     const cycle = cycleOf(pattern) as object;
                     const value: unknown = Reflect.get(cycle, prop, cycle);
                     return typeof value === 'function'
@@ -857,11 +915,10 @@ function patternHandle<T extends PatternPayload>(
             has: (target, prop) =>
                 Object.hasOwn(methods, prop) ||
                 isCycleMember(prop) ||
-                isKitLanes(prop) ||
                 Reflect.has(target, prop),
         },
     ) as Pattern<T>;
-    registerPattern(handle, pattern, settings);
+    registerPattern(handle, pattern, settings, playedBy);
     return handle;
 }
 

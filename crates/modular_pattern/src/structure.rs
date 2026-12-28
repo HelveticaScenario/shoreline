@@ -4,7 +4,104 @@
 //! pattern — a boolean pattern for `struct`, computed cycle divisions for
 //! `beat` — and sample the source pattern's values at those times.
 
-use super::{Fraction, Pattern, constructors::pure, constructors::silence};
+use bumpalo::Bump;
+use bumpalo::collections::Vec as BumpVec;
+
+use super::{
+    ArenaHap, ArenaHapContext, Fraction, Pattern, State, TimeSpan, constructors::pure,
+    constructors::silence,
+};
+
+/// A rhythm's steps.
+impl Pattern<bool> {
+    /// One step per onset. Where several on steps start together, only the
+    /// shortest is left, carrying the source spans of them all, and an off
+    /// step that starts with an on step is dropped.
+    pub fn merge_onsets(&self) -> Pattern<bool> {
+        let pat = self.clone();
+        let mut result = Pattern::new_into(
+            move |state: &State, bump: &Bump, out: &mut BumpVec<'_, ArenaHap<'_, bool>>| {
+                let mut steps: BumpVec<'_, ArenaHap<'_, bool>> = BumpVec::new_in(bump);
+                pat.query_into(state, bump, &mut steps);
+                steps.sort_by(|a, b| {
+                    let onsets = onset(a).cmp(onset(b));
+                    onsets.then_with(|| a.part.begin.cmp(&b.part.begin))
+                });
+                for together in steps.chunk_by(|a, b| onset(a) == onset(b)) {
+                    // What an onset before the queried span leaves depends on
+                    // every step that starts there, so they are looked up.
+                    let mut earlier: BumpVec<'_, ArenaHap<'_, bool>> = BumpVec::new_in(bump);
+                    if *onset(&together[0]) < state.span.begin {
+                        let whole = together[0].whole_or_part();
+                        // Any span from the onset holds every step that
+                        // starts there. One no longer than the queried span
+                        // costs no more than the query itself.
+                        let asked = &whole.begin + &(&state.span.end - &state.span.begin);
+                        let end = whole.end.min_of(&whole.begin.next_sam()).min_of(&asked);
+                        let start = State::new(TimeSpan::new(whole.begin.clone(), end));
+                        pat.query_into(&start, bump, &mut earlier);
+                        earlier.retain(|step| onset(step) == onset(&together[0]));
+                    }
+                    merge_steps(together, &earlier, bump, out);
+                }
+            },
+        );
+        result.steps = self.steps.clone();
+        result
+    }
+}
+
+fn onset<'a>(step: &'a ArenaHap<'_, bool>) -> &'a Fraction {
+    &step.whole_or_part().begin
+}
+
+/// Push what `together`, steps with one onset in the order of their parts,
+/// leave once merged. `earlier` holds the steps with that onset that a query
+/// starting after it misses.
+///
+/// Only a step whose part reaches its onset plays. The others are the rest of
+/// such a step, and go where it goes, or are what a change of speed leaves of
+/// a step that never started, and stay.
+fn merge_steps<'b>(
+    together: &[ArenaHap<'b, bool>],
+    earlier: &[ArenaHap<'b, bool>],
+    bump: &'b Bump,
+    out: &mut BumpVec<'b, ArenaHap<'b, bool>>,
+) {
+    let started = || together.iter().chain(earlier).filter(|s| s.has_onset());
+    let merged = started()
+        .filter(|step| step.value)
+        .map(|step| (&step.whole_or_part().end, step.context))
+        .reduce(|(shortest, all), (end, next)| {
+            let all = ArenaHapContext::combine_in(all, next, bump);
+            (shortest.min(end), all)
+        });
+    let same = |a: &ArenaHap<'b, bool>, b: &ArenaHap<'b, bool>| {
+        a.value == b.value && a.whole_or_part().end == b.whole_or_part().end
+    };
+    let first = out.len();
+    for step in together {
+        let context = match merged {
+            Some((end, all)) if step.value && step.whole_or_part().end == *end => all,
+            Some(_) if started().any(|s| same(s, step)) => continue,
+            _ => step.context,
+        };
+        // A double adds only the time that the steps before it leave.
+        let mut part = step.part.clone();
+        if let Some(kept) = out[first..].iter().rfind(|kept| same(kept, step)) {
+            if part.end <= kept.part.end {
+                continue;
+            }
+            part.begin = part.begin.max(kept.part.end.clone());
+        }
+        out.push(ArenaHap {
+            whole: step.whole.clone(),
+            part,
+            value: step.value,
+            context,
+        });
+    }
+}
 
 impl<T: Clone + Send + Sync + 'static> Pattern<T> {
     /// Strudel's `struct` (`keepif` with `out` alignment): timing comes from
@@ -18,6 +115,12 @@ impl<T: Clone + Send + Sync + 'static> Pattern<T> {
                 if *is_true { val.clone() } else { rest.clone() }
             },
         )
+    }
+
+    /// [`Self::struct_with_rest`] for a type with no rest value: falsy slots
+    /// emit no hap.
+    pub fn struct_with_gaps(&self, bool_pat: &Pattern<bool>) -> Pattern<T> {
+        self.app_right(&bool_pat.filter(|is_true| *is_true), |val, _| val.clone())
     }
 
     /// Strudel's `beat`: for each `(t, div)` pair, place the sampled source
@@ -60,12 +163,202 @@ impl<T: Clone + Send + Sync + 'static> Pattern<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
     use super::*;
     use crate::combinators::{fastcat, stack};
     use crate::mini::{convert, parse_ast};
 
     fn bool_pat(source: &str) -> Pattern<bool> {
         convert::<bool>(&parse_ast(source).unwrap()).unwrap()
+    }
+
+    /// Each step of `pat` in `[begin, end)`: its whole, its part and its value.
+    fn steps_in(pat: &Pattern<bool>, begin: Fraction, end: Fraction) -> Vec<[Fraction; 4]> {
+        pat.query_arc(begin, end)
+            .into_iter()
+            .filter(|hap| hap.value)
+            .map(|hap| {
+                let whole = hap.whole.unwrap();
+                [whole.begin, whole.end, hap.part.begin, hap.part.end]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn merge_onsets_keeps_the_shortest_step_of_each_onset() {
+        let layered = bool_pat("x*2, ~ x, x*4").merge_onsets();
+        let quarters: Vec<[Fraction; 4]> = (0..4)
+            .map(|i| [frac(i, 4), frac(i + 1, 4), frac(i, 4), frac(i + 1, 4)])
+            .collect();
+        assert_eq!(steps_in(&layered, frac(0, 1), frac(1, 1)), quarters);
+    }
+
+    #[test]
+    fn merge_onsets_leaves_steps_apart_alone() {
+        for source in [
+            "x ~ x x",
+            "x(3,8)",
+            "x, ~ x",
+            "~",
+            "<x ~> x",
+            // The end of a step that never starts, beside one that does and
+            // beside an off step.
+            "x/3 x",
+            "x/2, ~ x",
+            "x*[0 1], 0",
+        ] {
+            let plain = bool_pat(source);
+            for cycle in 0..2 {
+                let (begin, end) = (frac(cycle, 1), frac(cycle + 1, 1));
+                assert_eq!(
+                    steps_in(&plain.merge_onsets(), begin.clone(), end.clone()),
+                    steps_in(&plain, begin, end),
+                    "{source}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn merge_onsets_answers_alike_however_it_is_asked() {
+        // A step of two cycles and one of half a cycle start together, and
+        // the long one is still going in the second cycle.
+        let long = bool_pat("x").slow(pure(frac(2, 1)));
+        let merged = stack(vec![long.clone(), bool_pat("x ~"), long.clone()]).merge_onsets();
+        let half = [frac(0, 1), frac(1, 2), frac(0, 1), frac(1, 2)];
+        assert_eq!(steps_in(&merged, frac(0, 1), frac(1, 1)), [half]);
+        assert!(steps_in(&merged, frac(1, 2), frac(1, 1)).is_empty());
+        assert!(steps_in(&merged, frac(3, 4), frac(3, 4)).is_empty());
+        assert_eq!(
+            steps_in(&merged, frac(1, 1), frac(2, 1)),
+            [[frac(1, 1), frac(3, 2), frac(1, 1), frac(3, 2)]]
+        );
+
+        let doubled = stack(vec![long.clone(), long.clone()]).merge_onsets();
+        for (begin, end) in [(0, 1), (1, 2), (0, 2)] {
+            let (begin, end) = (frac(begin, 1), frac(end, 1));
+            assert_eq!(
+                steps_in(&doubled, begin.clone(), end.clone()),
+                steps_in(&long, begin, end)
+            );
+        }
+    }
+
+    #[test]
+    fn merge_onsets_asks_for_no_more_than_it_is_asked() {
+        let rhythm = bool_pat("x*64, x");
+        let longest = Arc::new(Mutex::new(frac(0, 1)));
+        let asked = Arc::clone(&longest);
+        let watched = Pattern::new_into(
+            move |state: &State, bump: &Bump, out: &mut BumpVec<'_, ArenaHap<'_, bool>>| {
+                let mut longest = asked.lock().unwrap();
+                *longest = (&state.span.end - &state.span.begin).max(longest.clone());
+                rhythm.query_into(state, bump, out);
+            },
+        );
+        let merged = watched.merge_onsets();
+        for i in 0..64 {
+            merged.query_arc(frac(i, 64), frac(i + 1, 64));
+        }
+        assert_eq!(*longest.lock().unwrap(), frac(1, 64));
+    }
+
+    /// The steps that play in the first `cycles` cycles, as whole begins and
+    /// ends, asked for in spans of `1 / slices` of a cycle.
+    fn played(pat: &Pattern<bool>, cycles: i64, slices: i64) -> Vec<(Fraction, Fraction)> {
+        (0..cycles * slices)
+            .flat_map(|i| pat.query_arc(frac(i, slices), frac(i + 1, slices)))
+            .filter(|hap| hap.value && hap.has_onset())
+            .map(|hap| hap.whole.unwrap())
+            .map(|whole| (whole.begin, whole.end))
+            .collect()
+    }
+
+    #[test]
+    fn merge_onsets_plays_each_onset_once_at_its_shortest() {
+        for source in [
+            "x*[1 2 4]",
+            "x*[1 2 2 2]",
+            "x*4*[1 2 4]",
+            "x, x*[0 2@3]",
+            "x, x*[1 2 4], x*3",
+            "x*[4 1], x*[1 4]",
+            "[x x]/3, x*2",
+            "x/[2 3], x*[3 1]",
+            "x(3,8), x(5,8), x*[2 3]",
+            "x@3 x, 0*4, ~ x",
+            "x?*8, x*4, [x|~]*3",
+            "<x x*2 [x, x*3]>, x/2",
+        ] {
+            let plain = bool_pat(source);
+            let mut shortest = BTreeMap::new();
+            for (begin, end) in played(&plain, 6, 1) {
+                let kept = shortest.entry(begin).or_insert_with(|| end.clone());
+                *kept = end.min(kept.clone());
+            }
+            let expected: Vec<_> = shortest.into_iter().collect();
+            assert!(!expected.is_empty(), "{source}");
+            for slices in [1, 2, 3, 8] {
+                let mut merged = played(&plain.merge_onsets(), 6, slices);
+                merged.sort();
+                assert_eq!(merged, expected, "{source} in {slices}");
+            }
+        }
+    }
+
+    type Span = (Fraction, Fraction);
+
+    /// The time each on step of `pat` sounds in the first 6 cycles, by its
+    /// whole, asked for in spans of `1 / slices` of a cycle. Parts that touch
+    /// or overlap are joined, and `true` says that some overlapped.
+    fn covered(pat: &Pattern<bool>, slices: i64) -> (BTreeMap<Span, Vec<Span>>, bool) {
+        let mut covered: BTreeMap<Span, Vec<Span>> = BTreeMap::new();
+        for i in 0..6 * slices {
+            for hap in pat.query_arc(frac(i, slices), frac(i + 1, slices)) {
+                if hap.value {
+                    let whole = hap.whole.unwrap();
+                    let parts = covered.entry((whole.begin, whole.end)).or_default();
+                    parts.push((hap.part.begin, hap.part.end));
+                }
+            }
+        }
+        let mut overlapped = false;
+        for parts in covered.values_mut() {
+            parts.sort();
+            parts.dedup_by(|next, last| {
+                overlapped |= next.0 < last.1;
+                let joins = next.0 <= last.1;
+                if joins {
+                    last.1 = last.1.clone().max(next.1.clone());
+                }
+                joins
+            });
+        }
+        (covered, overlapped)
+    }
+
+    #[test]
+    fn merge_onsets_keeps_all_the_time_a_step_sounds() {
+        for source in [
+            "x*[1 0], x",
+            "x, x*[1 0]",
+            "x*[1 0 1], x*[0 1], x",
+            "[x, x, x]*[1 2 4]",
+            "x/[2 3], x/[2 3]",
+            "x*[1 2 4], x*[2 1], x",
+            "x/2, x*[1 2]/2, ~",
+        ] {
+            let (plain, _) = covered(&bool_pat(source), 1);
+            for slices in [1, 2, 3, 8] {
+                let (merged, overlapped) = covered(&bool_pat(source).merge_onsets(), slices);
+                assert!(!overlapped, "{source} in {slices}");
+                for (whole, parts) in merged {
+                    assert_eq!(parts, plain[&whole], "{source} in {slices}");
+                }
+            }
+        }
     }
 
     fn frac(n: i64, d: i64) -> Fraction {
