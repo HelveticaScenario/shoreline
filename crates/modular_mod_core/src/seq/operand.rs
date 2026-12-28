@@ -1,6 +1,6 @@
 //! The value domains of a pattern method's pattern arguments: `.struct`'s
-//! on/off steps, the numbers of `.fast`, `.slow`, `.beat` and `.glide`, and
-//! `.trans`'s offsets.
+//! on/off steps, the numbers of `.fast`, `.slow`, `.beat` and `.glide`,
+//! `.trans`'s offsets and `.shift`'s volts.
 //!
 //! An argument is any pattern a patch can build, so each of these is a
 //! [`Domain`] and the timing wrappers lower in it as they do for notes.
@@ -13,17 +13,20 @@ use modular_pattern::mini::{
 };
 
 use super::interval_value::IntervalValue;
-use super::lower::{Domain, Lowered, lower_in, lower_trans, parse_source};
-use super::seq_value::{ParsedPatternPayload, SeqPatternSource, SeqValue, TransPatternPayload};
+use super::lower::{Domain, Lowered, lower_in, lower_shift, lower_trans, parse_source};
+use super::seq_value::{
+    ParsedPatternPayload, SeqPatternSource, SeqValue, ShiftPatternPayload, TransPatternPayload,
+};
 
 /// `.struct` steps. A bare pattern's `0` is an off step. A pitched pattern (one
-/// with `.scale`, `.trans`, `.glide` or `.kit`) plays notes, whose `0` is a
-/// degree or a pitch, so each of its notes is an on step.
+/// with `.scale`, `.trans`, `.shift`, `.glide` or `.kit`) plays notes, whose `0`
+/// is a degree or a pitch, so each of its notes is an on step.
 impl Domain for bool {
     fn lower(source: SeqPatternSource) -> Lowered<Self> {
         match source {
             SeqPatternSource::Scale(_)
             | SeqPatternSource::Trans(_)
+            | SeqPatternSource::Shift(_)
             | SeqPatternSource::Glide(_)
             | SeqPatternSource::Kit(_) => {
                 let (notes, per_source) = SeqValue::lower(source)?;
@@ -42,7 +45,7 @@ impl Domain for bool {
     }
 }
 
-/// An atom of a `.fast`, `.slow`, `.beat` or `.glide` argument: a plain
+/// An atom of a `.fast`, `.slow`, `.beat`, `.glide` or `.shift` argument: a plain
 /// number, and no other value that could be read as one.
 #[derive(Clone, Copy, Debug)]
 struct Number(f64);
@@ -69,8 +72,8 @@ impl mini::FromMiniAtom for Number {
     }
 }
 
-const NUMBERS_ONLY_ERR: &str = ".fast, .slow, .beat and .glide take numbers, so notes, chords, Hz values and `x` are not \
-     allowed in their patterns";
+const NUMBERS_ONLY_ERR: &str = ".fast, .slow, .beat, .glide and .shift take numbers, so notes, chords, Hz values and `x` \
+     are not allowed in their patterns";
 
 /// The numbers of a `.fast`, `.slow`, `.beat` or `.glide` argument.
 impl Domain for Fraction {
@@ -81,6 +84,60 @@ impl Domain for Fraction {
 
     fn rest() -> Option<Self> {
         None
+    }
+}
+
+/// The volts, or rest, of a `.shift` argument.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum VoltsValue {
+    Volts(f64),
+    Rest,
+}
+
+impl From<f64> for VoltsValue {
+    fn from(volts: f64) -> Self {
+        VoltsValue::Volts(volts)
+    }
+}
+
+impl VoltsValue {
+    fn shifted(&self, by: f64) -> Self {
+        match self {
+            VoltsValue::Volts(volts) => VoltsValue::Volts(volts + by),
+            VoltsValue::Rest => VoltsValue::Rest,
+        }
+    }
+}
+
+impl mini::FromMiniAtom for VoltsValue {
+    fn from_atom(atom: &AtomValue) -> Result<Self, ConvertError> {
+        Number::from_atom(atom).map(|n| VoltsValue::Volts(n.0))
+    }
+
+    fn combine_with_head(_head_atoms: &[AtomValue], _tail: &Self) -> Result<Self, ConvertError> {
+        Err(ConvertError::ListNotSupported)
+    }
+
+    fn rest_value() -> Option<Self> {
+        Some(VoltsValue::Rest)
+    }
+
+    fn supports_rest() -> bool {
+        true
+    }
+}
+
+impl Domain for VoltsValue {
+    fn leaf(payload: ParsedPatternPayload) -> Lowered<Self> {
+        parse_source::<VoltsValue>(payload)
+    }
+
+    fn shift(payload: ShiftPatternPayload) -> Lowered<Self> {
+        lower_shift(payload, VoltsValue::shifted, VoltsValue::Rest)
+    }
+
+    fn rest() -> Option<Self> {
+        Some(VoltsValue::Rest)
     }
 }
 
@@ -237,6 +294,18 @@ mod tests {
         method("TransPattern", pattern, json!({ "rhs": rhs, "mode": "in" }))
     }
 
+    fn shift(pattern: Value, volts: Value) -> Value {
+        shift_by("in", pattern, volts)
+    }
+
+    fn shift_by(mode: &str, pattern: Value, volts: Value) -> Value {
+        method(
+            "ShiftPattern",
+            pattern,
+            json!({ "volts": volts, "mode": mode }),
+        )
+    }
+
     /// Each note of cycle `cycle` as (onset in sixteenths, semitones from C4).
     fn notes_in(cycle: i64, source: Value) -> Vec<(i64, i64)> {
         let source = serde_json::from_value(source).unwrap();
@@ -308,6 +377,7 @@ mod tests {
             scaled(mini("0 ~ 2 0")),
             fast(scaled(mini("0 ~ 2 0")), json!(1)),
             trans(melody.clone(), mini("0 7")),
+            shift(mini("0 ~ -1 0"), json!(1)),
             method("GlidePattern", melody, json!({ "length": 0.1 })),
         ];
         for rhythm in pitched {
@@ -462,6 +532,79 @@ mod tests {
 
     fn lit(texts: &[&str]) -> Vec<(String, bool)> {
         texts.iter().map(|text| (text.to_string(), true)).collect()
+    }
+
+    #[test]
+    fn shift_adds_volts_to_each_note() {
+        let melody = mini("c4 e4");
+        assert_eq!(notes(shift(melody.clone(), json!(-1))), [(0, -12), (8, -8)]);
+        assert_eq!(
+            notes(shift(melody.clone(), mini("0 0.5"))),
+            [(0, 0), (8, 10)]
+        );
+        // The volts are read where the note starts, and a rest silences it.
+        assert_eq!(notes(shift(mini("c4"), mini("1 2"))), [(0, 12)]);
+        assert_eq!(notes(shift(melody, mini("~ 1"))), [(8, 16)]);
+    }
+
+    #[test]
+    fn shift_adds_the_volts_as_written() {
+        // Finer than a `Fraction` made from a number, which holds 1/10000.
+        for volts in [json!(0.00001), mini("0.00001")] {
+            let source = serde_json::from_value(shift(mini("0"), volts)).unwrap();
+            let (pattern, _) = lower_source(source).unwrap();
+            assert_eq!(
+                pattern.query_cycle_all(0)[0].value.to_voltage(),
+                Some(0.00001)
+            );
+        }
+    }
+
+    #[test]
+    fn shift_adds_after_the_scale_on_either_side_of_it() {
+        let degrees = mini("0 2");
+        let expected = [(0, 6), (8, 10)];
+        assert_eq!(notes(shift(scaled(degrees.clone()), json!(0.5))), expected);
+        assert_eq!(notes(scaled(shift(degrees.clone(), json!(0.5)))), expected);
+        // Degrees still move by scale steps after it.
+        let moved = trans(shift(scaled(degrees), json!(0.5)), mini("1"));
+        assert_eq!(notes(moved), [(0, 8), (8, 11)]);
+    }
+
+    #[test]
+    fn shift_lines_up_by_its_mode() {
+        let volts = mini("0 1");
+        let shifted = |mode| notes(shift_by(mode, mini("c4 e4"), volts.clone()));
+        assert_eq!(shifted("squeeze"), [(0, 0), (4, 12), (8, 4), (12, 16)]);
+        assert_eq!(
+            notes(shift_by("out", mini("c4"), volts.clone())),
+            [(0, 0), (8, 12)]
+        );
+    }
+
+    #[test]
+    fn shifts_add_up_and_volts_can_be_shifted() {
+        let twice = shift(shift(mini("c4"), json!(1)), mini("0.5"));
+        assert_eq!(notes(twice), [(0, 18)]);
+        let volts = shift(mini("0 1"), json!(1));
+        assert_eq!(notes(shift(mini("c4 c4"), volts)), [(0, 12), (8, 24)]);
+    }
+
+    #[test]
+    fn shift_takes_only_numbers() {
+        for notes in ["c4", "440hz", "x", "c4:M7"] {
+            let err = lower_err(shift(mini("c4"), mini(notes)));
+            assert!(err.contains("take numbers"), "{notes}: {err}");
+        }
+        let err = lower_err(shift(mini("c4"), scaled(mini("0"))));
+        assert!(err.contains("takes a pattern of numbers"), "{err}");
+    }
+
+    #[test]
+    fn a_shifts_volts_follow_the_patterns_sources() {
+        let source = shift(fast(mini("c4"), mini("1")), fast(mini("0 1"), mini("2")));
+        assert_eq!(sources(source), lit(&["c4", "1", "0 1", "2"]));
+        assert_eq!(sources(shift(mini("c4"), json!(1))), lit(&["c4"]));
     }
 
     #[test]

@@ -98,6 +98,18 @@ describe('argument spans', () => {
         ]);
     });
 
+    test('a .shift link, with or without a mode, names its argument', () => {
+        expect(
+            entries(
+                "const p = $`c`\np.shift('0 2')\np.shift.out(-1)\nother.shift('0')",
+            ),
+        ).toEqual([
+            '11 pattern source=`c`',
+            "17 pattern volts='0 2'",
+            '38 pattern volts=-1',
+        ]);
+    });
+
     test('a .trans link, with or without a mode, names its argument', () => {
         expect(
             entries(
