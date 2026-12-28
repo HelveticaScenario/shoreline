@@ -187,7 +187,10 @@ in, which nobody else has edited since and no update has played in
   is, so moving one is nobody's edit: `reordering.ts` moves it in what plays too,
   and undoing that puts what plays back in the order it was in.
   What someone else changed in it or added stays theirs, and so does an option
-  that they wrote where others come back by an undo. It is an edit in a list, though
+  that they wrote where others come back by an undo. A value that several edits
+  changed is divided into those (`sharing.ts`): each that others made and that is
+  in it whole stays with whoever made it, and whoever moved the option holds the
+  rest. It is an edit in a list, though
   only of the entry that moves (`diffSlot` in `src/lang/facets/slotDiff.ts`), in an
   object that is no call's options, such as an EQ band or a groove, and in a call
   of the patch's own function. So it is between two options whose code could tell

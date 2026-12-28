@@ -20,6 +20,7 @@ import { commasFor } from './commas';
 import { withMoves } from './moving';
 import { type Place, placesOf } from './places';
 import { settle } from './settle';
+import { sharedAmong } from './sharing';
 
 type Options = ReturnType<typeof optionsAround>[number];
 type Property = NonNullable<
@@ -180,12 +181,12 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     if ([...news.keys()].some((name) => !olds.has(name))) {
         return other;
     }
-    // Who gave an entry the value that it was moved with.
+    const others = [...before.taken, ...before.changes].filter(
+        (change) => change.owner !== author && isIn(change),
+    );
+    // Who else gave an entry all of the value that it was moved with.
     const holderOf = (name: string, value: string) =>
-        [...before.taken, ...before.changes].findLast((change) => {
-            if (change.owner === author || !isIn(change)) {
-                return false;
-            }
+        others.findLast((change) => {
             const alone = { ...state, changes: [change] };
             const theirs = commit(alone, () => true).playing;
             const options = optionsIn(theirs);
@@ -194,6 +195,27 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
         })?.owner ??
         ownerIn(made, optionsIn, name, (each) => each.value, value) ??
         author;
+    // The changes that the value of an entry was moved with, from where it starts.
+    const heldIn = (
+        name: string,
+        { end, start }: SourceSpan,
+        [text, given]: readonly [text: string, given: string],
+    ): readonly Change[] => {
+        const inValue = others
+            .filter(({ from, to }) => start <= from && to <= end)
+            .map((change) => ({
+                ...change,
+                from: change.from - start,
+                to: change.to - start,
+            }));
+        const shared = sharedAmong({ given, text }, inValue, author);
+        const holder = shared.some(({ owner }) => owner === author)
+            ? holderOf(name, given)
+            : author;
+        return holder === author
+            ? shared
+            : [{ from: 0, owner: holder, text: given, to: text.length }];
+    };
     const last = optionsIn(textOf(before), made.seen.start);
     const lasts = last && entriesByName(last);
     // They took it out, now or before, and it is there.
@@ -210,15 +232,20 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     if (!isPutBack && [...news.keys()].every((name, i) => name === left[i])) {
         return other;
     }
-    // Each plays as it did, and what it was changed to is held by who did that.
+    // Each plays as it did, and what it was changed to is held by who did that. From
+    // last to first, so what is changed right after a stretch stays after it.
     let held = moved;
     for (const [name, { value }] of [...news].toReversed()) {
-        const text = codeAt(playing, olds.get(name)!.value);
+        const old = olds.get(name)!.value;
+        const text = codeAt(playing, old);
         const given = codeAt(moved.playing, value);
-        if (text !== given) {
-            const { end, start } = value;
-            const holder = holderOf(name, given);
-            held = rebase(held, [start, end], text, holder, isNone);
+        for (const { change, end, start } of placesOf(
+            text === given ? [] : heldIn(name, old, [text, given]),
+        ).toReversed()) {
+            const { from, owner, to } = change;
+            const stretch = [value.start + start, value.start + end] as const;
+            const code = text.slice(from, to);
+            held = rebase(held, stretch, code, owner, () => true);
         }
     }
     const next = withGone(held, [was, playing], author, optionsIn);

@@ -4,7 +4,7 @@ import schemasJson from '../../../../crates/modular/schemas.json';
 import { createSessionSim, type SessionSim } from './sessionSim';
 
 /** Code replaced where it is between two `|`, as `by`. */
-type Edit = readonly [who: 'bob' | 'fred', at: string, by: string];
+type Edit = readonly [who: 'bob' | 'fred' | 'host', at: string, by: string];
 
 interface Case {
     readonly what: string;
@@ -340,6 +340,141 @@ describe.each([
         const plays = (who: string) => track(sim.preview(who).source);
         expect(plays('bob')).toBe(bare(before));
         expect(plays('fred')).toBe(track(sim.docText()));
+    });
+});
+
+describe('a value with several edits in it, moved by fred', () => {
+    const CHAIN = "$sine('c').lpf(2).hpf(3)";
+    const OPTIONS = "$sine('c', { fm: 2, sync: 3 })";
+    const lpf: Edit = ['bob', 'lpf(|2|', '7'];
+    const hpf: Edit = ['bob', 'hpf(|3|', '8'];
+    const fm: Edit = ['bob', 'fm: |2|', '7'];
+    const sync: Edit = ['bob', 'sync: |3|', '8'];
+    const by = (who: 'fred' | 'host', [, at, text]: Edit): Edit => [
+        who,
+        at,
+        text,
+    ];
+
+    /** What each update has as `pw`, where that is not what plays. */
+    type Plays = Partial<Record<'bob' | 'fred' | 'host', string>>;
+
+    it.each<[what: string, was: string, edits: readonly Edit[], plays: Plays]>([
+        [
+            'two of one performer in a chain',
+            CHAIN,
+            [lpf, hpf],
+            { bob: "$sine('c').lpf(7).hpf(8)" },
+        ],
+        [
+            'two of one performer in options',
+            OPTIONS,
+            [fm, sync],
+            { bob: "$sine('c', { fm: 7, sync: 8 })" },
+        ],
+        [
+            'one each of two others in a chain',
+            CHAIN,
+            [lpf, by('host', hpf)],
+            {
+                bob: "$sine('c').lpf(7).hpf(3)",
+                host: "$sine('c').lpf(2).hpf(8)",
+            },
+        ],
+        [
+            'one each of two others in options',
+            OPTIONS,
+            [by('host', fm), sync],
+            {
+                bob: "$sine('c', { fm: 2, sync: 8 })",
+                host: "$sine('c', { fm: 7, sync: 3 })",
+            },
+        ],
+        [
+            "one of someone else's before his own in a chain",
+            CHAIN,
+            [lpf, by('fred', hpf)],
+            {
+                bob: "$sine('c').lpf(7).hpf(3)",
+                fred: "$sine('c').lpf(2).hpf(8)",
+            },
+        ],
+        [
+            "one of someone else's after his own in options",
+            OPTIONS,
+            [by('fred', fm), sync],
+            {
+                bob: "$sine('c', { fm: 2, sync: 8 })",
+                fred: "$sine('c', { fm: 7, sync: 3 })",
+            },
+        ],
+        [
+            'one of each performer',
+            "$sine('c').lpf(2).hpf(3).amp(4)",
+            [lpf, by('host', hpf), ['fred', 'amp(|4|', '9']],
+            {
+                bob: "$sine('c').lpf(7).hpf(3).amp(4)",
+                fred: "$sine('c').lpf(2).hpf(3).amp(9)",
+                host: "$sine('c').lpf(2).hpf(8).amp(4)",
+            },
+        ],
+        [
+            'one that he wrote over beside one that he did not',
+            CHAIN,
+            [lpf, hpf, ['fred', 'hpf(|8|', '9']],
+            {
+                bob: "$sine('c').lpf(7).hpf(3)",
+                fred: "$sine('c').lpf(2).hpf(9)",
+            },
+        ],
+        [
+            'a module added beside a number of someone else',
+            CHAIN,
+            [['bob', 'lpf(2)||', '.amp(5)'], by('host', hpf)],
+            {
+                bob: "$sine('c').lpf(2).amp(5).hpf(3)",
+                host: "$sine('c').lpf(2).hpf(8)",
+            },
+        ],
+        [
+            'a module deleted beside a number of his own',
+            CHAIN,
+            [['bob', '|.lpf(2)|', ''], by('fred', hpf)],
+            {
+                bob: "$sine('c').hpf(3)",
+                fred: "$sine('c').lpf(2).hpf(8)",
+            },
+        ],
+        [
+            'numbers that became the ones after them',
+            '$mix([1, 2, 3, 4])',
+            [
+                ['bob', '|4|]', '5'],
+                ['bob', '|3|, 5', '4'],
+                ['bob', '|2|, 4', '3'],
+                ['bob', '|1|, 3', '2'],
+            ],
+            { bob: '$mix([2, 3, 4, 5])' },
+        ],
+    ])('leaves %s whose they are', async (_, was, edits, plays) => {
+        const start = `x: $saw('c', { gate: 1, pw: ${was} })`;
+        await edited(start, edits, false);
+        const is = /pw: (.*) \}\)$/.exec(shown())![1];
+        write('fred', `|, pw: ${is}|`, '', false);
+        write('fred', '||gate', `pw: ${is}, `, false);
+        const played = `x: $saw('c', { pw: ${was}, gate: 1 })`;
+        for (const who of ['bob', 'fred', 'host'] as const) {
+            const { needs, source } = sim.preview(who);
+            expect(track(source), who).toBe(
+                bare(played.replace(was, plays[who] ?? was)),
+            );
+            expect(needs, who).toEqual([]);
+        }
+        for (const who of ['fred', 'bob', 'host']) {
+            await sim.run(who);
+        }
+        expect(track(sim.committedSource())).toBe(track(sim.docText()));
+        expect(sim.claimOwners()).toEqual({});
     });
 });
 

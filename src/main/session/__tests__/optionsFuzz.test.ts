@@ -10,13 +10,19 @@ type Peer = (typeof PEERS)[number];
 const KEYS = ['fm', 'fmMode', 'gate', 'phase', 'pw', 'shape', 'sync'];
 
 /** What an option can be, around the one number in it. */
-const FORMS = [
+const SINGLE = [
     '#',
     '#',
     ...['fm', 'sync', 'freq'].flatMap((name) => [
         `$sine('c', { ${name}: # })`,
         `{ ${name}: # }`,
     ]),
+];
+/** What an option can be, around numbers that are each their own once it plays. */
+const SEVERAL = [
+    "$sine('c').lpf(#).hpf(#)",
+    "$sine('c', { fm: #, sync: # })",
+    '[#, #]',
 ];
 
 const NUM_RUNS = Number(process.env.SHORELINE_FUZZ_RUNS ?? 150);
@@ -27,7 +33,8 @@ const PATH = process.env.SHORELINE_FUZZ_PATH;
 interface Entry {
     played: string | null;
     live: string | null;
-    holder: Peer | null;
+    /** Who holds each number in it, all the same unless it is `isDivided`. */
+    holders: readonly (Peer | null)[];
     /** Who took out the one that plays, if they wrote another in its place. */
     goneBy?: Peer | null;
 }
@@ -39,9 +46,35 @@ interface Step {
     readonly is: ReadonlyMap<string, Entry>;
 }
 
+const numbersIn = (value: string | null) => value?.match(/\d+/g) ?? [];
+const formOf = (value: string) => value.replace(/\d+/g, '#');
+
+/** `form` with a number at each `#`. */
+const filled = (form: string, numberAt: (i: number) => string) => {
+    let i = 0;
+    return form.replace(/#/g, () => numberAt(i++));
+};
+
+/** Whether each number in an entry is held on its own. */
+const isDivided = ({ live, played }: Pick<Entry, 'live' | 'played'>) =>
+    live !== null && played !== null && formOf(live) === formOf(played);
+
+/** What an entry reads as with only what `isOwn` has the holder of. */
+function readWith(
+    { holders, live, played }: Entry,
+    isOwn: (holder: Peer | null) => boolean,
+): string | null {
+    if (live === null || !isDivided({ live, played })) {
+        return isOwn(holders[0]) ? live : played;
+    }
+    const [news, olds] = [numbersIn(live), numbersIn(played)];
+    return filled(formOf(live), (i) => (isOwn(holders[i]) ? news : olds)[i]);
+}
+
 const pick = fc.nat({ max: 11 });
 const anyEdit = fc.record({
-    form: fc.constantFrom(...FORMS),
+    form: fc.constantFrom(...SINGLE, ...SEVERAL),
+    formAgain: fc.constantFrom(...SINGLE),
     isTyped: fc.boolean(),
     kind: fc.constantFrom(
         'add',
@@ -97,8 +130,8 @@ class Options {
     constructor(private readonly sim: SessionSim) {
         this.playing = sim.docText();
         for (const [name, value] of Object.entries(optionsIn(sim.docText()))) {
-            const entry = { holder: null, live: value, played: value };
-            this.entries.set(name, entry);
+            const holders = numbersIn(value).map(() => null);
+            this.entries.set(name, { holders, live: value, played: value });
         }
     }
 
@@ -121,10 +154,15 @@ class Options {
             const { value } = this.placesOf(name);
             const number = String(++this.values);
             const was = this.sim.docText().slice(value.start, value.end);
-            const { 0: old, index } = /\d+/.exec(was)!;
+            const numbers = [...was.matchAll(/\d+/g)];
+            const k = edit.place % numbers.length;
+            const { 0: old, index } = numbers[k];
             const from = value.start + index;
             this.write(edit, from, from + old.length, number);
-            this.set(peer, name, was.replace(old, number));
+            const is = filled(formOf(was), (i) =>
+                i === k ? number : numbers[i][0],
+            );
+            this.set(peer, name, is, k);
         } else if (kind === 'delete') {
             this.cut(edit, name);
             this.set(peer, name, null);
@@ -137,14 +175,19 @@ class Options {
     private add(edit: Edit, names: readonly string[]): void {
         // One that someone else took out needs that done first.
         const name = KEYS.find((each) => {
-            const { holder, live } = this.entries.get(each) ?? {};
-            return !live && (!holder || holder === edit.peer);
+            const { holders, live } = this.entries.get(each) ?? {};
+            return !live && (!holders?.[0] || holders[0] === edit.peer);
         });
         if (!name) {
             return;
         }
         const text = this.sim.docText();
-        const value = edit.form.replace('#', String(++this.values));
+        // What several numbers are in is only in place of the same.
+        const played = this.entries.get(name)?.played ?? null;
+        const again =
+            numbersIn(played).length > 1 ? formOf(played!) : edit.formAgain;
+        const form = played === null ? edit.form : again;
+        const value = filled(form, () => String(++this.values));
         const entry = `${name}: ${value}`;
         const open = text.indexOf('{');
         if (open === -1) {
@@ -175,9 +218,9 @@ class Options {
         );
         const near = order.at(order.indexOf(name) + (isBefore(edit) ? 1 : -1));
         const others = names.filter((each) => {
-            const { holder, played } = this.entries.get(each)!;
+            const { holders, played } = this.entries.get(each)!;
             // What goes on from a new entry of theirs is part of that.
-            const isOwn = played === null && holder === peer;
+            const isOwn = played === null && holders[0] === peer;
             return each !== name && each !== near && !isOwn;
         });
         if (others.length > 0) {
@@ -230,18 +273,29 @@ class Options {
         }
     }
 
-    private set(peer: Peer, name: string, live: string | null): void {
+    /** Takes note that `peer` wrote an entry as `live`, or only number `k` of it. */
+    private set(
+        peer: Peer,
+        name: string,
+        live: string | null,
+        k?: number,
+    ): void {
         const was = this.entries.get(name) ?? {
-            holder: null,
+            holders: [null],
             live: null,
             played: null,
         };
-        const isNew = was.live === null && was.played !== null;
+        const { played } = was;
+        const isNew = was.live === null && played !== null;
+        const isPart = k !== undefined && isDivided({ live, played });
+        const holder = live === played ? null : peer;
         const is = {
-            goneBy: isNew ? was.holder : was.goneBy,
-            holder: live === was.played ? null : peer,
+            goneBy: isNew ? was.holders[0] : was.goneBy,
+            holders: isPart
+                ? was.holders.with(k, peer)
+                : (live === null ? [null] : numbersIn(live)).map(() => holder),
             live,
-            played: was.played,
+            played,
         };
         this.entries.set(name, is);
         this.steps.push({
@@ -270,17 +324,21 @@ class Options {
             .some(({ is }) =>
                 [...is.values()].some(({ live }) => live === null),
             );
-        const holds = (name: string, value: string | null) =>
-            optionsIn(this.sim.preview(peer).source!)[name] === value;
+        const { source } = this.sim.preview(peer);
+        const held = optionsIn(source!);
         // Someone else's value is there anew, so they cannot undo to before it.
         step.was.forEach((was, name) => {
-            const isKept = was.holder && isBesideGone && holds(name, was.live);
-            this.entries.set(
-                name,
-                was.holder === peer
-                    ? was
-                    : { ...was, holder: isKept ? peer : was.holder },
+            const isKept = (i: number) =>
+                isBesideGone &&
+                (isDivided(was)
+                    ? numbersIn(held[name] ?? null)[i] ===
+                      numbersIn(was.live)[i]
+                    : held[name] === was.live);
+            const isOwn = was.holders.every((holder) => holder === peer);
+            const holders = was.holders.map((holder, i) =>
+                holder && isKept(i) ? peer : holder,
             );
+            this.entries.set(name, isOwn ? was : { ...was, holders });
         });
     }
 
@@ -288,11 +346,14 @@ class Options {
         this.playing = this.sim.preview(peer).source!;
         await this.sim.run(peer);
         this.entries.forEach((entry, name) => {
-            if (entry.holder === peer) {
+            const { holders, live } = entry;
+            if (holders.includes(peer)) {
                 this.entries.set(name, {
-                    holder: null,
-                    live: entry.live,
-                    played: entry.live,
+                    holders: holders.map((holder) =>
+                        holder === peer ? null : holder,
+                    ),
+                    live,
+                    played: readWith(entry, (holder) => holder === peer),
                 });
             }
         });
@@ -301,10 +362,10 @@ class Options {
 
     /** Each performer's update has what plays with their own entries, and no others'. */
     check(): void {
-        const expected = (isOwn: (entry: Entry) => boolean) =>
+        const expected = (isOwn: (holder: Peer | null) => boolean) =>
             Object.fromEntries(
                 [...this.entries].flatMap(([name, entry]) => {
-                    const value = isOwn(entry) ? entry.live : entry.played;
+                    const value = readWith(entry, isOwn);
                     return value === null ? [] : [[name, value]];
                 }),
             );
@@ -318,7 +379,7 @@ class Options {
                 problems: [],
             });
             expect(optionsIn(source!), `${peer}'s update`).toEqual(
-                expected(({ holder }) => holder === peer),
+                expected((holder) => holder === peer),
             );
         }
     }
@@ -332,6 +393,10 @@ it.each([
     [
         'nested',
         "x: $saw('c2', { gate: { sync: 1 }, pw: $sine('c', { fm: 2 }) })\ny: $noise()\n",
+    ],
+    [
+        'divided',
+        "x: $saw('c2', { gate: $sine('c', { fm: 1, sync: 2 }), phase: [3, 4], pw: $sine('c').lpf(5).hpf(6) })\ny: $noise()\n",
     ],
 ])(
     'options that several performers write at once, in %s ones, are each their own',
