@@ -17,6 +17,8 @@ export const LOGGED = 500;
 export interface Reversed {
     /** The state that the edit was made to. */
     readonly before: State;
+    /** Where that had what the edit replaced. */
+    readonly start: number;
     /** Who had written all the code that is there once it was made, if one did. */
     readonly leftTo: string | null;
     /** Whether all the code that it replaced was its author's own. */
@@ -55,6 +57,7 @@ export function reversedIn(
                         end: one.start + one.text.length,
                         start: one.start,
                     }),
+                    start: one.start,
                     wasOwn: ownerOf(before, one) === made.author,
                 };
             }

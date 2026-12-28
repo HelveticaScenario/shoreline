@@ -373,7 +373,8 @@ order, with who wrote it and who took it out (`UndoneChar`), and answers in six
 steps:
 
 1. **What was only put back is as if nobody touched it** (`edits/retold.ts`):
-   what others took out and wrote again, and what the step moved, which stays
+   what others took out and wrote again, whether the step wrote all of that or
+   only part, and what the step moved, which stays
    where it is if others have changed it there. A call has its options once, so
    ones that come back beside new ones go in the same braces, with what others
    gave a value anew left as they have it (`edits/doubledBraces.ts`). A value that

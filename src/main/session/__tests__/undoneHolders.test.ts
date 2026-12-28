@@ -1,7 +1,14 @@
 /** Whose code is after an undo: whoever had it when the edit that is undone was made. */
 
 import { check } from './heldCases';
-import { ANN_UNDOES, BEN_UNDOES, type Edit, endEach } from './undoneSteps';
+import {
+    ANN_UNDOES,
+    BEN_REDOES,
+    BEN_UNDOES,
+    type Edit,
+    endEach,
+    type Undo,
+} from './undoneSteps';
 
 endEach();
 
@@ -129,5 +136,131 @@ check('someone’s value in code that is put back beside it', [
             ben: "x: $saw('c', { fm: 4 })",
             holds: { 'track:x::saw.fm': 'ben' },
         },
+    ],
+]);
+
+const MIX = "x: $mix([$saw('c'), $sine('e', { pw: 1 })])\n";
+const TWO = "x: $saw('c')\ny: $noise().amp(3)\n";
+
+check('all that others had in code that someone deleted and brings back', [
+    [
+        'is theirs beside what someone added where it was',
+        MIX,
+        [
+            ['ann', "'|e|'", 'g'],
+            ['ann', 'pw: |1|', '7'],
+            ['ben', "|, $sine('g', { pw: 7 })|", ''],
+            ['host', "$saw('c')||", ', $noise()'],
+            BEN_UNDOES,
+        ],
+        {
+            ann: "x: $mix([$saw('c'), $sine('g', { pw: 7 })])",
+            ben: MIX,
+            holds: {
+                'track:x::mix.inputs.1': 'host',
+                'track:x::mix.inputs.2/sine.freq': 'ann',
+                'track:x::mix.inputs.2/sine.pw': 'ann',
+            },
+            text: "x: $mix([$saw('c'), $noise(), $sine('g', { pw: 7 })])",
+        },
+    ],
+    [
+        'is theirs in a track that is past one someone added',
+        TWO,
+        [
+            ['ann', 'amp(|3|)', '11'],
+            ['ben', '|y: $noise().amp(11)\n|', ''],
+            ['host', "$saw('c')\n||", "d: $sine('e')\n"],
+            BEN_UNDOES,
+        ],
+        {
+            ann: "x: $saw('c')\ny: $noise().amp(11)",
+            ben: TWO,
+            holds: { 'track:d': 'host', 'track:y::amp.factor': 'ann' },
+        },
+    ],
+    [
+        'is theirs beside a method of the one who deleted it',
+        "x: $saw('c').lpf(1)\ny: $noise().amp(3)\n",
+        [
+            ['ann', 'lpf(|1|)', '12'],
+            ['host', "$saw('c')||", '.hpf(5)'],
+            ['host', "|x: $saw('c').hpf(5).lpf(12)\n|", ''],
+            ['ann', 'amp(|3|)', '4'],
+            ['host', 'undo'],
+        ],
+        {
+            ann: "x: $saw('c').lpf(12)\ny: $noise().amp(4)",
+            ben: "x: $saw('c').lpf(1)\ny: $noise().amp(3)",
+            holds: {
+                'track:x::hpf': 'host',
+                'track:x::lpf.cutoff': 'ann',
+                'track:y::amp.factor': 'ann',
+            },
+        },
+    ],
+]);
+
+const GATE = "x: $saw('c', { gate: 1 })\n";
+const PW_BESIDE: readonly (Edit | Undo)[] = [
+    ['ben', 'gate: |1|', '5'],
+    ['ben', 'gate: 5||', ', pw: 6'],
+    ['host', '|gate: 5, |', ''],
+    ['host', 'undo'],
+    BEN_UNDOES,
+];
+
+check('an option that someone else deleted and brought back', [
+    [
+        'is as it was for whoever undoes the one after it',
+        GATE,
+        PW_BESIDE,
+        {
+            ann: GATE,
+            ben: "x: $saw('c', { gate: 5 })\n",
+            holds: { 'track:x::saw.gate': 'ben' },
+            text: "x: $saw('c', { gate: 5 })\n",
+        },
+    ],
+    [
+        'is what it was before whoever wrote it did, once they undo both',
+        GATE,
+        [...PW_BESIDE, BEN_UNDOES],
+        { ann: GATE, ben: GATE, holds: {}, text: GATE },
+    ],
+    [
+        'is there with the one after it once that is redone',
+        GATE,
+        [...PW_BESIDE, BEN_REDOES],
+        {
+            ann: GATE,
+            ben: "x: $saw('c', { gate: 5, pw: 6 })\n",
+            text: "x: $saw('c', { gate: 5, pw: 6 })\n",
+        },
+    ],
+]);
+
+const TWO_LINES = "x: $saw('c')\ny: $noise()\n";
+const BEN_DELETES: Edit = ['ben', '|y: $noise()\n|', ''];
+const ANN_DELETES: Edit = ['ann', "|x: $saw('c')\n|", ''];
+const HOLDS_X = {
+    ann: 'y: $noise()\n',
+    ben: TWO_LINES,
+    holds: { 'track:x::delete': 'ann' },
+    text: 'y: $noise()\n',
+};
+
+check('a track that someone deletes, as someone else does the only other one', [
+    [
+        'is still theirs once the other one is undone',
+        TWO_LINES,
+        [BEN_DELETES, ANN_DELETES, BEN_UNDOES],
+        HOLDS_X,
+    ],
+    [
+        'is still theirs where they deleted it first',
+        TWO_LINES,
+        [ANN_DELETES, BEN_DELETES, BEN_UNDOES],
+        HOLDS_X,
     ],
 ]);

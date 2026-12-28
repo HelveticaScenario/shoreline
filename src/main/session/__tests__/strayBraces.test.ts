@@ -1,7 +1,7 @@
-/** Braces of one performer around options of another, where only one of the two is there. */
+/** Braces and commas of one performer beside options of another, where one is missing or stray. */
 
 import { check } from './heldCases';
-import { type Edit, endEach } from './undoneSteps';
+import { ANN_UNDOES, type Edit, endEach } from './undoneSteps';
 
 endEach();
 
@@ -53,6 +53,108 @@ check('one brace deleted around options of someone else', [
             ['ann', '// two\n|}|', ''],
         ],
         { ann: null, ben: "x: $saw('c', { pw: 2, // two\n})" },
+    ],
+]);
+
+const BENS: Edit = ['ben', "'c'||", ', { gate: 1 }'];
+const ONLY_BENS = {
+    ann: null,
+    annNeeds: [],
+    ben: "x: $saw('c', { gate: 1 })",
+};
+
+check('one brace deleted of those that someone else typed', [
+    [
+        'leaves their update as it was, where it is the last one',
+        "x: $saw('c')",
+        [BENS, ['ann', 'gate: 1| }|', '']],
+        ONLY_BENS,
+    ],
+    [
+        'leaves their update as it was, where it is the first one',
+        "x: $saw('c')",
+        [BENS, ['ann', '|{ |gate', '']],
+        ONLY_BENS,
+    ],
+    [
+        'leaves both as they were once that is undone',
+        "x: $saw('c')",
+        [BENS, ['ann', 'gate: 1| }|', ''], ANN_UNDOES],
+        {
+            ann: "x: $saw('c')",
+            ben: "x: $saw('c', { gate: 1 })",
+            holds: { 'track:x::saw.gate': 'ben' },
+        },
+    ],
+    [
+        'leaves both as they were once it is typed again',
+        "x: $saw('c')",
+        [BENS, ['ann', 'gate: 1| }|', ''], ['ann', 'gate: 1||', ' }']],
+        {
+            ann: "x: $saw('c')",
+            ben: "x: $saw('c', { gate: 1 })",
+            holds: { 'track:x::saw.gate': 'ben' },
+        },
+    ],
+]);
+
+check('the comma before options of two performers', [
+    [
+        'is only in the update of whoever deleted it',
+        "x: $saw('c')",
+        [...TWO, ['ann', "'c'|,| {", '']],
+        { ann: null, annNeeds: [], ben: "x: $saw('c', { pw: 2 })" },
+    ],
+    [
+        'is only in the update of whoever doubled it',
+        "x: $saw('c')",
+        [...TWO, ['ann', "'c',|| {", ',']],
+        { ann: null, annNeeds: [], ben: "x: $saw('c', { pw: 2 })" },
+    ],
+    [
+        'leaves whoever typed the braces theirs where someone else deleted it',
+        "x: $saw('c')",
+        [...TWO, ['ben', "'c'|,| {", '']],
+        { ann: "x: $saw('c', { gate: 1 })", ben: null },
+    ],
+    [
+        'leaves both as they were once it is typed again',
+        "x: $saw('c')",
+        [...TWO, ['ann', "'c'|,| {", ''], ['ann', "'c'||", ',']],
+        {
+            ann: "x: $saw('c', { gate: 1 })",
+            ben: "x: $saw('c', { pw: 2 })",
+            holds: { 'track:x::saw.gate': 'ann', 'track:x::saw.pw': 'ben' },
+        },
+    ],
+]);
+
+check('a stray comma that plays', [
+    ...['gate: 1||', 'gate: 1,||'].map(
+        (at) =>
+            [
+                `leaves the option after it one that can play, typed at ${at}`,
+                "x: $saw('c', { gate: 1 })",
+                [
+                    ['ben', 'gate: 1||', ', pw: 2'],
+                    ['ann', at, ','],
+                    ['ann', 'plays'],
+                ],
+                {
+                    ann: "x: $saw('c', { gate: 1, })",
+                    ben: "x: $saw('c', { gate: 1, pw: 2 })",
+                },
+            ] as const,
+    ),
+    [
+        'is in the update of whoever typed it beside code that plays',
+        "x: $saw('c', { gate: 1, pw: 2 })",
+        [['ann', 'gate: 1,||', ',']],
+        {
+            ann: null,
+            annNeeds: [],
+            ben: "x: $saw('c', { gate: 1, pw: 2 })",
+        },
     ],
 ]);
 

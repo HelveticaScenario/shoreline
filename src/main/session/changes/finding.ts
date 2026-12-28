@@ -150,7 +150,11 @@ export function finderIn(
                     (isSameOption(was, item) &&
                         isIn(was.within, item.within))) &&
                 isMoved &&
-                isIn(statementOf(was), statementOf(item)) &&
+                (isIn(statementOf(was), statementOf(item)) ||
+                    (isOption(was) &&
+                        codes.includes(is) &&
+                        isRemoved &&
+                        isAddition(made))) &&
                 isFree(item)
             );
         };

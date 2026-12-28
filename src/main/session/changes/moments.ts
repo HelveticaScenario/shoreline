@@ -31,12 +31,14 @@ import {
 } from './goingOn';
 import type { Tracked } from './items';
 import { mergedIn } from './merging';
+import { withLoneBraces } from './loneBraces';
 import { withOriginals } from './originals';
 import { lineMove } from './movedLines';
 import { playAs, withMoves } from './moving';
 import { compose } from './needs';
 import { stillGone, wholeOptions } from './optionMoves';
 import { remembered } from './recalling';
+import { restored } from './restoring';
 import { type Logged, LOGGED, reversedIn } from './reversing';
 import { settleBeside } from './settle';
 import { controlEditIn, isLayoutIn } from './controlEditing';
@@ -408,7 +410,8 @@ export class Timeline {
                       rest: [canGoOn(made) ? onlyNew(made) : made],
                       state: before,
                   };
-        const state = remembered(rest.reduceRight(this.edited, laidOut));
+        const left = rest.reduceRight(this.edited, laidOut);
+        const state = remembered(restored(left, made));
         const isPlaying = state.playing === before.playing;
         return {
             state,
@@ -427,7 +430,9 @@ export class Timeline {
             made.author,
             resolver,
         );
-        const left = canGoOn(made) ? untouched(clear, told, made) : told;
+        const left = canGoOn(made)
+            ? withLoneBraces(clear, untouched(clear, told, made), made)
+            : told;
         // Code of their own that someone deleted and has back was no one else's.
         return made.kind === 'undo' && !written.reversed?.wasOwn
             ? putBack(clear, left, made)
