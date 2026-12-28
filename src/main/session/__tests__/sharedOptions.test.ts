@@ -343,7 +343,26 @@ describe.each([
     });
 });
 
-describe('a value with several edits in it, moved by fred', () => {
+describe.each<[how: string, move: (pw: string) => readonly Edit[]]>([
+    [
+        'cuts and pastes',
+        (pw) => [
+            ['fred', `|, ${pw}|`, ''],
+            ['fred', '||gate', `${pw}, `],
+        ],
+    ],
+    [
+        'pastes and then deletes',
+        (pw) => [
+            ['fred', '||gate', `${pw}, `],
+            ['fred', `gate: 1|, ${pw}|`, ''],
+        ],
+    ],
+    [
+        'writes before the other at once',
+        (pw) => [['fred', `|gate: 1, ${pw}|`, `${pw}, gate: 1`]],
+    ],
+])('a value with edits in it, which fred %s', (_how, move) => {
     const CHAIN = "$sine('c').lpf(2).hpf(3)";
     const OPTIONS = "$sine('c', { fm: 2, sync: 3 })";
     const lpf: Edit = ['bob', 'lpf(|2|', '7'];
@@ -446,6 +465,60 @@ describe('a value with several edits in it, moved by fred', () => {
             },
         ],
         [
+            'a module deleted at its end',
+            CHAIN,
+            [['bob', '|.hpf(3)|', '']],
+            { bob: "$sine('c').lpf(2)" },
+        ],
+        [
+            'code deleted at its end that is no module',
+            "$sine('c').lpf(2) + 3",
+            [['bob', '| + 3|', '']],
+            { bob: "$sine('c').lpf(2)" },
+        ],
+        [
+            "a module deleted at its end after a number of fred's own",
+            CHAIN,
+            [['bob', '|.hpf(3)|', ''], by('fred', lpf)],
+            {
+                bob: "$sine('c').lpf(2)",
+                fred: "$sine('c').lpf(7).hpf(3)",
+            },
+        ],
+        [
+            'a module deleted at its end where fred added one',
+            CHAIN,
+            [
+                ['bob', '|.hpf(3)|', ''],
+                ['fred', 'lpf(2)||', '.amp(5)'],
+            ],
+            {
+                bob: "$sine('c').lpf(2)",
+                fred: "$sine('c').lpf(2).hpf(3).amp(5)",
+            },
+        ],
+        [
+            'a module deleted at its end after a number of someone else',
+            CHAIN,
+            [['bob', '|.hpf(3)|', ''], by('host', lpf)],
+            {
+                bob: "$sine('c').lpf(2)",
+                host: "$sine('c').lpf(7).hpf(3)",
+            },
+        ],
+        [
+            'modules that two others deleted at its end',
+            "$sine('c').lpf(2).hpf(3).amp(4)",
+            [
+                ['host', '|.amp(4)|', ''],
+                ['bob', '|.hpf(3)|', ''],
+            ],
+            {
+                bob: "$sine('c').lpf(2).amp(4)",
+                host: "$sine('c').lpf(2).hpf(3)",
+            },
+        ],
+        [
             'numbers that became the ones after them',
             '$mix([1, 2, 3, 4])',
             [
@@ -460,8 +533,9 @@ describe('a value with several edits in it, moved by fred', () => {
         const start = `x: $saw('c', { gate: 1, pw: ${was} })`;
         await edited(start, edits, false);
         const is = /pw: (.*) \}\)$/.exec(shown())![1];
-        write('fred', `|, pw: ${is}|`, '', false);
-        write('fred', '||gate', `pw: ${is}, `, false);
+        for (const [who, at, text] of move(`pw: ${is}`)) {
+            write(who, at, text, false);
+        }
         const played = `x: $saw('c', { pw: ${was}, gate: 1 })`;
         for (const who of ['bob', 'fred', 'host'] as const) {
             const { needs, source } = sim.preview(who);
@@ -493,6 +567,22 @@ it('a new entry keeps who wrote it when whoever moved it types beside it', async
     const plays = (who: string) => track(sim.preview(who).source);
     expect(plays('bob')).toBe("x:$saw('c',{fm:1,pw:4})");
     expect(plays('fred')).toBe("x:$saw('c',{gate:3,sync:5})");
+});
+
+it('an option goes back with what someone deleted at its end when its move is undone', async () => {
+    const edits: readonly Edit[] = [
+        ['bob', '|.hpf(3)|', ''],
+        ['fred', "|, pw: $sine('c').lpf(2)|", ''],
+        ['fred', '||gate', "pw: $sine('c').lpf(2), "],
+    ];
+    const playing = "x: $saw('c', { gate: 1, pw: $sine('c').lpf(2).hpf(3) })";
+    await edited(playing, edits, false);
+    sim.peer('fred').undoStep();
+    sim.peer('fred').undoStep();
+    const plays = (who: string) => track(sim.preview(who).source);
+    expect(plays('fred')).toBe(bare(playing));
+    expect(plays('bob')).toBe(bare(playing.replace('.hpf(3)', '')));
+    expect(track(sim.docText())).toBe(plays('bob'));
 });
 
 describe('undoing options that someone else wrote in', () => {

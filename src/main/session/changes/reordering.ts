@@ -170,8 +170,21 @@ function orderedIn(made: Move, optionsIn: OptionsAt): State | null {
     ) {
         return whole;
     }
-    const landed = commit(state, (change) => own.has(change));
-    const commas = commasFor(state, own, landed.playing);
+    // What others deleted at the end of a value that is taken out goes with it.
+    const isAlong = (change: Change) =>
+        codeIn(change.text) === 0 &&
+        goneIn(change) > 0 &&
+        [...olds.values()].some(
+            ({ start, value }) =>
+                value.start <= change.from &&
+                change.to <= value.end &&
+                [...own].some(({ from, to }) => from <= start && start < to),
+        );
+    const lands = new Set(
+        state.changes.filter((change) => own.has(change) || isAlong(change)),
+    );
+    const landed = commit(state, (change) => lands.has(change));
+    const commas = commasFor(state, lands, landed.playing);
     const moved = withMoves(landed, commas, paramResolver);
     const is = optionsIn(moved.playing);
     if (!is) {

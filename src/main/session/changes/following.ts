@@ -219,7 +219,10 @@ function followerIn(
             return first;
         }
         const own = liveSpan(places, core);
-        const isMoved = was.end <= own.start || own.end <= was.start;
+        // `places` are in what played before. Where that is not what plays, an
+        // option was moved, which is nobody's edit.
+        const isMoved =
+            isPlaying && (was.end <= own.start || own.end <= was.start);
         const at = placeOf(kind, was);
         const had =
             prior?.code ?? (isKey ? item.code : codeAt(text, kind, was));

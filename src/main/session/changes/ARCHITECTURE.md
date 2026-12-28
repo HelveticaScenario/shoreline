@@ -190,7 +190,8 @@ in, which nobody else has edited since and no update has played in
   that they wrote where others come back by an undo. A value that several edits
   changed is divided into those (`sharing.ts`): each that others made and that is
   in it whole stays with whoever made it, and whoever moved the option holds the
-  rest. It is an edit in a list, though
+  rest. What others deleted at the end of the value moves with it too, though
+  nothing of that is left to cut. It is an edit in a list, though
   only of the entry that moves (`diffSlot` in `src/lang/facets/slotDiff.ts`), in an
   object that is no call's options, such as an EQ band or a groove, and in a call
   of the patch's own function. So it is between two options whose code could tell
