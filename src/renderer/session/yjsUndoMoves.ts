@@ -1,6 +1,13 @@
 import * as Y from 'yjs';
 import { charsOf, type Code } from './yjsUndoChars';
-import { eachOf, type StackItem } from './yjsUndoMemory';
+import {
+    BEFORE,
+    type Before,
+    eachOf,
+    keyOf,
+    type Moment,
+    type StackItem,
+} from './yjsUndoMemory';
 import type { TextChar } from './yjsUndoNearby';
 
 /** How many steps back the other half of a move is looked for. */
@@ -72,14 +79,41 @@ function canHave(
     return /\w/.test(left) && count >= code.length && isIn;
 }
 
-/** Whether others have the code that a step wrote read as something else since. */
-function isChanged(chars: readonly TextChar[]): boolean {
+/** The characters from the first to the last that a step wrote. */
+function writtenIn(chars: readonly TextChar[]): readonly TextChar[] {
     const isCode = (char: TextChar) =>
         isWritten(char) && /[^\s,]/.test(char.text);
-    const written = chars.slice(
+    return chars.slice(
         chars.findIndex(isCode),
         chars.findLastIndex(isCode) + 1,
     );
+}
+
+/** What some characters read as when `step` was made. */
+function codeBefore(
+    { olderOf }: Code,
+    chars: readonly TextChar[],
+    step: StackItem,
+): string {
+    const { moment, written }: Before = step.meta.get(BEFORE);
+    const gone = new Set<string>();
+    for (let at: Moment | undefined = moment; at; at = at.next) {
+        at.gone.forEach((_, key) => gone.add(key));
+    }
+    const wasWritten = (id: Y.ID): boolean => {
+        const older = olderOf(id);
+        return older
+            ? wasWritten(older)
+            : id.clock < (written.get(id.client) ?? 0);
+    };
+    return codeIn(
+        chars,
+        ({ id, is }) => wasWritten(id) && (is || gone.has(keyOf(id))),
+    );
+}
+
+/** Whether others have the code that a step wrote read as something else since. */
+function isChanged(written: readonly TextChar[]): boolean {
     const [own, now] = [
         codeIn(written, ({ is, isOwn, isTaken }) => isTaken || (isOwn && is)),
         codeIn(written, ({ is }) => is),
@@ -87,13 +121,26 @@ function isChanged(chars: readonly TextChar[]): boolean {
     return own !== '' && now !== '' && own !== now;
 }
 
-/** Whether a step wrote some code, and others have changed that since. */
-function hasChanged(code: Code, step: StackItem, gone: string): boolean {
+/**
+ * Whether a step wrote some code, and others have changed that since. If it was
+ * taken out in a later step, `cut`, it was still as written by then.
+ */
+function hasChanged(
+    code: Code,
+    step: StackItem,
+    gone: string,
+    cut?: StackItem,
+): boolean {
     if (!canHave(code, step, gone)) {
         return false;
     }
     const { chars } = charsOf(code, step, undefined, 'undo');
-    return codeIn(chars, isWritten) === gone && isChanged(chars);
+    const written = writtenIn(chars);
+    return (
+        codeIn(chars, isWritten) === gone &&
+        isChanged(written) &&
+        (!cut || codeBefore(code, written, cut) === gone)
+    );
 }
 
 /**
@@ -110,7 +157,7 @@ export function movedWith(
         const gone = goneIn(code, step);
         return (
             (isMoving(gone) && hasChanged(code, last, gone)) ||
-            (isMoving(own) && hasChanged(code, step, own))
+            (isMoving(own) && hasChanged(code, step, own, last))
         );
     });
     return older ?? null;

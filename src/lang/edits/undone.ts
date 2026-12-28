@@ -45,8 +45,12 @@ export function undone(all: readonly UndoneChar[]): Undone {
     }
     const next = versionOf(all, (_, i) => left.stays[i]);
     const { chars, from } = remade(all);
+    // What others wrote again stays, so none of it is left to wait.
+    const isLeft = (i: number) => all[i].isTaken || all[i].is !== all[i].stays;
     const waits = new Set([
-        ...madeWithOlder(chars).map((i) => from[i]),
+        ...madeWithOlder(chars)
+            .map((i) => from[i])
+            .filter(isLeft),
         ...waitsIn(all, left.edits.reduce(written, next)),
     ]);
     if (waits.size === 0) {

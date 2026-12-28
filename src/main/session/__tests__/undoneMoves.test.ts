@@ -1,4 +1,4 @@
-/** Undoing a move of code that someone else changed since: it stays where it is. */
+/** Undoing one of two steps that wrote or deleted the same code, as a move does, where someone else changed it. */
 
 import { check } from './heldCases';
 import {
@@ -82,4 +82,44 @@ check('undoing a move of a track that someone else changed', [
                 BOTHS,
             ] as const,
     ),
+]);
+
+check(
+    'undoing a deletion of code like some that someone else changed before it',
+    [
+        [
+            'brings it back',
+            "x: $saw('c')\ny: $sine('e').amp(2)\n",
+            [
+                ['ann', "$saw('c')||", '.amp(2)'],
+                ['ben', "$saw('c').amp(|2|)", '7'],
+                ['ann', "$sine('e')|.amp(2)|", ''],
+                ANN_UNDOES,
+            ],
+            {
+                ann: "x: $saw('c')\ny: $sine('e').amp(2)\n",
+                ben: "x: $saw('c').amp(7)\ny: $sine('e').amp(2)\n",
+                holds: { 'track:x::amp': 'ben' },
+                text: "x: $saw('c').amp(7)\ny: $sine('e').amp(2)\n",
+            },
+        ],
+    ],
+);
+
+check('undoing a value that someone else wrote again with more after it', [
+    [
+        'leaves what they added',
+        'x: $mix([1])\n',
+        [
+            ['ann', '[|1|]', ''],
+            ['ann', '[||]', '5'],
+            ['ben', '[|5|]', '5, 7'],
+            ANN_UNDOES,
+        ],
+        {
+            ann: 'x: $mix([])\n',
+            ben: 'x: $mix([1, 7])\n',
+            text: 'x: $mix([7])\n',
+        },
+    ],
 ]);
