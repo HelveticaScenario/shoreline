@@ -232,6 +232,7 @@ export class PicturePainter {
             program;
         this.layers.resize(size, tracks.length);
         this.names.resize(size, program.namesRead.size);
+        this.given.clear();
         this.groups.begin(size, groupsRead);
         this.mix.resize(size, mixRead && !picturesRead.has(0) ? 1 : 0);
         this.main.resize(size, main === null ? 0 : 1);
@@ -361,7 +362,6 @@ export class PicturePainter {
             looks,
             mainOpacity(mainSignal, mix, slotValues, glides),
         );
-        this.given.clear();
         for (const step of tracksToDraw(program, looks, readers, wanted)) {
             const { index, isDrawn, name } = step;
             const { key, pass } = tracks[index];

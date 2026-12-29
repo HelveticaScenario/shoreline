@@ -114,8 +114,9 @@ which the plan writes into the pass that reads it:
 `FrameStore.ts` keeps both by the track's name, so a loop carries on through an
 update. One that an update makes late, as when two lines of a loop change places, starts
 from what its name gave on the last frame, or empty where nothing read it then. A frame
-delay in whose picture a name is of the previous frame is stored apart for each track
-that reads it, starting from what the delay last held.
+delay whose picture names a track of a loop is stored apart for each track of that loop
+that reads it, starting from what the delay last held. Those outside the loop share
+another store.
 
 A track that is hidden or faded out is drawn only when something drawn reads its
 name and the name gives a picture, or when it keeps something for the next frame: a
@@ -186,10 +187,11 @@ What they cut out is then black and adds nothing, and a soft edge blends into wh
 under it without a dark rim, through a blur, a glow or a frame delay too.
 
 `src/main/dsl/video/scaledColors.ts` finds every value drawn from any of these (`scaled`), and
-those drawn from a numbered picture, or from the name of a track in a loop (`fading`),
-through a frame delay, a group or the name of a track as well. A loop can go through
-anything the track depends on, such as a mask made of its alpha. The compiler treats
-these differently:
+those drawn from a numbered picture, or from a name that a loop of tracks reads
+(`fading`), through a frame delay, a group or the name of a track as well. A loop can go
+through anything the track depends on, such as a mask made of its alpha. A track outside
+the loop that reads the same name is `fading` only when the picture it names is. The
+compiler treats these differently:
 
 - A layer or a frame delay stores them without scaling them again
   (`src/main/dsl/video/storedColor.ts`).

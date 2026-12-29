@@ -33,8 +33,8 @@ export interface ScaledColors {
      */
     scaled: ReadonlySet<string>;
     /**
-     * Those drawn from a numbered picture, or from the name of a track in a loop, which
-     * cover less as they are darkened, so that the loop fades to nothing.
+     * Those drawn from a numbered picture, or from a name that a loop of tracks reads,
+     * which cover less as they are darkened, so that the loop fades to nothing.
      */
     fading: ReadonlySet<string>;
 }

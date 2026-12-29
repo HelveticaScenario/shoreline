@@ -4,6 +4,7 @@ import {
     dotMember,
     GENERATED_NAMES,
     GENERATED_WORDS,
+    isIdentifier,
     MISSING_MEMBERS,
     missingOnUntoldMessage,
     nameAt,
@@ -167,7 +168,7 @@ export class TscRewording {
 
     constructor(
         private readonly doc: OpenDocumentState,
-        kinds: ReadonlyMap<string, TrackKind>,
+        private readonly kinds: ReadonlyMap<string, TrackKind>,
     ) {
         this.sends = new SendsReader(doc.scopes, kinds);
         this.patchTypes = new Set(
@@ -278,7 +279,12 @@ export class TscRewording {
         const id = nameAt(parsed.program, span.start);
         const member = id && scopes.parentOf(id);
         const object = member && dotMember(member)?.object;
-        return object ? missingOnUntoldMessage(name, object, scopes) : null;
+        // The types can tell that a value is a sound where its line does not.
+        const isSound =
+            isIdentifier(object) && this.kinds.get(object.name) === 'track';
+        return object && !isSound
+            ? missingOnUntoldMessage(name, object, scopes)
+            : null;
     }
 
     /** Whether the patch declares none of the types that `type` names. */

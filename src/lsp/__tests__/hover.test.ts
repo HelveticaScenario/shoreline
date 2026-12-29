@@ -102,6 +102,9 @@ describe('hover on a track', () => {
         ['dru|ms: $group()', 'const drums: GroupTap'],
         ['ba|ck: $v.osc(10)', 'const back: VideoTrackTap'],
         ['back: $v.osc(10)\nglow: ba|ck.hue(1)', 'const back: VideoTrackTap'],
+        // A track that can still be a sound or a picture.
+        ['a|a: aa.', 'const aa: TrackTap & VideoTrackTap'],
+        ['aa: aa.\nconst b|b = aa', 'const bb: TrackTap & VideoTrackTap'],
         // Tracks that read each other.
         [
             'a|a: $bus((mix) => mix.amp(bb))\nbb: $bus((mix) => mix.amp(aa))',

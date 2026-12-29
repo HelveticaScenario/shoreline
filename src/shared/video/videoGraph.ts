@@ -17,7 +17,7 @@ export const MAX_FRAME_DELAYS = 7;
 
 /**
  * The key of what the frame delay `key` stores for the track `reader` alone, which
- * reads a name in it on another frame than others do.
+ * is in a loop with a track whose name the delay reads.
  */
 export const delayKeyFor = (key: string, reader: string): string =>
     `${key}@${reader}`;

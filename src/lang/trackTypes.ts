@@ -13,12 +13,14 @@ import { SL_TAP_TYPES } from './spanEmitter';
 import { canBePicture, CHANNELS, trackKindOf } from './trackKinds';
 import { isPictureName, pictureMethod } from './videoNames';
 
-/** Whether `call` of the method `name` shows that what it is called on is a picture. */
-function makesPicture(
-    name: string,
-    call: ShorelineNode,
-    scopes: ScopeIndex,
-): boolean {
+/** A call of the method `name`. */
+interface MethodCall {
+    name: string;
+    call: ShorelineNode;
+}
+
+/** Whether a method call shows that what it is called on is a picture. */
+function makesPicture({ call, name }: MethodCall, scopes: ScopeIndex): boolean {
     const whose = pictureMethod(name);
     return (
         whose === 'picture' ||
@@ -30,22 +32,21 @@ function makesPicture(
     );
 }
 
-/** A chain of members and method calls, as far as they tell what it starts from. */
+/** A chain of members and method calls, as it is written. */
 interface Chain {
     start: ShorelineNode;
+    calls: MethodCall[];
     /** How many members and calls follow the start. */
     length: number;
-    /** A method in it shows that its start is a picture. */
-    showsPicture: boolean;
     /** It has a member that no picture has, as while a method is typed. */
     isUnfinished: boolean;
 }
 
-function chainOf(value: ShorelineNode, scopes: ScopeIndex): Chain {
+function chainOf(value: ShorelineNode): Chain {
     const chain: Chain = {
+        calls: [],
         isUnfinished: false,
         length: 0,
-        showsPicture: false,
         start: value,
     };
     while (true) {
@@ -57,9 +58,8 @@ function chainOf(value: ShorelineNode, scopes: ScopeIndex): Chain {
         }
         const { name, object } = member;
         if (call) {
-            chain.showsPicture ||= makesPicture(name, call, scopes);
-            chain.isUnfinished ||=
-                name === 'pipe' && givesUnfinished(call, scopes);
+            chain.calls.push({ call, name });
+            chain.isUnfinished ||= name === 'pipe' && givesUnfinished(call);
         } else {
             chain.isUnfinished ||= !CHANNELS.has(name);
         }
@@ -69,13 +69,11 @@ function chainOf(value: ShorelineNode, scopes: ScopeIndex): Chain {
 }
 
 /** Whether a function given to `call` gives an unfinished chain. */
-const givesUnfinished = (call: ShorelineNode, scopes: ScopeIndex): boolean =>
+const givesUnfinished = (call: ShorelineNode): boolean =>
     callArguments(call).some(
         (arg) =>
             isFunction(arg) &&
-            returnedValues(arg).some(
-                (value) => chainOf(value, scopes).isUnfinished,
-            ),
+            returnedValues(arg).some((value) => chainOf(value).isUnfinished),
     );
 
 /**
@@ -87,10 +85,7 @@ function kindBeingTyped(
     value: ShorelineNode,
     scopes: ScopeIndex,
 ): 'video' | 'either' | null {
-    const { isUnfinished, length, showsPicture, start } = chainOf(
-        value,
-        scopes,
-    );
+    const { calls, isUnfinished, length, start } = chainOf(value);
     const binding = isIdentifier(start) ? scopes.resolve(start) : null;
     const isOwnName =
         binding?.kind === 'track' &&
@@ -98,11 +93,15 @@ function kindBeingTyped(
     if (!isOwnName || !isUnfinished) {
         return null;
     }
-    if (showsPicture) {
+    // This reads what each method is given, which takes a read of every track.
+    if (calls.some((call) => makesPicture(call, scopes))) {
         return 'video';
     }
     return length === 1 ? 'either' : null;
 }
+
+/** The type of a name that has the members of a sound and those of a picture. */
+const EITHER_TAP = `${SL_TAP_TYPES.track} & ${SL_TAP_TYPES.video}`;
 
 /**
  * The type of the name of a track whose value is `value`. It is read from how
@@ -115,7 +114,7 @@ export function trackTypeOf(value: ShorelineNode, scopes: ScopeIndex): string {
         // The global's own error is then the only one about what it makes.
         return 'any';
     }
-    return SL_TAP_TYPES[kind ?? 'track'];
+    return kind === 'either' ? EITHER_TAP : SL_TAP_TYPES[kind ?? 'track'];
 }
 
 /** What to give a track of each kind, whose value the patch can then tell. */

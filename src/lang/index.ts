@@ -67,6 +67,7 @@ export * from './tsDeclaration';
 export { isPlayedMono } from './trackPlays';
 export { canBePicture, isPictureGroup, trackKindOf } from './trackKinds';
 export { missingOnUntoldMessage, unwrittenKindMessage } from './trackTypes';
+export { namedTracksIn } from './valueSources';
 export {
     GROUP_FUNCTION_GIVES_NO_PICTURE_MESSAGE,
     isPictureNumber,

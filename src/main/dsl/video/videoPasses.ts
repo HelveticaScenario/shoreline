@@ -63,20 +63,19 @@ interface Reading {
 }
 
 /**
- * `pass` as `reading` has it. A pass that reads an earlier frame of a track has
- * nodes of its own: another pass can have the same ones and read this frame.
+ * `pass` as `reading` has it. The pass of a track that reads names or frame delays
+ * has nodes of its own. Another pass can have the same ones and read them from
+ * another frame, or be outside a loop that this one is in.
  */
 function readAs(
     pass: VideoPass,
     { delayKey, nameRead, reader }: Reading,
 ): VideoPass {
-    const isOwn = pass.nodes.some(
-        ({ resource }) =>
-            (resource?.kind === 'track' &&
-                nameRead(resource.key) !== 'track') ||
-            (resource?.kind === 'delay' &&
-                delayKey(resource.key) !== resource.key),
-    );
+    const isOwn =
+        reader !== null &&
+        pass.nodes.some(({ resource }) =>
+            ['track', 'delay'].includes(resource?.kind ?? ''),
+        );
     if (!isOwn) return pass;
     const idOf = (id: string) => `${id}@${reader}`;
     const mapped = mapPass(
@@ -121,9 +120,9 @@ function readAs(
  * A frame delay is stored once, by the first pass that reads it: the tracks
  * claim in order, then the main function, then the pass that stores what only
  * previews read. Every reader samples the previous frame, whichever pass stored
- * it. A delay nothing reads is dropped. One whose picture has a name that is of an
- * earlier frame for a track is stored apart for that track, so that what others
- * read changes nothing in a loop.
+ * it. A delay nothing reads is dropped. One whose picture names a track that is in a
+ * loop with its reader is stored apart for that reader, so that a loop and what is
+ * outside it change nothing in each other.
  *
  * A track's name and the mix of a group are of this frame, except in a loop of
  * tracks that read each other, where {@link orderTracks} says which names are of
@@ -141,7 +140,7 @@ export function planPasses({
     'tracks' | 'drawOrder' | 'delays' | 'previews'
 > & { main: VideoPass | null } {
     const byId = new Map(nodes.map((node) => [node.id, node]));
-    const { drawOrder, nameRead } = orderTracks(tracks, byId, stored);
+    const { drawOrder, inLoop, nameRead } = orderTracks(tracks, byId, stored);
     /** The tracks named in what each delay stores, through others too. */
     const namesIn = new Map(
         Array.from(stored, ([key, { input }]) => {
@@ -156,14 +155,19 @@ export function planPasses({
             return [key, names];
         }),
     );
-    const readingOf = (reader: string | null): Reading => ({
-        delayKey: (key) =>
-            namesIn.get(key)!.some((name) => nameRead(reader, name) !== 'track')
-                ? delayKeyFor(key, reader!)
-                : key,
-        nameRead: (key) => nameRead(reader, key),
-        reader,
-    });
+    const keys = new Set(tracks.map(({ key }) => key));
+    /** What the line `binding` draws from; only that of a track is in a loop. */
+    const readingOf = (binding: string | null): Reading => {
+        const reader = binding !== null && keys.has(binding) ? binding : null;
+        return {
+            delayKey: (key) =>
+                namesIn.get(key)!.some((name) => inLoop(reader, name))
+                    ? delayKeyFor(key, reader!)
+                    : key,
+            nameRead: (key) => nameRead(reader, key),
+            reader,
+        };
+    };
     const owned = new Set<string>();
 
     /** The delays without an owner that `root` reads, directly or through one another. */
@@ -196,14 +200,14 @@ export function planPasses({
         return { delays, label, nodes: orderedNodes(drawn, byId), output };
     };
 
-    /** The pass that draws `output` for `reader` and stores what it claims. */
+    /** The pass that draws `output` as the line `binding` and stores what it claims. */
     const pass = (
         label: string,
         output: VideoValue,
-        reader: string | null = null,
+        binding: string | null = null,
         stores = true,
     ): VideoPass => {
-        const reading = readingOf(reader);
+        const reading = readingOf(binding);
         const claimed = stores ? claim(output, reading) : [];
         const drawn = plain(label, output, claimed);
         checkDelays(label, claimed, stored);

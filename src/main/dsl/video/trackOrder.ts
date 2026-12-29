@@ -27,6 +27,11 @@ interface TrackOrder {
     drawOrder: number[];
     /** How `reader`, a track or null for anything else, reads the name of the track `key`. */
     nameRead: (reader: string | null, key: string) => NameRead;
+    /**
+     * Whether `reader`, a track or null for anything else, is the track `key` or in a
+     * loop with it.
+     */
+    inLoop: (reader: string | null, key: string) => boolean;
 }
 
 /** The tracks that one track reads, by index, in line order. */
@@ -177,10 +182,10 @@ export function orderTracks(
     checkMixes(tracks, reads);
     const places = placesOf(tracks, reads);
     const reach = reachOf(reads);
+    const readEachOther = (one: number, other: number) =>
+        reach[one].has(other) && reach[other].has(one);
     const isLate = (reader: number, read: number) =>
-        reach[reader].has(read) &&
-        reach[read].has(reader) &&
-        places[read] >= places[reader];
+        readEachOther(reader, read) && places[read] >= places[reader];
 
     const order = new Set<number>();
     const visit = (index: number): void => {
@@ -195,13 +200,16 @@ export function orderTracks(
     tracks.forEach((_, index) => visit(index));
 
     const indices = new Map(tracks.map(({ key }, index) => [key, index]));
+    const indexOf = (key: string) => indices.get(key)!;
     return {
         drawOrder: [...order],
+        inLoop: (reader, key) =>
+            reader !== null &&
+            (reader === key || readEachOther(indexOf(reader), indexOf(key))),
         nameRead: (reader, key) => {
             if (reader === key) return 'own';
-            const from = reader === null ? undefined : indices.get(reader);
             const isLast =
-                from !== undefined && isLate(from, indices.get(key)!);
+                reader !== null && isLate(indexOf(reader), indexOf(key));
             return isLast ? 'last' : 'track';
         },
     };

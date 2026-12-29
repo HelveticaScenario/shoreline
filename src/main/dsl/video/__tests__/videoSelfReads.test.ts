@@ -58,6 +58,18 @@ a: $v.osc(1).add(late)`,
             },
         ],
         [
+            'each track of a loop stores a delay of a name in it for itself',
+            `const late = a.frameDelay()
+a: $v.osc(1).add(b)
+b: late
+c: late`,
+            {
+                a: ['last b'],
+                b: ['track a', 'delay late/1/1@b'],
+                c: ['track a', 'delay late/1/1'],
+            },
+        ],
+        [
             'a delay of other pictures is stored once',
             `const late = back.frameDelay()
 back: $v.osc(1)
@@ -458,6 +470,56 @@ seen: trail`);
             `a: b.mult(1)\nb: a.mult(1).layer($v.solid(0, 0, 0, 0))`,
         );
         expectClose(await reds(3), [0, 0, 0]);
+    });
+
+    it.each([
+        ['a preview', 'const seen = $v.osc(3).preview()'],
+        ['a sound that a picture drives', 'bass: $saw($v.osc(3).toCV())'],
+    ])('starts empty after a patch with only %s', async (_, between) => {
+        await bench.play(`a: $v.solid(1, 0, 0)\nb: a.hue(0)`);
+        await reds(2);
+        await bench.show(exec(between).video!);
+        await reds(1);
+        await bench.play(
+            `b: a.mult(1)\na: b.add($v.solid(0.2, 0, 0)).layer($v.solid(0, 0, 0, 0))`,
+        );
+        expectClose(await reds(3), [0.2, 0.4, 0.6]);
+    });
+
+    it('fades a track out as it darkens it, not one that only reads it', async () => {
+        const back = `back: $v.solid(0, 0, 1)`;
+        const dark = `seen: a.mult(0.5)`;
+        const red = `a: $v.solid(1, 0, 0).hue(b.b)`;
+        const late = `const late = a.frameDelay()`;
+        const darkLate = `seen: late.mult(0.5)`;
+        for (const key of ['a', 'b']) bench.hidden.add(key);
+        for (const [loop, blue, seen = dark] of [
+            // The picture of a covers the frame in each, whatever feeds it.
+            [`a: $v.solid(1, 0, 0)`, 0],
+            [`a: $v.solid(1, 0, 0).hue(a.b)`, 0],
+            [`a: $v.solid(1, 0, 0).hue(b.b)\nb: a.blur()`, 0],
+            [`a: $v.solid(1, 0, 0).hue(b.b)\nb: a.blur().hue(b.b)`, 0],
+            [`b: a.blur()\na: $v.solid(1, 0, 0).hue(b.b)`, 0],
+            [`${red}\nb: late.blur()`, 0, darkLate],
+            [`b: late.blur()\n${red}`, 0, darkLate],
+            [`${red}\nb: late.add(a).blur()`, 0, darkLate],
+            [`${red}\nb: late.frameDelay().blur()`, 0, darkLate],
+            // It is drawn from its last frame here, which can fade.
+            [`a: a.layer($v.solid(1, 0, 0))`, 0.5],
+        ] as const) {
+            // Above the loop too, where it is the first to read a frame delay.
+            for (const lines of [
+                [loop, back, seen],
+                [back, seen, loop],
+            ]) {
+                const patch = [late, ...lines].join('\n');
+                await bench.play(patch);
+                await reds(4);
+                const [r, , b] = await middle();
+                expect(r, patch).toBeCloseTo(0.5, 2);
+                expect(b, patch).toBeCloseTo(blue, 2);
+            }
+        }
     });
 
     it.each([

@@ -55,6 +55,14 @@ describe('a track that builds on itself is offered the members of a picture', ()
         },
     );
 
+    test('which show the types of the lib', async () => {
+        for (const label of ['pipe', 'track']) {
+            const { detail } = await resolve(await itemAt('x: x.|', label));
+            expect(detail).toContain('TrackTap & VideoTrackTap');
+            expect(detail).not.toContain('__');
+        }
+    });
+
     test('and only those of a sound where its methods do not tell', async () => {
         const { labels } = await complete('loop: loop.add(1).|');
         expect(labels).toContain('lpf');
