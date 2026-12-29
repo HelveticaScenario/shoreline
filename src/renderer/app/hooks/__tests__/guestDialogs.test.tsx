@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
     },
     history: { buffersReopened: vi.fn(), untitledClosed: vi.fn() },
     session: { closeSharedEditor: vi.fn(async () => {}) },
+    showCloseSharedDialog: vi.fn(),
     showUnsavedChangesDialog: vi.fn(),
 }));
 
@@ -29,7 +30,7 @@ type Hook = ReturnType<typeof useEditorBuffers>;
 
 const idle = getSessionBridgeState().snapshot;
 const ID = 'untitled-1';
-const [SAVE, DISCARD] = [0, 1];
+const DISCARD = 1;
 
 /** A window with an unsaved buffer that has the id of one the host shares. */
 function start() {
@@ -89,30 +90,23 @@ beforeEach(() => {
 });
 
 describe('a dialog answered once its buffer’s id is another’s', () => {
-    test.each([
-        ['Don’t Save', DISCARD],
-        ['Save', SAVE],
-    ])(
-        'leaves a guest’s own buffer as it is after the session (%s)',
-        async (_case, response) => {
-            const { join, leave, ref, texts } = start();
-            join();
-            const answer = held<number>(api.showUnsavedChangesDialog);
-            api.filesystem.showSaveDialog.mockResolvedValue('b.sl');
-            let closing!: Promise<void>;
-            act(() => {
-                closing = ref.current.closeBuffer(ID);
-            });
-            leave();
-            await act(async () => {
-                answer(response);
-                await closing;
-            });
-            expect(texts()).toEqual(['own']);
-            expect(api.history.untitledClosed).not.toHaveBeenCalled();
-            expect(api.filesystem.writeFile).not.toHaveBeenCalled();
-        },
-    );
+    test('leaves a guest’s own buffer as it is after the session', async () => {
+        const { join, leave, ref, texts } = start();
+        join();
+        const answer = held<boolean>(api.showCloseSharedDialog);
+        let closing!: Promise<void>;
+        act(() => {
+            closing = ref.current.closeBuffer(ID);
+        });
+        leave();
+        await act(async () => {
+            answer(true);
+            await closing;
+        });
+        expect(texts()).toEqual(['own']);
+        expect(api.history.untitledClosed).not.toHaveBeenCalled();
+        expect(api.filesystem.writeFile).not.toHaveBeenCalled();
+    });
 
     test('leaves the host’s buffer open in the session', async () => {
         const { join, ref, texts } = start();
@@ -131,19 +125,18 @@ describe('a dialog answered once its buffer’s id is another’s', () => {
     });
 
     test('saves nothing', async () => {
-        const { join, leave, ref, texts } = start();
-        join();
+        const { join, ref, texts } = start();
         const answer = held<string>(api.filesystem.showSaveDialog);
         let saving!: Promise<unknown>;
         act(() => {
             saving = ref.current.saveFile(ID);
         });
-        leave();
+        join();
         await act(async () => {
             answer('b.sl');
             await saving;
         });
-        expect(texts()).toEqual(['own']);
+        expect(texts()).toEqual(['host']);
         expect(api.filesystem.writeFile).not.toHaveBeenCalled();
     });
 });

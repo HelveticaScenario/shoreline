@@ -91,6 +91,8 @@ interface PushAPI {
     menu: {
         /** Push command -> accelerator so the app menu shows live shortcuts. */
         setAccelerators: (accelerators: Record<string, string>) => void;
+        /** Enable or grey out the app menu's Save item. */
+        setSaveEnabled: (enabled: boolean) => void;
     };
     onMainLog: (callback: (entry: MainLogEntry) => void) => () => void;
     update: {
@@ -147,6 +149,7 @@ onLanguageStatus((status) => {
 });
 
 const setAccelerators = invoker('MENU_SET_ACCELERATORS');
+const setSaveEnabled = invoker('MENU_SET_SAVE_ENABLED');
 
 const pushAPI: PushAPI = {
     platform: process.platform,
@@ -209,6 +212,9 @@ const pushAPI: PushAPI = {
     menu: {
         setAccelerators: (accelerators) => {
             void setAccelerators(accelerators);
+        },
+        setSaveEnabled: (enabled) => {
+            void setSaveEnabled(enabled);
         },
     },
     onMainLog: menuEventHandler(IPC_CHANNELS.MAIN_LOG),

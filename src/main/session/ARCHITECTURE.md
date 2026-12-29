@@ -37,12 +37,12 @@ color and its pending edits back, and no host can recognise it in another room.
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                                                    |
-| --------- | ---------------------------------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                  |
-| `yjs`     | Edits to the shared text                                                                                   |
-| `assets`  | Samples, images and video, in pieces                                                                       |
-| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update, read or star a history |
+| Channel   | Carries                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                   |
+| `yjs`     | Edits to the shared text                                                                                    |
+| `assets`  | Samples, images and video, in pieces                                                                        |
+| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update, read or star a history |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).
@@ -69,6 +69,14 @@ What you type before a file's shared text has arrived is carried over to it
 The host tells everyone of a rename before it sends the new tab list, so each
 guest moves the open tab along rather than closing it and opening another. A save
 that arrives while the host renames its file waits, and is written at the new path.
+
+A guest edits, and leaves the files to the host: it cannot save, create, rename,
+move or delete one. The host answers no request that would
+(`hostRpc.ts`), and the guest's own `sessionManager.ts` and interface refuse
+first. A guest can open an untitled buffer, which is shared text until the host
+saves it. Closing one drops its text for everyone, while a closed file's edits
+stay in the host's copy until the session ends. The host never gives an untitled
+number out twice in a session, so a late close can't reach a newer buffer.
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits. Where someone else has
@@ -212,6 +220,8 @@ them in a folder laid out like the host's, so patches need no changes.
 - **Nothing from the network is trusted.** Every message is size-limited and
   checked against a schema (`protocolSchemas.ts`, `protocolControlSchemas.ts`),
   and every path must stay inside the workspace (`hostWorkspaceFs.ts`).
+- **Only the host changes files.** Give a guest no request that writes, creates,
+  renames or deletes anything in the workspace folder.
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
   place in a preparing update all end when it leaves.
 - **All peers run the same version.** A change to the messages changes the topic

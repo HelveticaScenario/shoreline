@@ -104,6 +104,8 @@ const INVOKE_METHODS = {
     },
     showContextMenu: 'SHOW_CONTEXT_MENU',
     showUnsavedChangesDialog: 'SHOW_UNSAVED_CHANGES_DIALOG',
+    /** Asks a guest whether to close a shared buffer only the host can save. */
+    showCloseSharedDialog: 'SHOW_CLOSE_SHARED_DIALOG',
     performanceWindow: {
         /** Tells the main process whether the performance window is open, so it keeps this window painting. */
         setOpen: 'VIDEO_SET_OUTPUT_OPEN',

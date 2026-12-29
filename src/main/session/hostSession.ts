@@ -506,9 +506,12 @@ export class HostSession implements HostRpcTarget {
     writeFileContent(
         relativePath: string,
         rawContent: string,
-        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
-        return this.files.writeFileContent(relativePath, rawContent, senderId);
+        return this.files.writeFileContent(
+            relativePath,
+            rawContent,
+            this.peerRegistry.selfId,
+        );
     }
 
     /** Tells every guest the history of the file at `relativePath` gained records. */
@@ -566,13 +569,12 @@ export class HostSession implements HostRpcTarget {
         untitledPath: string,
         filePath: string,
         rawContent: string,
-        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.promoteUntitledToFile(
             untitledPath,
             filePath,
             rawContent,
-            senderId,
+            this.peerRegistry.selfId,
         );
     }
 

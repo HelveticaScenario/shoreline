@@ -23,17 +23,18 @@ afterEach(async () => {
     await fsp.rm(workspace, { force: true, recursive: true });
 });
 
-it('a buffer saved over the file that plays is an edit of whoever saved it', async () => {
-    await sim.host.promoteUntitled(untitled, 'song.sl', '', 'ben');
+it('a buffer saved over the file that plays is the host’s edit', async () => {
+    await sim.host.promoteUntitled(untitled, 'song.sl', '');
     expect(sim.text('song.sl')).toBe(BASS);
-    expect(new Set(sim.owners('song.sl'))).toEqual(new Set(['ben']));
+    const host = sim.host.getSnapshot().selfId!;
+    expect(new Set(sim.owners('song.sl'))).toEqual(new Set([host]));
     expect(await sim.run('ana', 'song.sl')).toBe(KICK);
-    expect(await sim.run('ben', 'song.sl')).toBe(BASS);
+    expect(await sim.run(host, 'song.sl')).toBe(BASS);
     expect(sim.owners('song.sl')).toEqual([]);
 });
 
 it('a buffer saved as a file of its own is no one’s edit', async () => {
-    await sim.host.promoteUntitled(untitled, 'new.sl', '', 'ben');
+    await sim.host.promoteUntitled(untitled, 'new.sl', '');
     expect(sim.owners('new.sl')).toEqual([]);
     expect(await sim.run('ana', 'new.sl')).toBe(BASS);
 });

@@ -50,6 +50,7 @@ import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
+import { StatusNotice, type Notice } from './components/StatusNotice';
 import { TransportDisplay } from './components/TransportDisplay';
 import { HistoryPanel } from './history/HistoryPanel';
 import { HistoryPreview } from './history/HistoryPreview';
@@ -78,6 +79,7 @@ import {
 import { useMixerJump } from './mixer/useMixerJump';
 import {
     isInMultiplayerSession,
+    isManagedByHost,
     toSessionBufferPath,
 } from './session/sessionBridge';
 import { useSession } from './session/useSession';
@@ -140,6 +142,7 @@ function App() {
     const isMixerVisible = bottomPanel.tab === 'mixer';
 
     const errors = usePatchErrors();
+    const [statusNotice, setStatusNotice] = useState<Notice | null>(null);
     const workspace = useWorkspace();
     const keybindingsFile = useKeybindingsFile();
     const files = useEditorBuffers({
@@ -175,6 +178,7 @@ function App() {
         files,
         onPathRenamed: patch.renameRunningBuffer,
         showError: errors.show,
+        showNotice: (message) => setStatusNotice({ message }),
     });
     const playbackGenRef = useRef(0);
     const applyRemotePlaybackLatest = useEffectEvent(
@@ -391,7 +395,8 @@ function App() {
         [],
     );
 
-    useAppCommands({
+    const canSave = !isManagedByHost(activeBufferId, session.snapshot);
+    useAppCommands(canSave, {
         closeActiveBuffer: () => {
             if (activeBufferId) {
                 void files.closeBuffer(activeBufferId);
@@ -477,6 +482,10 @@ function App() {
             <AudioPanicDialog />
             <AudioDeviceBanner playing={isClockRunning} />
             <LanguageStatusPill />
+            <StatusNotice
+                notice={statusNotice}
+                onExpire={() => setStatusNotice(null)}
+            />
             <CommandPalette
                 open={isPaletteOpen}
                 onOpenChange={setIsPaletteOpen}
@@ -584,6 +593,7 @@ function App() {
                             onRenameCancel={files.cancelRename}
                             onKeepBuffer={files.keepBuffer}
                             onMoveEntry={fileActions.move}
+                            canMove={!isGuest}
                         />
                     }
                     historyContent={

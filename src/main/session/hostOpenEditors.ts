@@ -17,6 +17,8 @@ export class HostOpenEditors {
     private openEditors: string[] = [];
     private openEditorsRev = 0;
     private activeEditor: string | null = null;
+    /** The highest `untitled:N` this session has opened. */
+    private lastUntitled = 0;
 
     constructor(
         options: Pick<
@@ -31,10 +33,7 @@ export class HostOpenEditors {
             [];
         for (const rawPath of seedPaths) {
             try {
-                const norm = normalizeRelativePath(rawPath);
-                if (!this.openEditors.includes(norm)) {
-                    this.openEditors.push(norm);
-                }
+                this.add(normalizeRelativePath(rawPath));
             } catch {
                 // Skip invalid or external paths.
             }
@@ -74,28 +73,40 @@ export class HostOpenEditors {
     }
 
     open(normalized: string): void {
-        if (!this.openEditors.includes(normalized)) {
-            this.openEditors = [...this.openEditors, normalized];
+        if (this.add(normalized)) {
             this.publish();
         }
     }
 
-    /** Opens a fresh `untitled:N` buffer holding `content`. */
-    createUntitled(docs: WorkspaceDocStore, content: string): string {
-        const used = new Set<number>();
-        for (const p of this.openEditors) {
-            const match = /^untitled:(\d+)$/i.exec(p);
-            if (match) {
-                used.add(Number(match[1]));
-            }
+    /** Lists `path` as open; returns `false` when it already was. */
+    private add(path: string): boolean {
+        if (this.openEditors.includes(path)) {
+            return false;
         }
-        let n = 1;
-        while (used.has(n) || docs.has(`untitled:${n}`)) {
+        this.openEditors = [...this.openEditors, path];
+        const untitled = /^untitled:(\d+)$/i.exec(path);
+        if (untitled) {
+            this.lastUntitled = Math.max(
+                this.lastUntitled,
+                Number(untitled[1]),
+            );
+        }
+        return true;
+    }
+
+    /**
+     * Opens a fresh `untitled:N` buffer holding `content`. A number names one
+     * buffer for the whole session, so a peer acting late on a closed or saved
+     * one never reaches another.
+     */
+    createUntitled(docs: WorkspaceDocStore, content: string): string {
+        let n = this.lastUntitled + 1;
+        while (docs.has(`untitled:${n}`)) {
             n += 1;
         }
         const path = `untitled:${n}`;
         docs.ensureDoc(path, normalizeLf(content));
-        this.openEditors = [...this.openEditors, path];
+        this.add(path);
         this.publish();
         return path;
     }

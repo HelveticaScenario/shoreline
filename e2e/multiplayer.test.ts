@@ -1004,16 +1004,55 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toContain('// shared-untitled');
 
-                // Guest closes `Untitled-1` (dismiss unsaved dialog with "Don't Save") -> closes on Host too!
-                await guest.app.evaluate(({ dialog }) => {
-                    dialog.showMessageBox = async () => ({
-                        checkboxChecked: false,
-                        response: 1,
-                    });
-                });
+                // Only the Host saves: the Guest's shortcut says so, and its Save menu item is off.
+                await guest.window.keyboard.press(`${mod}+s`);
+                await expect(
+                    guest.window.getByText('Only the host can save files'),
+                ).toBeVisible();
+                const saveEnabled = ({ app }: Instance) =>
+                    app.evaluate(
+                        ({ Menu }) =>
+                            Menu.getApplicationMenu()?.getMenuItemById('save')
+                                ?.enabled,
+                    );
+                expect(await saveEnabled(guest)).toBe(false);
+                expect(await saveEnabled(host)).toBe(true);
+                expect(fs.readdirSync(hostWs).sort()).toEqual([
+                    '.shoreline',
+                    'song.sl',
+                    'wavs',
+                ]);
+
+                // Guest closes `Untitled-1` -> warned first, and closing anyway closes it on Host too!
+                const answerDialog = (response: number) =>
+                    guest.app.evaluate(({ dialog }, answer) => {
+                        const asked: string[] = [];
+                        (globalThis as Record<string, unknown>).asked = asked;
+                        dialog.showMessageBox = async (...args: unknown[]) => {
+                            asked.push(JSON.stringify(args.at(-1)));
+                            return {
+                                checkboxChecked: false,
+                                response: answer,
+                            };
+                        };
+                    }, response);
+                const askedDialog = () =>
+                    guest.app.evaluate(() =>
+                        (
+                            (globalThis as Record<string, unknown>)
+                                .asked as string[]
+                        ).join(),
+                    );
                 await host.window
                     .getByRole('button', { name: 'Explorer' })
                     .click();
+                await answerDialog(1);
+                await guestUntitledItem.locator('.close-button').click();
+                await expect
+                    .poll(askedDialog)
+                    .toContain("This can't be undone");
+                await expect(guestUntitledItem).toBeVisible();
+                await answerDialog(0);
                 await guestUntitledItem.locator('.close-button').click();
                 await expect(guestUntitledItem).toHaveCount(0, {
                     timeout: 10_000,
@@ -1111,9 +1150,9 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     expect(names[1]).toBe(names[2]);
                 }
 
-                // The guest saves, which stars what plays for everyone.
-                await guest.window.locator('.monaco-editor').first().click();
-                await guest.window.keyboard.press('ControlOrMeta+s');
+                // The host saves, which stars what plays for everyone.
+                await host.window.locator('.monaco-editor').first().click();
+                await host.window.keyboard.press('ControlOrMeta+s');
                 for (const { window } of [host, guest]) {
                     await expect(
                         window.locator('.history-row').first(),

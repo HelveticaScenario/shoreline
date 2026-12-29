@@ -31,6 +31,8 @@ interface WorkspaceTreeProps extends TreeActions {
     renamingPath: string | null;
     /** An entry shown under its new name before `fileTree` has it. */
     renamed: RenamedEntry | null;
+    /** Whether dragging an entry onto a folder moves it. */
+    canMove: boolean;
 }
 
 const childrenOf = (entry: FileTreeEntry) =>
@@ -64,6 +66,7 @@ export function WorkspaceTree({
     activeFilePath,
     renamingPath,
     renamed,
+    canMove,
     onOpenFile,
     onContextMenu,
     onRenameCommit,
@@ -221,7 +224,7 @@ export function WorkspaceTree({
                                 entry.path,
                             ) === renamingPath
                         }
-                        disableDrop={refusesDrop}
+                        disableDrop={canMove ? refusesDrop : true}
                         onActivate={(node) =>
                             openNode(
                                 node,

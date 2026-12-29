@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from 'react';
 import electronAPI from '../../electronAPI';
+import { isManagedByHost } from '../../session/sessionBridge';
 import type { FileBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getBufferId } from '../buffers';
@@ -17,6 +18,7 @@ export function useFileActions({
     ensureKeybindingsFile,
     onPathRenamed,
     showError,
+    showNotice,
 }: {
     files: Buffers;
     chooseWorkspace: () => Promise<void>;
@@ -26,6 +28,8 @@ export function useFileActions({
      *  absolute paths. */
     onPathRenamed: (oldPath: string, newPath: string) => void;
     showError: (message: string) => void;
+    /** Tells the user something that is not an error, for a moment. */
+    showNotice: (message: string) => void;
 }) {
     /** Run `action`, reporting a failure as `fallback` when the error has
      *  no message of its own. */
@@ -40,8 +44,13 @@ export function useFileActions({
         }
     };
 
-    const save = (id?: string) =>
-        guarded(() => files.saveFile(id), 'Failed to save file');
+    const save = async (id?: string) => {
+        if (isManagedByHost(id || files.activeBufferId)) {
+            showNotice('Only the host can save files in this session');
+            return;
+        }
+        await guarded(() => files.saveFile(id), 'Failed to save file');
+    };
     const rename = (target?: string, inTree?: boolean) =>
         guarded(
             () => files.renameFile(target, inTree),
@@ -79,11 +88,13 @@ export function useFileActions({
 
     /**
      * Prompt to save or discard dirty file buffers before replacing the
-     * workspace. Returns false if the user cancelled or a save failed.
+     * workspace. A guest is not asked about the host's files, whose edits stay
+     * with the host. Returns false if the user cancelled or a save failed.
      */
     const settleDirtyFiles = async (): Promise<boolean> => {
         const dirty = files.buffers.filter(
-            (b): b is FileBuffer => b.kind === 'file' && b.dirty,
+            (b): b is FileBuffer =>
+                b.kind === 'file' && b.dirty && !isManagedByHost(b.filePath),
         );
         if (dirty.length === 0) {
             return true;
@@ -110,7 +121,7 @@ export function useFileActions({
             }
         } else {
             // Don't Save
-            files.discardUnsavedFiles();
+            files.discardUnsavedFiles(dirty.map((b) => b.filePath));
         }
         return true;
     };

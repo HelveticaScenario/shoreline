@@ -56,19 +56,3 @@ export async function requestUntitledBuffer(
     applyOpenEditorsReply(mirror, res);
     return { path: res.path };
 }
-
-export async function requestPromoteUntitled(
-    mirror: GuestEditorsMirror,
-    untitledPath: string,
-    filePath: string,
-    content: string,
-): Promise<{ path: string; savedContent: string }> {
-    const res = (await mirror.transport.sendRpc('promoteUntitled', {
-        content,
-        filePath: normalizeRelativePath(filePath),
-        untitledPath: normalizeRelativePath(untitledPath),
-    })) as { path: string; savedContent: string };
-    mirror.docs.rename(normalizeRelativePath(untitledPath), res.path);
-    mirror.docs.markSaved(res.path, res.savedContent);
-    return res;
-}
