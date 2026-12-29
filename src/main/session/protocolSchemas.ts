@@ -237,6 +237,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('pathDeleted'),
     }),
     z.object({
+        id: z.string().min(1).max(128),
+        newPath: z.string().min(1).max(1024),
+        type: z.literal('fileMoved'),
+    }),
+    z.object({
         path: z.string().min(1).max(1024),
         type: z.literal('historyChanged'),
     }),
@@ -301,7 +306,7 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
 export type ControlMessage = z.infer<typeof ControlMessageSchema>;
 
 export const RpcReopenFileParamSchema = z.object({
-    clients: z.array(z.number().int().nonnegative()).max(100_000),
+    id: z.string().min(1).max(128),
     path: z.string().min(1).max(1024),
 });
 

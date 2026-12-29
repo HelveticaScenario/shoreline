@@ -43,6 +43,7 @@ import type {
     GuestPrepareRequest,
 } from './guestPrepareAssets';
 import { GuestTransport } from './guestTransport';
+import { HeldGates } from './heldGates';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { sanitizeControlApplyEvent } from './protocolControlSchemas';
 import { guestKeyFor, normalizeRoomCode } from './roomCode';
@@ -58,7 +59,9 @@ export class GuestSession implements GuestMessageContext {
     readonly role = 'guest' as const;
     status: SessionStatus = 'connecting';
     awaitingApproval = false;
+    /** Whether it is on its way back, until its files are in sync again. */
     reconnecting = false;
+    isAway = false;
     private readonly roomCode: string;
     selfId: string = randomUUID();
     private selfName: string;
@@ -78,6 +81,7 @@ export class GuestSession implements GuestMessageContext {
     readonly assetCache: GuestAssetCache;
     readonly docs: WorkspaceDocStore;
     readonly clockSync = new GuestClockSync();
+    readonly heldGates = new HeldGates();
     readonly transport: GuestTransport;
     private readonly connection: GuestConnection;
     private readonly files: GuestFileClient;
@@ -111,8 +115,9 @@ export class GuestSession implements GuestMessageContext {
                 this.bridge.onYjsUpdate({ filePath, update });
             },
         });
-        this.transport = new GuestTransport(() =>
-            this.isConnected() ? this.connection.channels : null,
+        this.transport = new GuestTransport(
+            () => (this.isConnected() ? this.connection.channels : null),
+            () => !this.reconnecting,
         );
         this.files = new GuestFileClient(
             this.docs,
@@ -133,7 +138,7 @@ export class GuestSession implements GuestMessageContext {
             onControl: (msg) => handleGuestHostMessage(this, msg),
             onLost: () => this.onLost(),
             rejoins: () =>
-                this.reconnecting
+                this.isAway
                     ? (this.peers.find(({ role }) => role === 'host')?.id ??
                       null)
                     : null,
@@ -188,10 +193,15 @@ export class GuestSession implements GuestMessageContext {
      * computer's own clock, and what is typed reaches the host once it is back.
      */
     private onLost(): void {
-        if (this.reconnecting) {
+        if (this.isAway) {
             return;
         }
+        this.isAway = true;
         this.reconnecting = true;
+        // Nobody can tell it that they let go.
+        for (const release of this.heldGates.releaseAll('host')) {
+            this.bridge.onControlApply?.(release);
+        }
         this.assetSync = null;
         this.controlLocks = {};
         this.localAssets.dropHostRequests();
@@ -203,15 +213,28 @@ export class GuestSession implements GuestMessageContext {
         this.emitState();
     }
 
-    /** Shares every open file again, and closes those that are gone. */
+    /**
+     * Shares every open file again, and closes those that are gone. Only then
+     * is it back: an update asked for before would miss what was typed here.
+     */
     onReconnected = (): void => {
+        const { channels } = this.connection;
+        if (!channels) {
+            return;
+        }
+        const known = this.peers.find(({ id }) => id === this.selfId)?.name;
+        if (known !== this.selfName) {
+            channels.sendControl({ name: this.selfName, type: 'renamePeer' });
+        }
+        const isCurrent = () =>
+            !this.disposed && this.connection.channels === channels;
         void this.files
             .reopenAll()
             .then((reopened) => {
-                if (this.disposed) {
+                if (!isCurrent()) {
                     return;
                 }
-                for (const [path, savedContent] of reopened) {
+                for (const { path, savedContent } of reopened) {
                     if (savedContent === null) {
                         this.docs.delete(path);
                         this.bridge.onPathDeleted?.({ path });
@@ -220,10 +243,17 @@ export class GuestSession implements GuestMessageContext {
                         this.bridge.onFileSaved(path, savedContent);
                     }
                 }
+                this.reconnecting = false;
                 this.emitState();
             })
-            // The connection was lost again, and is tried again.
-            .catch(() => {});
+            .catch((err: unknown) => {
+                // Unless the connection was lost again, connecting anew is what
+                // gets the files in sync.
+                if (isCurrent()) {
+                    console.warn('[session] could not reopen a file:', err);
+                    channels.socket.destroy();
+                }
+            });
     };
 
     /** Whether it is in the session, also while the connection is lost. */
@@ -350,8 +380,7 @@ export class GuestSession implements GuestMessageContext {
     }
 
     updateDisplayName(rawName: string): void {
-        const ch = this.connection.channels;
-        if (!this.isConnected() || !ch) {
+        if (!this.isConnected()) {
             return;
         }
         const clean = sanitizeDisplayName(rawName, '');
@@ -362,7 +391,10 @@ export class GuestSession implements GuestMessageContext {
         this.peers = this.peers.map((p) =>
             p.id === this.selfId ? { ...p, name: clean } : p,
         );
-        ch.sendControl({ name: clean, type: 'renamePeer' });
+        this.connection.channels?.sendControl({
+            name: clean,
+            type: 'renamePeer',
+        });
         this.emitState();
     }
 
@@ -551,7 +583,7 @@ export class GuestSession implements GuestMessageContext {
         }
         if (!this.manifestWaitPromise) {
             this.manifestWaitPromise = this.transport
-                .sendRpc('waitManifest', {}, 60_000)
+                .sendRpcBeforeSync('waitManifest', {}, 60_000)
                 .then(() => {
                     this.manifestReady = true;
                 })

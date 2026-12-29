@@ -7,6 +7,7 @@ import {
     type AssetChunkMessage,
     type SessionChannels,
 } from './protocol';
+import { peerKeyOf } from './peerKey';
 import type { ControlMessage } from './protocolSchemas';
 import { topicFromRoomCode } from './roomCode';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -19,7 +20,7 @@ const CONNECT_TIMEOUT_MS = 25_000;
 const REACH_HOST_TIMEOUT_MS = 35_000;
 const RETRY_INTERVAL_MS = 5_000;
 /** How long a host has to let back in a guest whose connection was lost. */
-const REJOIN_TIMEOUT_MS = 10_000;
+const REJOIN_TIMEOUT_MS = 30_000;
 const APPROVAL_WAIT_TIMEOUT_MS = 65_000;
 const LOCAL_NETWORK_HINT =
     process.platform === 'darwin'
@@ -52,6 +53,8 @@ export interface GuestConnectionHooks {
 export class GuestConnection {
     private swarm: Hyperswarm | null = null;
     private retryTimer: ReturnType<typeof setInterval> | null = null;
+    /** The key of the host that let this guest in. */
+    private hostKey: string | null = null;
     channels: SessionChannels | null = null;
     welcomeWaiter: GuestWelcomeWaiter | null = null;
 
@@ -102,6 +105,15 @@ export class GuestConnection {
 
         swarm.on('connection', (socket: Duplex) => {
             if (this.hooks.isDisposed() || this.channels || socket.destroyed) {
+                socket.destroy();
+                return;
+            }
+            // Anyone with the room code can say that they are the host. One who
+            // is not would get this guest's way past the lobby.
+            if (
+                this.hooks.rejoins() !== null &&
+                (this.hostKey === null || peerKeyOf(socket) !== this.hostKey)
+            ) {
                 socket.destroy();
                 return;
             }
@@ -172,9 +184,13 @@ export class GuestConnection {
                     }
                 },
                 onControl: (msg) => {
-                    if (this.channels?.socket === socket) {
-                        this.hooks.onControl(msg);
+                    if (this.channels?.socket !== socket) {
+                        return;
                     }
+                    if (msg.type === 'welcome') {
+                        this.hostKey = peerKeyOf(socket);
+                    }
+                    this.hooks.onControl(msg);
                 },
                 onYjs: (msg) => {
                     let normalized: string;

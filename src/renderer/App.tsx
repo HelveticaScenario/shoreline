@@ -147,6 +147,7 @@ function App() {
         onFileSaved: keybindingsFile.onFileSaved,
         quotes: prettierOptions.quotes,
         refreshFileTree: workspace.refreshFileTree,
+        showError: errors.show,
         workspaceRoot: workspace.root,
     });
     const { buffers, activeBufferId, patchCode } = files;

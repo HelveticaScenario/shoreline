@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { diffEdits, type SourceEdit } from '@shoreline/lang';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
@@ -35,6 +36,11 @@ export interface WorkspaceDocCallbacks {
 }
 
 interface TrackedDoc {
+    /**
+     * Which document it is, wherever it moves: a file made anew at the same
+     * path is another one. A guest's copy has the id of the host's.
+     */
+    id: string;
     /** Mutable current workspace-relative path so `rename` works in place without destroying the doc. */
     path: string;
     doc: Y.Doc;
@@ -61,17 +67,26 @@ export class WorkspaceDocStore {
         return this.docs.get(filePath)?.text.toJSON() ?? null;
     }
 
-    /** Who wrote the document at `filePath`, by Yjs client. */
-    getClients(filePath: string): number[] {
-        const entry = this.docs.get(filePath);
-        return entry
-            ? [...Y.decodeStateVector(Y.encodeStateVector(entry.doc)).keys()]
-            : [];
+    getId(filePath: string): string | null {
+        return this.docs.get(filePath)?.id ?? null;
     }
 
-    /** The path of every document. */
-    get paths(): string[] {
-        return [...this.docs.keys()];
+    /** Takes the document at `filePath` as a copy of the host's document `id`. */
+    setId(filePath: string, id: string): void {
+        const entry = this.docs.get(filePath);
+        if (entry) {
+            entry.id = id;
+        }
+    }
+
+    /** Where document `id` is, or null if there is none. */
+    pathOf(id: string): string | null {
+        return this.all.find((each) => each.id === id)?.path ?? null;
+    }
+
+    /** Every document's id and path. */
+    get all(): Pick<TrackedDoc, 'id' | 'path'>[] {
+        return [...this.docs.values()].map(({ id, path }) => ({ id, path }));
     }
 
     getSavedContent(filePath: string): string | null {
@@ -103,6 +118,7 @@ export class WorkspaceDocStore {
                 : undefined;
         const entry: TrackedDoc = {
             doc,
+            id: randomUUID(),
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,

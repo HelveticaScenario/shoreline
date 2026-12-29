@@ -35,9 +35,29 @@ function unwrapRpcError(err: unknown): Error {
 export class GuestTransport {
     private readonly pendingAssets = new Map<string, PendingAssetDownload>();
 
-    constructor(private readonly getChannels: () => SessionChannels | null) {}
+    constructor(
+        private readonly getChannels: () => SessionChannels | null,
+        /** Whether the host has everything that was typed here. */
+        private readonly isInSync: () => boolean,
+    ) {}
 
+    /**
+     * Asks something of the host. It refuses while the guest is on its way
+     * back, as an update or a save would leave out what was typed meanwhile.
+     */
     async sendRpc(
+        method: string,
+        params: unknown,
+        timeoutMs?: number,
+    ): Promise<unknown> {
+        if (!this.isInSync()) {
+            throw new Error(NOT_CONNECTED);
+        }
+        return this.sendRpcBeforeSync(method, params, timeoutMs);
+    }
+
+    /** Asks something that does not depend on the text being in sync. */
+    async sendRpcBeforeSync(
         method: string,
         params: unknown,
         timeoutMs = RPC_TIMEOUT_MS,

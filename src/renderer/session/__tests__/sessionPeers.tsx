@@ -13,6 +13,8 @@ import { vi } from 'vitest';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import type {
     SessionControlApplyEvent,
+    SessionPathDeletedEvent,
+    SessionPathRenamedEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
     EditKind,
@@ -78,8 +80,8 @@ export class Peer {
         controlApply: new RendererEvent<SessionControlApplyEvent>(),
         cursor: new RendererEvent<never>(),
         fileSaved: new RendererEvent<never>(),
-        pathDeleted: new RendererEvent<never>(),
-        pathRenamed: new RendererEvent<never>(),
+        pathDeleted: new RendererEvent<SessionPathDeletedEvent>(),
+        pathRenamed: new RendererEvent<SessionPathRenamedEvent>(),
         playback: new RendererEvent<SessionPlaybackCommand>(),
         state: new RendererEvent<SessionSnapshot>(),
         yjsUpdate: new RendererEvent<{
@@ -212,6 +214,8 @@ export class Peer {
             onClockConfig: () => {},
             onControlApply: (e) => this.send(this.events.controlApply, e),
             onFileSaved: () => {},
+            onPathDeleted: (e) => this.send(this.events.pathDeleted, e),
+            onPathRenamed: (e) => this.send(this.events.pathRenamed, e),
             onPlaybackCommand: (cmd) => this.send(this.events.playback, cmd),
             onStateChange: (s) => this.send(this.events.state, s),
             onYjsUpdate: (e) => {

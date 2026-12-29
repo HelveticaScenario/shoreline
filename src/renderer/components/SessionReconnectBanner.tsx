@@ -1,9 +1,12 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
     getSessionBridgeState,
     subscribeSessionBridge,
 } from '../session/sessionBridge';
 import { Banner, Button } from './ui';
+
+/** After this long, the host is more likely gone than its network. */
+const LONG_MS = 60_000;
 
 /** Tells a guest that it lost the host, and what still works until it is back. */
 export function SessionReconnectBanner({ onLeave }: { onLeave: () => void }) {
@@ -11,9 +14,26 @@ export function SessionReconnectBanner({ onLeave }: { onLeave: () => void }) {
         subscribeSessionBridge,
         getSessionBridgeState,
     );
-    if (snapshot.status !== 'connected' || !snapshot.reconnecting) {
-        return null;
-    }
+    return snapshot.status === 'connected' && snapshot.reconnecting ? (
+        <Reconnecting
+            hostName={snapshot.hostName ?? 'the host'}
+            onLeave={onLeave}
+        />
+    ) : null;
+}
+
+function Reconnecting({
+    hostName,
+    onLeave,
+}: {
+    hostName: string;
+    onLeave: () => void;
+}) {
+    const [isLong, setIsLong] = useState(false);
+    useEffect(() => {
+        const timer = setTimeout(() => setIsLong(true), LONG_MS);
+        return () => clearTimeout(timer);
+    }, []);
     return (
         <Banner
             tone="warning"
@@ -25,9 +45,11 @@ export function SessionReconnectBanner({ onLeave }: { onLeave: () => void }) {
                 </Button>
             }
         >
-            Lost the connection to {snapshot.hostName ?? 'the host'}.
-            Reconnecting… The patch plays on, and what you type is shared once
-            you are back.
+            Lost the connection to {hostName}.{' '}
+            {isLong
+                ? 'Still reconnecting, but they may have ended the session. '
+                : 'Reconnecting… '}
+            The patch plays on, and what you type is shared once you are back.
         </Banner>
     );
 }

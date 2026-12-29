@@ -15,6 +15,7 @@ import type {
     GuestPrepareRequest,
 } from './guestPrepareAssets';
 import type { GuestTransport } from './guestTransport';
+import type { HeldGates } from './heldGates';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { sanitizeControlApplyEvent } from './protocolControlSchemas';
 import type { ControlMessage } from './protocolSchemas';
@@ -30,8 +31,8 @@ export interface GuestWelcomeWaiter {
 export interface GuestMessageContext {
     status: SessionStatus;
     awaitingApproval: boolean;
-    /** Whether the connection was lost, and the guest is on its way back. */
-    reconnecting: boolean;
+    /** Whether the connection was lost, and the host has not let it back in. */
+    isAway: boolean;
     selfId: string;
     hostName: string | null;
     peers: SessionPeer[];
@@ -50,6 +51,8 @@ export interface GuestMessageContext {
     readonly assetCache: GuestAssetCache;
     readonly docs: WorkspaceDocStore;
     readonly clockSync: GuestClockSync;
+    /** The momentary buttons that others hold down. */
+    readonly heldGates: HeldGates;
     readonly transport: GuestTransport;
     emitState: (treeChanged?: boolean) => void;
     startClockSync: () => void;
@@ -59,7 +62,7 @@ export interface GuestMessageContext {
     /** Sends the host everything this guest holds of an open file. */
     sendDocState: (filePath: string) => void;
     onDisconnect: (reason: string) => void;
-    /** Runs once the host has let this guest back in. */
+    /** Runs once the host has let this guest back in, to sync its files. */
     onReconnected: () => void;
 }
 
@@ -71,7 +74,7 @@ export function handleGuestHostMessage(
         return;
     }
     if (
-        (ctx.status !== 'connected' || ctx.reconnecting) &&
+        (ctx.status !== 'connected' || ctx.isAway) &&
         msg.type !== 'awaitingApproval' &&
         msg.type !== 'joinDenied' &&
         msg.type !== 'welcome'
@@ -101,11 +104,11 @@ export function handleGuestHostMessage(
             break;
         }
         case 'welcome': {
-            const isBack = ctx.reconnecting;
+            const isBack = ctx.isAway;
             if (ctx.status === 'connected' && !isBack) {
                 break;
             }
-            ctx.reconnecting = false;
+            ctx.isAway = false;
             const wasWaitingApproval = ctx.awaitingApproval;
             ctx.awaitingApproval = false;
             ctx.selfId = msg.assignedPeerId;
@@ -201,6 +204,7 @@ export function handleGuestHostMessage(
             {
                 const sanitized = sanitizeControlApplyEvent(msg.event);
                 if (sanitized) {
+                    ctx.heldGates.note(sanitized, 'host');
                     ctx.bridge.onControlApply?.(sanitized);
                 }
             }
@@ -241,6 +245,18 @@ export function handleGuestHostMessage(
                     newPath: newNorm,
                     oldPath: oldNorm,
                 });
+            } catch {
+                // Ignore invalid path from peer.
+            }
+            break;
+        case 'fileMoved':
+            try {
+                const oldPath = ctx.docs.pathOf(msg.id);
+                const newPath = normalizeRelativePath(msg.newPath);
+                if (oldPath !== null && oldPath !== newPath) {
+                    ctx.docs.rename(oldPath, newPath);
+                    ctx.bridge.onPathRenamed?.({ newPath, oldPath });
+                }
             } catch {
                 // Ignore invalid path from peer.
             }

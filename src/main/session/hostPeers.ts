@@ -23,6 +23,7 @@ import {
     type SessionChannels,
     type YjsWireMessage,
 } from './protocol';
+import { peerKeyOf } from './peerKey';
 import type { ControlMessage } from './protocolSchemas';
 import { PEER_PALETTE } from '../../shared/palette';
 
@@ -77,10 +78,13 @@ export class HostPeerRegistry {
     private readonly pendingSockets = new Set<Duplex>();
     private peers: SessionPeer[];
     private colorCounter = 1;
-    /** Every guest admitted so far, by guest key, so a rejoin restores its id and color. */
+    /**
+     * Every guest admitted so far, by guest key, so a rejoin restores its id and
+     * color. `connectionKey` is that of the copy of the app let in last.
+     */
     private readonly identities = new Map<
         string,
-        { id: string; color: string }
+        { id: string; color: string; connectionKey: string | null }
     >();
 
     constructor(
@@ -208,14 +212,15 @@ export class HostPeerRegistry {
         if (!identity) {
             identity = {
                 color: PEER_COLORS[this.colorCounter++ % PEER_COLORS.length],
+                connectionKey: null,
                 id: randomUUID(),
             };
             this.identities.set(guestKey, identity);
         }
+        identity.connectionKey = peerKeyOf(channels.socket);
         const { color, id: peerId } = identity;
         // A guest can rejoin before its dropped connection is noticed. Another
-        // copy of the app can also still be on the old one, and has to leave, or
-        // the two would keep taking the guest's place from each other.
+        // copy of the app can also still be on the old one, and has to leave.
         const stale = this.guests.get(peerId);
         if (stale) {
             this.removeGuest(peerId, stale);
@@ -261,6 +266,26 @@ export class HostPeerRegistry {
         this.broadcastPeers();
         this.callbacks.emitState();
         return peer.id;
+    }
+
+    /**
+     * Why a guest that says it was in the session of host `rejoins` cannot come
+     * back without the lobby, or null if it can. Its connection proves who it
+     * is: a guest key can be repeated by whoever it was sent to.
+     */
+    private refusalOf(
+        rejoins: string,
+        guestKey: string,
+        socket: Duplex,
+    ): string | null {
+        const identity = this.identities.get(guestKey);
+        if (rejoins !== this.selfId || !identity) {
+            return 'That session has ended. Join again to be in the new one.';
+        }
+        return identity.connectionKey !== null &&
+            identity.connectionKey === peerKeyOf(socket)
+            ? null
+            : REPLACED;
     }
 
     private removeGuest(peerId: string, guest: ConnectedGuest): void {
@@ -353,11 +378,13 @@ export class HostPeerRegistry {
                         this.pendingSockets.delete(socket);
                         if (msg.rejoins !== undefined) {
                             // Its text can only be merged into the session it
-                            // was in, and only a guest let into that knows it.
-                            if (
-                                msg.rejoins === this.selfId &&
-                                this.identities.has(msg.guestKey)
-                            ) {
+                            // was in.
+                            const refusal = this.refusalOf(
+                                msg.rejoins,
+                                msg.guestKey,
+                                socket,
+                            );
+                            if (refusal === null) {
                                 peerId = this.admit(
                                     channels,
                                     sanitizeDisplayName(msg.name, 'Guest'),
@@ -366,10 +393,7 @@ export class HostPeerRegistry {
                                 );
                             } else {
                                 denied = true;
-                                refuseGuest(
-                                    channels,
-                                    'That session has ended. Join again to be in the new one.',
-                                );
+                                refuseGuest(channels, refusal);
                             }
                             return;
                         }
