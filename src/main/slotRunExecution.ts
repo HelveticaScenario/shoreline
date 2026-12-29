@@ -114,17 +114,19 @@ export function createSlotRunExecution({
 
     /**
      * Loads `target` in the workspace at `root`. A run that replaces one still
-     * loading the same file joins that load, which cannot be stopped, so
-     * updating again during a slow load does not start it over.
+     * loading the same file waits for that load, which cannot be stopped, so
+     * updating again during a slow load does not start it over. Loading it then
+     * takes no time, unless the file changed meanwhile.
      */
-    function preload(
+    async function preload(
         target: PreloadAssetTarget,
         root: string | null,
     ): Promise<unknown> {
         const key = JSON.stringify([root, target]);
         const running = loading.get(key);
         if (running) {
-            return running;
+            await running.catch(() => {});
+            return preload(target, root);
         }
         const load = startPreload(target, root).finally(() =>
             loading.delete(key),

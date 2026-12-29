@@ -237,7 +237,7 @@ describe('slot runs against the engine', () => {
         expect(engine.committed).toEqual([staged]);
     });
 
-    it('joins the load of a sample that a run it replaces is still loading', async () => {
+    it('waits for the load of a sample that a run it replaces is still loading', async () => {
         const { engine, runs } = slotRunsHarness();
         const update = (signal: AbortSignal) => {
             const started = runs.startSlotRun({
@@ -254,8 +254,9 @@ describe('slot runs against the engine', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(engine.preloads).toEqual(['/wavs/kick.wav']);
         engine.loadSamples();
+        // The file may have changed since, so it is asked for once more.
+        await vi.waitFor(() => expect(engine.preloads).toHaveLength(2));
         await Promise.allSettled([first, second]);
-        expect(engine.preloads).toEqual(['/wavs/kick.wav']);
     });
 
     it('notes for the history the file of each run', async () => {

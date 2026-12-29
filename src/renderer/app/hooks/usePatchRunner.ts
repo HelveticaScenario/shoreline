@@ -45,8 +45,8 @@ import {
     type PendingSlotRun,
     beginSlotRun,
     clearSlotRunState,
+    closeSlotRunBuffer,
     dropSlotRun,
-    getSlotRunState,
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
@@ -150,18 +150,12 @@ export function usePatchRunner({
     } | null>(null);
     const buffersRef = useRef(buffers);
     useEffect(() => {
-        const { sourceId } = getSlotRunState();
-        const isOpenIn = (open: EditorBuffer[]) =>
-            open.some(({ id }) => id === sourceId);
-        // A new untitled buffer can take the id of the one that closed, and
-        // has nothing of what that one plays.
-        if (
-            sourceId !== null &&
-            isUntitledId(sourceId) &&
-            isOpenIn(buffersRef.current) &&
-            !isOpenIn(buffers)
-        ) {
-            clearSlotRunState();
+        // One that is saved keeps its id.
+        const open = new Set(buffers.map(({ id }) => id));
+        for (const { id, kind } of buffersRef.current) {
+            if (kind === 'untitled' && !open.has(id)) {
+                closeSlotRunBuffer(id);
+            }
         }
         buffersRef.current = buffers;
     }, [buffers]);
