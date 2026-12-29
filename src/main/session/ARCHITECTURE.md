@@ -55,6 +55,10 @@ finds each file by its document's ID (`workspaceDoc.ts`), so one that was rename
 is renamed here too. One that was deleted closes, with what was typed in it, and
 so does one made anew at the same path, whose text would otherwise be there twice.
 
+A guest that is not told that the session has ended looks for the host in vain. So
+a host that ends it, or quits, keeps each connection open until its guest has
+heard, for a second at most (`closeOnceHeard` in `hostJoinGate.ts`).
+
 Each connection carries four channels (`protocol.ts`):
 
 | Channel   | Carries                                                                                                    |

@@ -11,11 +11,7 @@ import type {
 } from '../../shared/sessionTypes';
 import { sanitizeDisplayName } from './clockSync';
 import type { HostAssetStore } from './hostAssetStore';
-import {
-    flushAndDestroySockets,
-    HostJoinGate,
-    refuseGuest,
-} from './hostJoinGate';
+import { closeOnceHeard, HostJoinGate, refuseGuest } from './hostJoinGate';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
@@ -484,7 +480,7 @@ export class HostPeerRegistry {
             }
         }
 
-        await flushAndDestroySockets(endingSockets);
+        await closeOnceHeard(endingSockets);
 
         for (const guest of this.guests.values()) {
             guest.channels.socket.destroy();

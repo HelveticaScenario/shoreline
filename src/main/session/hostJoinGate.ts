@@ -6,6 +6,8 @@ import type { SessionChannels } from './protocol';
 
 const APPROVAL_TIMEOUT_MS = 60_000;
 const MAX_PENDING_JOIN_REQUESTS = 16;
+/** How long a guest has to take in the last thing it is told. */
+const CLOSE_TIMEOUT_MS = 1_000;
 
 export interface PendingJoinEntry {
     request: PendingJoinRequest;
@@ -23,11 +25,7 @@ export function refuseGuest(channels: SessionChannels, reason: string): void {
     if (!socket.destroyed) {
         socket.end();
     }
-    setTimeout(() => {
-        if (!socket.destroyed) {
-            socket.destroy();
-        }
-    }, 500);
+    void closeOnceHeard([socket]);
 }
 
 /**
@@ -148,16 +146,31 @@ export class HostJoinGate {
     }
 }
 
-export async function flushAndDestroySockets(
-    endingSockets: readonly Duplex[],
+/**
+ * Waits for each of the ended `sockets` to close, which its other end does once
+ * it has taken in all it was sent, and closes those that take too long. A packet
+ * that gets lost is only sent again while its connection is open.
+ */
+export async function closeOnceHeard(
+    sockets: readonly Duplex[],
 ): Promise<void> {
-    if (endingSockets.length === 0) {
-        return;
-    }
-    await new Promise((r) => setTimeout(r, 30));
-    for (const sock of endingSockets) {
-        if (!sock.destroyed) {
-            sock.destroy();
-        }
-    }
+    await Promise.all(
+        sockets.map(
+            (socket) =>
+                new Promise<void>((resolve) => {
+                    if (socket.destroyed) {
+                        resolve();
+                        return;
+                    }
+                    const timer = setTimeout(
+                        () => socket.destroy(),
+                        CLOSE_TIMEOUT_MS,
+                    );
+                    socket.once('close', () => {
+                        clearTimeout(timer);
+                        resolve();
+                    });
+                }),
+        ),
+    );
 }

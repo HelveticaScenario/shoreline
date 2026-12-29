@@ -3244,7 +3244,7 @@ let quitFlushed = false;
 function flushBeforeQuit(): Promise<void> {
     quitFlush ??= Promise.all([
         sessionManager.isActive()
-            ? atMost(sessionManager.leaveSession(), 150)
+            ? atMost(sessionManager.leaveSession(), 1000)
             : null,
         atMost(histories.flush(), 1000),
     ]).then(() => {
