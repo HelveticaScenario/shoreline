@@ -77,7 +77,10 @@ describe('moveEntry', () => {
         await moveEntry(at('set'), at('lib', 'set'));
         expect(read('lib', 'set', 'in', 'out.sl')).toBe('a');
         expect(read('lib', 'set', 'in', 'near.sl')).toBe('x');
-        expect(fs.readlinkSync(at('lib/set/in/near.sl'))).toBe('../x.sl');
+        // Windows stores a link's target with backslashes.
+        expect(fs.readlinkSync(at('lib/set/in/near.sl'))).toBe(
+            path.join('..', 'x.sl'),
+        );
         expect(fs.readdirSync(at('lib/set/in')).sort()).toEqual([
             'near.sl',
             'out.sl',
