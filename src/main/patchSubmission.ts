@@ -146,7 +146,13 @@ export function createPatchSubmission(host: SlotRunHost) {
                 applied !== updateId &&
                 attempt < maxBaselineRetries
             ) {
-                stamp = prepareRetry(synth, patch, updateId, waiting, stamp);
+                stamp = prepareRetry(
+                    synth,
+                    patch,
+                    updateId,
+                    waiting || atBar !== undefined,
+                    stamp,
+                );
                 continue;
             }
             return { ...outcome, queued: waiting };

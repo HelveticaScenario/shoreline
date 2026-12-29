@@ -69,7 +69,7 @@ class FakeEngine {
         this.queued = null;
     }
     beginPatchUpdate = () => 0;
-    getModuleParams = () => ({});
+    getModuleParams = (_ids: string[]): Record<string, unknown> => ({});
     getWavCacheSnapshot = () => [];
     setWavWorkspace = () => {};
     mixerGates = () => null;

@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import type { PatchMixerSpec } from '@modular/core';
+import type { PatchGraph, PatchMixerSpec } from '@modular/core';
 import { describe, expect, it, vi } from 'vitest';
 import { sliderText } from './playedRunsFixture';
 import { slotRunsHarness } from './slotRunsHarness';
@@ -92,6 +92,36 @@ describe('slot runs against the engine', () => {
         expect(engine.mixerSpec).toHaveBeenCalledWith(engine.sent[0]);
         expect(mixers[0]!.strips[0].mute).toBe(false);
         expect(mixers[1]).toEqual(mutedSpec());
+    });
+
+    it('sends a switch held for its session bar again as it was sent', async () => {
+        const { engine, run } = slotRunsHarness();
+        await run(['bass: $saw("c2")'], 'NextBar');
+        engine.supersedePrepares = true;
+        const send = engine.updatePatch.bind(engine);
+        const patches: PatchGraph[] = [];
+        engine.updatePatch = (patch, trigger) => {
+            patches.push(structuredClone(patch));
+            const waiting = engine.queued;
+            const sent = send(patch, trigger);
+            if (waiting !== null) {
+                engine.landQueued();
+            }
+            return sent;
+        };
+        // What the playing song has under the ids both songs share.
+        engine.getModuleParams = vi.fn((ids: string[]) =>
+            Object.fromEntries(ids.map((id) => [id, { freq: 'other song' }])),
+        );
+
+        await run(['bass: $saw("c3")'], 'Immediate', {
+            atBar: 0,
+            sourceId: 'other',
+        });
+
+        expect(patches).toHaveLength(2);
+        expect(patches[1]).toEqual(patches[0]);
+        expect(engine.getModuleParams).not.toHaveBeenCalled();
     });
 
     it('plays a run that switches buffers as it was sent', async () => {
