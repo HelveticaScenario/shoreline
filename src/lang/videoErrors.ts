@@ -107,7 +107,7 @@ export const MISSING_MEMBERS: Readonly<
         ],
         [
             'feedback',
-            '`$v` has no `feedback`. End a label in a number, and read its last frame with `$v.src`: write `loop$1: $v.src(1).scale(1.01).mult(0.9).add($v.shape(0.1))`, and show it with `show: $v.src(1)`.',
+            '`$v` has no `feedback`. In its own line, the name of a label is its last frame: write `trail: trail.scale(1.01).mult(0.9).add($v.shape(0.1))`.',
         ],
     ]),
     picture: new Map([

@@ -75,18 +75,18 @@ Beside that line:
 
 ## Layout
 
-| Area                          | Files                                                                                                                                                                                                                                              |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Parser and its plugins        | `parser.ts`, `parserInternals.ts`, `acornPlugin.ts`, `colonPlugin.ts`, `typescriptPlugin.ts`, `lenientPlugin.ts`                                                                                                                                   |
-| Recovery from broken text     | `statementRecovery.ts`, `statementStart.ts`, `looseRecovery.ts`, `brokenLines.ts`, `brokenText.ts`, `castArrow.ts`                                                                                                                                 |
-| AST types and queries         | `ast.ts`, `estreeNodes.ts`, `statementNodes.ts`, `typescriptNodes.ts`, `nodeBase.ts`, `astLiterals.ts`, `nodeQueries.ts`, `walk.ts`                                                                                                                |
-| Scopes and `:=` hoisting      | `scope.ts`, `scopeBuilder.ts`, `oncePer.ts`, `scopeNames.ts`, `hoistAnalysis.ts`, `bindingUses.ts`, `bindingNames.ts`, `runOrder.ts`                                                                                                               |
-| Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`, `suffixErrors.ts`, `pictureReads.ts`, `missingMembers.ts`, `videoErrors.ts`                                                                            |
-| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackKinds.ts`, `kindSets.ts`, `dslKinds.ts`, `heldValues.ts`, `videoNames.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts`                   |
-| Facts for the language server | `runTable/`, `effects/`, `moduleNames.ts`, `takenNames.ts`, `sends.ts`, `wrongSends.ts`, `trackPlays.ts`, `tsDeclaration.ts`                                                                                                                       |
-| Slots                         | `slotTree.ts`, `slots/`, `pairing.ts`, `semanticFacets.ts`, `facets/`                                                                                                                                                                              |
-| Edits                         | `textEdit.ts`, `edits/`, `controls/`, `extract/`, `inline/`, `rename/`, `cursor.ts`, `slotPath.ts`                                                                                                                                                 |
-| Formatting                    | `prettierPlugin.ts`, `prettierTree.ts`, `prettierShoreline.ts`, `prettierNodes.ts`, `prettierLocations.ts`, `prettierWetChain.ts`, `prettierQuotes.ts`, `requote.ts`, `quoteText.ts`, `statementFormat.ts`, `sameProgram.ts`, `replaceChildren.ts` |
+| Area                          | Files                                                                                                                                                                                                                                               |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parser and its plugins        | `parser.ts`, `parserInternals.ts`, `acornPlugin.ts`, `colonPlugin.ts`, `typescriptPlugin.ts`, `lenientPlugin.ts`                                                                                                                                    |
+| Recovery from broken text     | `statementRecovery.ts`, `statementStart.ts`, `looseRecovery.ts`, `brokenLines.ts`, `brokenText.ts`, `castArrow.ts`                                                                                                                                  |
+| AST types and queries         | `ast.ts`, `estreeNodes.ts`, `statementNodes.ts`, `typescriptNodes.ts`, `nodeBase.ts`, `astLiterals.ts`, `nodeQueries.ts`, `walk.ts`                                                                                                                 |
+| Scopes and `:=` hoisting      | `scope.ts`, `scopeBuilder.ts`, `oncePer.ts`, `scopeNames.ts`, `hoistAnalysis.ts`, `bindingUses.ts`, `bindingNames.ts`, `runOrder.ts`                                                                                                                |
+| Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`, `suffixErrors.ts`, `pictureReads.ts`, `missingMembers.ts`, `videoErrors.ts`                                                                             |
+| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackKinds.ts`, `kindSets.ts`, `dslKinds.ts`, `heldValues.ts`, `videoNames.ts`, `trackTypes.ts`, `valueSources.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts` |
+| Facts for the language server | `runTable/`, `effects/`, `moduleNames.ts`, `takenNames.ts`, `sends.ts`, `wrongSends.ts`, `trackPlays.ts`, `tsDeclaration.ts`                                                                                                                        |
+| Slots                         | `slotTree.ts`, `slots/`, `pairing.ts`, `semanticFacets.ts`, `facets/`                                                                                                                                                                               |
+| Edits                         | `textEdit.ts`, `edits/`, `controls/`, `extract/`, `inline/`, `rename/`, `cursor.ts`, `slotPath.ts`                                                                                                                                                  |
+| Formatting                    | `prettierPlugin.ts`, `prettierTree.ts`, `prettierShoreline.ts`, `prettierNodes.ts`, `prettierLocations.ts`, `prettierWetChain.ts`, `prettierQuotes.ts`, `requote.ts`, `quoteText.ts`, `statementFormat.ts`, `sameProgram.ts`, `replaceChildren.ts`  |
 
 ## Parsing
 
@@ -303,7 +303,9 @@ __SlExpectedN`: it is checked as its place expects while its name keeps the
 Each track name is declared with a fixed type, so tracks can read each other,
 or themselves, in any order without tsc having to infer one track's type from
 another's. `trackTypes.ts` declares a bus's name a `BusTap`, a group's a
-`GroupTap`, a picture's a `VideoTrackTap` and any other a `TrackTap`. While the patch
+`GroupTap`, a picture's a `VideoTrackTap` and any other a `TrackTap`. While the first
+step of a track that builds on itself is typed (`trail: trail.`), its name is both, so
+the members of a sound and of a picture are offered. While the patch
 uses `$scopeXY`, which no patch has, the name of a track whose kind cannot be told is
 an `any`, so that what `$scopeXY` makes has one error, wherever the patch keeps it.
 
@@ -353,8 +355,8 @@ tracks, in this order:
 
 - What makes a picture or a sound in the loop is read as anywhere else.
 - A track that then still leads only to itself is a picture when one of its methods
-  is given one, as in `trail: trail.add($v.shape(0.1))`. The patch still has no
-  errors here: the run reports a picture that reads itself.
+  is given one, as in `trail: trail.add($v.shape(0.1))`, which builds on its last
+  frame, or when it calls one that no sound's name has, as in `trail.scale(1.02)`.
 - A loop with nothing that tells its kind (`a: b`, `b: a`) cannot be told, and plays
   as sound.
 

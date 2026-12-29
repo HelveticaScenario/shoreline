@@ -1,17 +1,16 @@
 kind: Breaking
 body: |-
-    `$v.feedback` and `$v.buffer` are gone. End a label in `$1` to keep its picture for the next frame, and read it with `$v.src(1)`. Chain `.scale`, `.rotate` and `.scroll` in place of `zoom`, `rotate`, `shiftX` and `shiftY`, and write `edge` as in `$v.src(1, { edge: 'repeat' })`:
+    `$v.feedback` and `$v.buffer` are gone. In its own line, the name of a labelled picture is its last frame. Chain `.scale`, `.rotate` and `.scroll` in place of `zoom`, `rotate`, `shiftX` and `shiftY`:
 
     ```js
     // before
     $v.feedback((prev) => prev.mult(0.95).add($v.shape(0.1)), { zoom: 1.03 }).out()
 
     // after
-    loop$1: $v.src(1).scale(1.03).mult(0.95).add($v.shape(0.1))
-    show: $v.src(1)
+    trail: trail.scale(1.03).mult(0.95).add($v.shape(0.1))
     ```
 
-    A `$v.buffer` becomes a number in the same way:
+    For a `$v.buffer`, or an `edge`, end a label in `$1` to keep its picture for the next frame, and read it with `$v.src(1)`, as in `$v.src(1, { edge: 'repeat' })`:
 
     ```js
     // before

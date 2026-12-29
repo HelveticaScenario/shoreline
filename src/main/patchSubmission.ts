@@ -116,6 +116,7 @@ export function createPatchSubmission(host: SlotRunHost) {
                 placement.playingSourceId,
                 sourceId,
             );
+            playedRuns.check();
             const { errors, updateId } = synth.updatePatch(
                 patch,
                 trigger,

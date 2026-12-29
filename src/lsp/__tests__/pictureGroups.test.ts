@@ -74,6 +74,125 @@ describe('errors', () => {
     });
 
     test.each([
+        [
+            'mult',
+            2551,
+            'let p = trail.mult(0.95)\np = p.add($v.shape(0.1))\ntrail: p',
+        ],
+        [
+            'scale',
+            2339,
+            'let p = trail.scale(1.02)\np = p.add($v.shape(0.1))\ntrail: p',
+        ],
+    ])(
+        'has it where a track that builds on itself hides that it is one: %s',
+        async (method, code, patch) => {
+            expect(await errorsIn(patch)).toEqual([
+                [code, method, unwrittenKindMessage('video', 'trail')],
+            ]);
+        },
+    );
+
+    test.each([
+        ['$saw(1).add(a)', 'hue'],
+        ['sounds[0]', 'color'],
+        ['kit.lead', 'scale'],
+        ['held', 'repeat'],
+        ['a.amp(0.5)', 'kaleid'],
+    ])('has none for what the sound %s lacks', async (value, method) => {
+        const sounds = `const sounds = [$saw(1)]
+const kit = { lead: $\`c e g\` }
+let held = $saw(1)`;
+        expect(
+            await errorsIn(`${sounds}\na: ${value}\nb: a.${method}(2)`),
+        ).toEqual([
+            [
+                2339,
+                method,
+                `Property '${method}' does not exist on type 'TrackTap'.`,
+            ],
+        ]);
+    });
+
+    test('has none for a sound made from one that the checker knows nothing of', async () => {
+        const patch = `const pick = (xs, i) => xs[i]
+lead: pick([$saw(1), $sine(2)], 0)
+fat: lead.add($saw(2))`;
+        expect(await errorsIn(`${patch}\nx: fat.scale(2)`)).toEqual([
+            [
+                2339,
+                'scale',
+                "Property 'scale' does not exist on type 'TrackTap'.",
+            ],
+        ]);
+        const [[, at, message]] = await errorsIn(`${patch}\nkick$fat: $saw(1)`);
+        expect(at).toBe('fat');
+        expect(message).toContain('fat is not a group');
+    });
+
+    test.each(['[$v.osc(1)][0]', 'true ? $v.osc(10) : $saw(1)'])(
+        'has it on the methods of the picture %s, which its line hides',
+        async (value) => {
+            const untold = unwrittenKindMessage('video');
+            expect(await errorsIn(`a: ${value}\nb: a.kaleid(2)`)).toEqual([
+                [2345, value, untold],
+                [2339, 'kaleid', unwrittenKindMessage('video', 'a')],
+            ]);
+        },
+    );
+
+    test.each([
+        ['p'],
+        ['[p][0]'],
+        ['shapes.p'],
+        ['held'],
+        ['mk()'],
+        ['p.add(1)'],
+        ['true ? $saw(1) : p'],
+    ])('has it through a track with the value %s', async (value) => {
+        const untold = '[$v.osc(1)][0]';
+        const patch = `const shapes = { p }
+let held = p
+function mk() { return p }
+p: ${untold}
+a: ${value}
+b: a
+c: b.kaleid(2)`;
+        expect(await errorsIn(patch)).toEqual([
+            [2345, untold, unwrittenKindMessage('video')],
+            [2339, 'kaleid', unwrittenKindMessage('video', 'b')],
+        ]);
+    });
+
+    test('has none on the group of a track made from a picture that its line hides', async () => {
+        const patch = `shapes: $v.group()
+p: [$v.osc(1)][0]
+a$shapes: p.add(1)`;
+        expect(await errorsIn(patch)).toEqual([
+            [2345, '[$v.osc(1)][0]', unwrittenKindMessage('video')],
+        ]);
+    });
+
+    test.each([
+        ['mix.lead'],
+        ['sounds[0].amp(p)'],
+        ['sounds[0].amp(told.toCV())'],
+        ['p.toCV()'],
+    ])('has none for the sound %s beside a picture', async (value) => {
+        const patch = `const sounds = [$saw(1)]
+const mix = { lead: sounds[0], p, told }
+told: $v.osc(1)
+p: [$v.osc(1)][0]
+a: ${value}
+b: a.kaleid(2)`;
+        expect((await errorsIn(patch)).at(-1)).toEqual([
+            2339,
+            'kaleid',
+            "Property 'kaleid' does not exist on type 'TrackTap'.",
+        ]);
+    });
+
+    test.each([
         ['tr', 'shapes: $v.group().tr'],
         ['hue', 'shapes: $v.group().hue(0.2)'],
     ])(

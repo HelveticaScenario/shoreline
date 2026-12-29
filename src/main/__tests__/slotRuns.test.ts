@@ -18,6 +18,33 @@ describe('slot runs against the engine', () => {
         expect(engine.applied).toBe(applied);
     });
 
+    it.each(['prepared off the main thread', 'submitted on it', 'staged'])(
+        'tells of a run that landed just before the next one, %s, plays',
+        async (route) => {
+            const { engine, heard, run, runs } = slotRunsHarness();
+            engine.supersedePrepares = route === 'submitted on it';
+            const first = ['bass: $saw("c2")'];
+            const second = ['bass: $saw("c3")'];
+            await run(['bass: $saw("c1")']);
+            await run(first, 'NextBar');
+            engine.landQueued();
+            if (route === 'staged') {
+                await runs.prepareSessionPatch(
+                    'song.sl',
+                    second.join('\n'),
+                    [],
+                    new AbortController().signal,
+                );
+            }
+
+            await run(second, undefined, {
+                sourceId: route === 'staged' ? '/ws/song.sl' : 'song',
+            });
+
+            expect(heard).toEqual(['bass: $saw("c1")', ...first, ...second]);
+        },
+    );
+
     it('answers a patch the engine graph check refuses with its errors and source lines', async () => {
         const { engine, run } = slotRunsHarness();
 

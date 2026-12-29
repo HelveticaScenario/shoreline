@@ -36,6 +36,8 @@ const RESOURCES: Record<VideoResource['kind'], VideoResource> = {
     picture: { kind: 'picture', number: 1 },
     scope: { index: 0, kind: 'scope' },
     source: { index: 0, kind: 'source' },
+    last: { key: 't', kind: 'last' },
+    own: { key: 't', kind: 'own' },
     track: { key: 't', kind: 'track' },
 };
 

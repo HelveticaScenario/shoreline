@@ -52,7 +52,13 @@ export function createSessionPatchStaging(
     { execute }: SlotRunExecution,
     { noteRun, recordRun }: PatchSubmission,
 ) {
-    const { activeWorkspaceRoot, appliedPatch, submittedRuns, synth } = host;
+    const {
+        activeWorkspaceRoot,
+        appliedPatch,
+        playedRuns,
+        submittedRuns,
+        synth,
+    } = host;
 
     let stagedSessionPatch: StagedSessionPatch | null = null;
     let stagedSessionPrepareGen = 0;
@@ -173,6 +179,7 @@ export function createSessionPatchStaging(
             return null;
         }
         const resetClock = isBufferSwitch(baseline.sourceId, request.sourceId);
+        playedRuns.check();
         const committed = synth.commitPreparedPatch(
             staged.updateId,
             request.trigger,

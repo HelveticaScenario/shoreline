@@ -89,9 +89,28 @@ track.
 
 ## Trails and loops
 
-End a label in `$` and a number from 1 to 15 to draw a picture off the screen.
-`$v.src` with that number reads it as it was one frame ago, so a picture that reads
-its own number leaves a trail:
+In its own line, a track's name is its picture one frame ago, so a track that builds
+on itself leaves a trail:
+
+```js
+back: $v.osc(3, $v.time).tint(0.6)
+trail: trail
+  .scale(1.02)
+  .rotate(0.02)
+  .mult(0.97)
+  .layer($v.hsv($v.time.mult(0.1)).mask($v.polygon(5, 0.05)).scroll(0.1))
+```
+
+Each frame, `trail` makes the last one a little larger, turned and fainter, and lays
+the shape on top. The fader and the knobs change what shows and not what the trail
+builds on, and the trail goes on while it is muted.
+
+Two tracks can read each other too. The one on the upper line then reads the other
+one frame late.
+
+To have several tracks in one trail, end their labels in `$` and a number from 1 to
+15. That draws them into a picture off the screen, and `$v.src` with that number reads
+it as it was one frame ago:
 
 ```js
 back: $v.osc(3, $v.time).tint(0.6)
@@ -102,9 +121,7 @@ shape$1: $v.hsv($v.time.mult(0.1))
 show: $v.src(1)
 ```
 
-Each frame, `trail` makes the last one a little larger, turned and fainter, and
-`shape` goes on top. Tracks with the same number share one picture, and `show` puts
-it on the screen. **S** hides only tracks of the same number.
+Tracks with the same number share one picture, and `show` puts it on the screen. **S** hides only tracks of the same number.
 
 `$v.src(0)` reads the last frame of the screen itself.
 

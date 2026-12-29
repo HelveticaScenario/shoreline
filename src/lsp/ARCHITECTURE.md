@@ -67,7 +67,9 @@ There are two ways to ask tsc:
    errors, and track errors that need types, such as a soloed bus or a sound
    from a list in a group of pictures (`trackSemantics.ts`), or a const of options
    that the track does not take (`trackOptionChecks.ts`). tsc finds such an option
-   only where it is written in the call.
+   only where it is written in the call. To tsc, the name of a picture whose line does
+   not show its kind is a sound, so a track made from one takes its kind from that
+   picture.
 5. `tscDiagnostics.ts` maps tsc's errors to the patch and drops those that one
    of the patch's own already covers. `tscMessages.ts` takes generated names out
    and rewords errors about buses, sends, pictures in a list of sounds, `.track()`

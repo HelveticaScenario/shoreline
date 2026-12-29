@@ -3,6 +3,7 @@ import {
     canBePicture,
     diagnostic,
     isPictureGroup,
+    namedTracksIn,
     soundInPictureGroupMessage,
     trackKindOf,
     trackValueName,
@@ -94,6 +95,38 @@ async function readTracks(
     );
 }
 
+/**
+ * The kind of each track, by name. To the checker, the name of a picture that its
+ * line does not tell is a sound's, and so is what is made from it. A track made from
+ * one has the kind of that picture.
+ */
+function kindsOf(
+    { scopes, validation }: OpenDocumentState,
+    facts: readonly TrackFacts[],
+): Map<string, TrackKind> {
+    const tracks = validation.validTracks;
+    const checked = new Map(
+        tracks.map(({ name }, i) => [name.value, facts[i].kind]),
+    );
+    const kindOf = (track: TrackStatement): TrackKind => {
+        const reached = new Set([track]);
+        for (const { body, name } of reached) {
+            const isTold =
+                trackKindOf(body, scopes) !== null ||
+                !canBePicture(body, scopes);
+            if (isTold) {
+                continue;
+            }
+            if (checked.get(name.value) === 'video') {
+                return 'video';
+            }
+            namedTracksIn(body, scopes).forEach((one) => reached.add(one));
+        }
+        return checked.get(track.name.value)!;
+    };
+    return new Map(tracks.map((track) => [track.name.value, kindOf(track)]));
+}
+
 /** The errors in tracks that depend on the types of the patch. */
 export async function checkTracks(
     context: CheckerContext,
@@ -102,9 +135,7 @@ export async function checkTracks(
 ): Promise<TrackChecks> {
     const tracks = doc.validation.validTracks;
     const facts = await readTracks(context, doc, libPath);
-    const kinds = new Map(
-        tracks.map(({ name }, i) => [name.value, facts[i].kind]),
-    );
+    const kinds = kindsOf(doc, facts);
     const diagnostics = await checkTrackOptions(context, doc, kinds);
     const report = (
         code: Parameters<typeof diagnostic>[0],
@@ -118,7 +149,8 @@ export async function checkTracks(
         const { body, label: written, name: label, prefix, suffix } = track;
         const { parsed, raw } = written;
         const { value: name } = label;
-        const { isGlobalName, isSound, kind } = facts[i];
+        const { isGlobalName, isSound } = facts[i];
+        const kind = kinds.get(name);
         if (isGlobalName) {
             report(
                 'TAKEN_NAME',

@@ -35,10 +35,10 @@ import { oncePer } from './oncePer';
 import type { Binding, ScopeIndex } from './scope';
 import { containsSpan } from './spans';
 import { MISSING_MEMBERS } from './videoErrors';
-import { pictureMethod } from './videoNames';
+import { isPictureName, pictureMethod } from './videoNames';
 
 /** The members of a picture that are pictures. */
-const CHANNELS: ReadonlySet<string> = new Set(['r', 'g', 'b', 'a']);
+export const CHANNELS: ReadonlySet<string> = new Set(['r', 'g', 'b', 'a']);
 
 /** What the parameters of a function are given where it is read. */
 interface Frame {
@@ -87,10 +87,10 @@ function frameAround(node: ShorelineNode, frame: Frame | null): Frame | null {
  * A function can call itself, and a track can read itself. The inner use starts
  * with no kinds, and the whole is read again until the inner use has the kinds
  * that the value turns out to have. What still has none then only leads back to
- * itself: a picture given to one of its methods makes it a picture, and a track
- * without one cannot be told. All tracks are read together, and take each of these
- * steps together, so what a track is never depends on which one is asked about
- * first.
+ * itself: a method that no sound's name has, or a picture given to one of its
+ * methods, makes it a picture, and a track without one cannot be told. All tracks
+ * are read together, and take each of these steps together, so what a track is
+ * never depends on which one is asked about first.
  */
 class KindReader {
     /** What each value asked about, and each track's, turned out to be. */
@@ -292,6 +292,9 @@ class KindReader {
         const isUntold = (on & UNTOLD) !== 0;
         if (!isUntold && !(this.isEnding && on === 0)) {
             return pictureOrSound(on);
+        }
+        if (on === 0 && isPictureName(name)) {
+            return VIDEO;
         }
         // Only what the method is given can tell what it is called on.
         const given = args.map((arg) => this.kindsIn(arg, frame));

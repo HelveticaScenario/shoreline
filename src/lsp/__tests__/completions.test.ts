@@ -26,6 +26,49 @@ async function itemAt(patch: string, label: string): Promise<CompletionItem> {
 const resolve = (item: CompletionItem): Promise<CompletionItem> =>
     client.request('completionItem/resolve', item);
 
+describe('a track that builds on itself is offered the members of a picture', () => {
+    test.each([
+        ['trail: trail.mult(0.9).|'],
+        ['trail: trail.hue(0.1).|'],
+        ['trail: trail.scale(1.02).|'],
+        ['trail: trail.add($v.shape(0.1)).|'],
+        ['trail: trail.mult(0.9).ble|'],
+        ['trail$1: trail\n  .scale(1.02)\n  .mult(0.97)\n  .|'],
+        ['trail: trail.scale(1.02).|\nkick: $saw(1)'],
+        ['trail: trail.k|.add($v.shape(0.1))'],
+        ['trail: trail.mult(0.9).pipe((x) => x.|)'],
+        ['trail: trail.mult(0.9).pipe((x) => x.hue(0.1).|)'],
+    ])('%j', async (patch) => {
+        const { labels } = await complete(patch);
+        expect(labels).toEqual(expect.arrayContaining(['blend', 'kaleid']));
+        expect(labels).not.toContain('lpf');
+    });
+
+    test.each(['x: x.|', 'x: x.s|', 'x$1: x.|\nkick: $saw(1)'])(
+        'and those of a sound before its first method: %j',
+        async (patch) => {
+            const { labels } = await complete(patch);
+            expect(labels).toEqual(
+                expect.arrayContaining(['kaleid', 'level', 'lpf', 'scale']),
+            );
+            expect(new Set(labels).size).toBe(labels.length);
+        },
+    );
+
+    test('which show the types of the lib', async () => {
+        for (const label of ['pipe', 'track']) {
+            const { detail } = await resolve(await itemAt('x: x.|', label));
+            expect(detail).toContain('TrackTap & VideoTrackTap');
+            expect(detail).not.toContain('__');
+        }
+    });
+
+    test('and only those of a sound where its methods do not tell', async () => {
+        const { labels } = await complete('loop: loop.add(1).|');
+        expect(labels).toContain('lpf');
+    });
+});
+
 describe('a patch is offered', () => {
     test.each([
         ['modules', '$s|', '$saw'],

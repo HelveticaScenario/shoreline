@@ -572,7 +572,10 @@ export class VideoGraphBuilder implements VideoCore {
             sourceLocation: this.host.sourceLocation(),
             view,
         });
-        this.previews.push({ value: signal.value });
+        this.previews.push({
+            binding: this.host.bindingName(),
+            value: signal.value,
+        });
         return signal;
     };
 
@@ -611,6 +614,7 @@ export class VideoGraphBuilder implements VideoCore {
         }
         const id = `__videoCV_${this.cvCount++}`;
         this.previews.push({
+            binding: this.host.bindingName(),
             cv: { id, size, x, y },
             value: signal.value,
         });
@@ -843,7 +847,9 @@ export class VideoGraphBuilder implements VideoCore {
                     return { ...r, index: scopes.indexOf(r.index) };
                 case 'delay':
                 case 'group':
+                case 'last':
                 case 'mix':
+                case 'own':
                 case 'picture':
                 case 'track':
                     return r;

@@ -37,7 +37,13 @@ export function createSlotRunCommit(
     { execute }: SlotRunExecution,
     { noteRun, recordRun, submitExecution }: PatchSubmission,
 ) {
-    const { appliedPatch, maxBaselineRetries, submittedRuns, synth } = host;
+    const {
+        appliedPatch,
+        maxBaselineRetries,
+        playedRuns,
+        submittedRuns,
+        synth,
+    } = host;
 
     /**
      * Starts the run of `request`, whose text was just read. The engine makes
@@ -151,6 +157,7 @@ export function createSlotRunCommit(
             placement.playingSourceId,
             request.sourceId,
         );
+        playedRuns.check();
         const committed = synth.commitPreparedPatch(
             updateId,
             request.trigger,

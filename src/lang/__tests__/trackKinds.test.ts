@@ -303,7 +303,7 @@ describe('a track is not known to be a picture when its value is', () => {
         // Tracks that lead only to each other.
         ['x'],
         ['x.add(1)'],
-        ['back', 'back: x.scale(2)'],
+        ['back', 'back: x.add(2)'],
         ['true ? back : $v.osc(1)', 'back: front', 'front: back'],
     ])('%s %s', (value, ...before) => {
         expect(kindOf(...before.filter(Boolean), `x: ${value}`)).toBeNull();
@@ -325,6 +325,17 @@ test('functions that call each other many times over are each read once', () => 
             `const f${i} = (a, b) => f${(i + 1) % 60}(b, a).add(f${(i + 7) % 60}(a, b)).add(a)`,
     );
     expect(kindOf(...fs, 'x: f0($v.osc(1), 1)')).toBe('video');
+});
+
+test.each([
+    ['x.scale(1.02)'],
+    ['x.scale(1.02).add(dots.a)', 'const dots = { a: $v.osc(1) }'],
+    ['x.repeat(2).add(dot)', 'let dot = $v.osc(1)'],
+    ['x.shift(0.1).add(dot)', 'let dot = $v.osc(1)'],
+    ['x.mix(dot, 0.1)', 'let dot = $v.osc(1)'],
+    ['back', 'back: x.scale(2)'],
+])('a loop with a method no sound has is a picture: %s', (value, ...before) => {
+    expect(kindOf(...before, `x: ${value}`)).toBe('video');
 });
 
 describe('what a track is', () => {
@@ -382,7 +393,7 @@ describe('what a track is', () => {
         const lines = Array.from(
             { length: 200 },
             (_, i) =>
-                `t${i}: t${(i + 1) % 200}.add(t${(i * 7) % 200}).scale(t${(i * 31) % 200})`,
+                `t${i}: t${(i + 1) % 200}.add(t${(i * 7) % 200}).range(t${(i * 31) % 200})`,
         );
         expect(kindOf(...lines, 'x: t0')).toBeNull();
         expect(kindOf(...lines, 'x: t0', 't200: $v.osc(1)')).toBeNull();

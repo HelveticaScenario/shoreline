@@ -1,5 +1,9 @@
 import { expect, test, vi } from 'vitest';
-import { buildPatchDocumentTree, parseShoreline } from '../index';
+import {
+    buildPatchDocumentTree,
+    lowerShoreline,
+    parseShoreline,
+} from '../index';
 
 /** How many times `run` looks something up in a map or a set. */
 function lookups(run: () => unknown): number {
@@ -25,4 +29,16 @@ test.each([
         return lookups(() => buildPatchDocumentTree(parsed));
     };
     expect(work(800)).toBeLessThan(2.5 * work(400));
+});
+
+test('lowering many tracks that mix signals takes work in step with their number', () => {
+    const work = (length: number) => {
+        const lines = Array.from(
+            { length },
+            (_, i) => `t${i}: $saw(1).add($sine(${i})).wet($sine(2)).lpf(3)`,
+        );
+        const parsed = parseShoreline(lines.join('\n'), { cache: false });
+        return lookups(() => lowerShoreline(parsed));
+    };
+    expect(work(80)).toBeLessThan(2.5 * work(40));
 });

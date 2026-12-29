@@ -2,6 +2,7 @@ import type {
     PatchGraph,
     PatchMixerSpec,
     QueuedTrigger,
+    Synthesizer,
     VideoMixState,
 } from '@modular/core';
 import { vi } from 'vitest';
@@ -11,6 +12,7 @@ import { AppliedPatchState } from '../appliedPatchState';
 import { withMixerState } from '../executeResult';
 import { createSlotRuns } from '../slotRuns';
 import type { SlotRunHost } from '../slotRunHost';
+import { PlayedRuns } from '../playedRuns';
 import { SubmittedRuns } from '../submittedRuns';
 import { VideoTapSlots } from '../videoTapSlots';
 
@@ -108,6 +110,14 @@ export function slotRunsHarness() {
         updateRunRecords: vi.fn(),
     };
     const history = { noteSubmitted: vi.fn() };
+    const submittedRuns = new SubmittedRuns();
+    const playedRuns = new PlayedRuns(
+        submittedRuns,
+        engine as unknown as Pick<Synthesizer, 'getTransportState'>,
+    );
+    /** The text of each run heard to play, in order. */
+    const heard: (string | undefined)[] = [];
+    playedRuns.watchPlayed((now) => heard.push(now?.source));
     const host = {
         activeWorkspaceRoot: () => '/ws',
         appliedPatch: new AppliedPatchState(),
@@ -115,9 +125,9 @@ export function slotRunsHarness() {
         history,
         lspSupervisor,
         maxBaselineRetries: 2,
-        playedRuns: { submitted: vi.fn() },
+        playedRuns,
         remapOptions: {},
-        submittedRuns: new SubmittedRuns(),
+        submittedRuns,
         synth: engine,
         videoTapSlots: new VideoTapSlots(),
     } as unknown as SlotRunHost;
@@ -173,5 +183,14 @@ export function slotRunsHarness() {
             runs.commitPreparedRun(started, await preparing),
         );
     }
-    return { compiledUris, engine, history, moveCut, played, run, runs };
+    return {
+        compiledUris,
+        engine,
+        heard,
+        history,
+        moveCut,
+        played,
+        run,
+        runs,
+    };
 }

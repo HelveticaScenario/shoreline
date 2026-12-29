@@ -40,7 +40,9 @@ import { osc } from './osc';
 import {
     delayRead,
     groupRead,
+    lastRead,
     mixRead,
+    ownRead,
     pictureRead,
     trackRead,
 } from './picture';
@@ -78,6 +80,7 @@ export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
     invert,
     kaleid,
     key,
+    lastRead,
     layer,
     luma,
     mask,
@@ -88,6 +91,7 @@ export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
     mult,
     noise,
     osc,
+    ownRead,
     pictureRead,
     pixelate,
     polygon,

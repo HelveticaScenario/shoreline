@@ -177,7 +177,10 @@ function fakeProgram(previews: { cv?: VideoCvSample }[] = []) {
         main: null,
         mainSignal: undefined,
         mixRead: false,
+        keptFrames: [],
+        namesKept: new Set<string>(),
         namesRead: new Map(),
+        ownKept: new Set<string>(),
         picturesRead: new Set<number>(),
         picturesUsed: new Set([0]),
         pipelines: [],
@@ -188,7 +191,6 @@ function fakeProgram(previews: { cv?: VideoCvSample }[] = []) {
         setControl: vi.fn(),
         slotValues: new Float32Array(8),
         sources: [],
-        storedDelays: [],
         tapSlots: [],
         tapStamps: undefined as number[] | undefined,
         tracks: [

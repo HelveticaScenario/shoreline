@@ -241,6 +241,10 @@ test('a run just before the window closes is kept', async ({
     await expect
         .poll(() => fs.existsSync(path.join(root, 'untitled.sl')))
         .toBe(true);
+    // The run is of the file once the window knows the buffer was saved.
+    await expect(window.locator('.buffer-item.active')).toContainText(
+        'untitled.sl',
+    );
     await setBuffer(window, SECOND);
     await run(window);
 

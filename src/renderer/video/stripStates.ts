@@ -16,7 +16,7 @@ import { settingValue } from './SlotBank';
 /** What the frame's choices need to know of a pass. */
 interface DrawnPass {
     readonly delays: readonly string[];
-    /** The tracks it reads by name. */
+    /** The tracks whose pictures of this frame it reads by name. */
     readonly reads: readonly string[];
     /** The groups whose mix it reads. */
     readonly groupMixes: readonly number[];
@@ -176,16 +176,22 @@ export const playedLevels = (
  * `looks` says how each mixes. It draws those that show in one of `picturesUsed`
  * or in the mix of a group, and those whose name gives a picture, where something
  * it draws reads that mix or name: another of these tracks, or one of `readers`.
- * It also draws those that store a frame delay, which a hidden track keeps
- * running, and those whose picture is `wanted` by itself, by key.
+ * It also draws those that store a frame delay or whose own picture is kept for
+ * the next frame, `ownKept`, which a hidden track keeps running, and those whose
+ * picture is `wanted` by itself, by key. A name of `namesKept` is read on the next
+ * frame, by whatever that draws.
  */
 export function tracksToDraw(
     {
         drawOrder,
+        namesKept,
+        ownKept,
         picturesUsed,
         tracks,
     }: {
         drawOrder: readonly number[];
+        namesKept: ReadonlySet<string>;
+        ownKept: ReadonlySet<string>;
         picturesUsed: ReadonlySet<number>;
         tracks: readonly DrawnTrack[];
     },
@@ -193,7 +199,7 @@ export function tracksToDraw(
     readers: readonly (DrawnPass | null)[],
     wanted: Pick<ReadonlySet<string>, 'has'> = new Set(),
 ): TrackStep[] {
-    const read = new Set<string>();
+    const read = new Set(namesKept);
     const stacksUsed = new Set(picturesUsed);
     const note = ({ groupMixes, reads }: DrawnPass) => {
         reads.forEach((track) => read.add(track));
@@ -201,8 +207,8 @@ export function tracksToDraw(
     };
     readers.forEach((pass) => pass && note(pass));
     const steps: TrackStep[] = [];
-    // The readers of a track are all drawn after it, so going backward meets
-    // them first.
+    // What reads a track on this frame is drawn after it, so going backward
+    // meets it first.
     for (const index of drawOrder.toReversed()) {
         const { key, pass } = tracks[index];
         const { name, shown, stack } = looks[index];
@@ -213,6 +219,7 @@ export function tracksToDraw(
             (givesPicture ||
                 (shown > 0 && stacksUsed.has(stack)) ||
                 wanted.has(key) ||
+                ownKept.has(key) ||
                 pass.delays.length > 0);
         if (isDrawn) note(pass);
         if (!isDrawn && !isRead) continue;

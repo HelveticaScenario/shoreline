@@ -36,7 +36,8 @@ export class LayerTextures {
             size: [width, height, count],
             usage:
                 GPUTextureUsage.RENDER_ATTACHMENT |
-                GPUTextureUsage.TEXTURE_BINDING,
+                GPUTextureUsage.TEXTURE_BINDING |
+                GPUTextureUsage.COPY_SRC,
         });
         this.texture = made;
         this.all = made.createView({ dimension: '2d-array' });
@@ -54,6 +55,15 @@ export class LayerTextures {
     /** One layer, to draw or to read. */
     layer(index: number): GPUTextureView {
         return this.targets[index];
+    }
+
+    /** Copies one layer into `target`, of the same size and format. */
+    copy(encoder: GPUCommandEncoder, index: number, target: GPUTexture): void {
+        encoder.copyTextureToTexture(
+            { origin: [0, 0, index], texture: this.texture! },
+            { texture: target },
+            [target.width, target.height],
+        );
     }
 
     /** Every layer, to read; null without any. */
