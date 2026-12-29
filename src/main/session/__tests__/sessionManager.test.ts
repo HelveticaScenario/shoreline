@@ -120,6 +120,8 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             deleted: [] as SessionPathDeletedEvent[],
             playbacks: [] as SessionPlaybackCommand[],
             renamed: [] as SessionPathRenamedEvent[],
+            /** The open tabs known when each rename arrived. */
+            tabsAtRename: [] as string[][],
             saved: [] as string[],
             states: [] as SessionSnapshot[],
             yjsUpdates: [] as SessionYjsUpdateEvent[],
@@ -184,7 +186,12 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
             onCursor: (c) => guestBEvents.cursors.push(c),
             onFileSaved: (fp) => guestBEvents.saved.push(fp),
             onPathDeleted: (e) => guestBEvents.deleted.push(e),
-            onPathRenamed: (e) => guestBEvents.renamed.push(e),
+            onPathRenamed: (e) => {
+                guestBEvents.renamed.push(e);
+                guestBEvents.tabsAtRename.push(
+                    guestBEvents.states.at(-1)?.openEditors ?? [],
+                );
+            },
             onPlaybackCommand: (cmd) => guestBEvents.playbacks.push(cmd),
             onStateChange: (s) => guestBEvents.states.push(s),
             onYjsUpdate: (e) => guestBEvents.yjsUpdates.push(e),
@@ -409,12 +416,21 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         expect(guestBEvents.playbacks[1].kind).toBe('stop');
 
         // 6. Rename & delete propagate onPathRenamed / onPathDeleted events to guests.
+        await guestA.openSharedEditor('extra.sl');
+        await waitFor(
+            () =>
+                guestB.getSnapshot().openEditors?.includes('extra.sl') === true,
+        );
         await guestA.renamePath('extra.sl', 'lead.sl');
         await waitFor(() => guestBEvents.renamed.length >= 1);
         expect(guestBEvents.renamed[0]).toEqual({
             newPath: 'lead.sl',
             oldPath: 'extra.sl',
         });
+
+        // The rename arrives before the tab list with the new path, or the
+        // guest would close the tab and open another.
+        expect(guestBEvents.tabsAtRename[0]).toContain('extra.sl');
 
         await guestA.deletePath('lead.sl');
         await waitFor(() => guestBEvents.deleted.length >= 1);

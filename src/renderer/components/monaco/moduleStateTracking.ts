@@ -112,6 +112,21 @@ type GlobalCache = Map<string, ModuleCache>;
  */
 const modelCaches = new WeakMap<editor.ITextModel, GlobalCache>();
 
+/** Keeps the highlights' anchors of `from` for `to`, the model its buffer
+ *  has once its path changes. The tracked ranges move on their own. */
+export function carryStepAnchors(
+    from: editor.ITextModel,
+    to: editor.ITextModel,
+): void {
+    const cache = modelCaches.get(from);
+    modelCaches.delete(from);
+    if (cache) {
+        modelCaches.set(to, cache);
+    } else {
+        modelCaches.delete(to);
+    }
+}
+
 /**
  * Parameters for starting module state polling
  */
