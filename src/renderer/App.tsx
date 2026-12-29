@@ -194,7 +194,7 @@ function App() {
         onGuestSessionLeave: () => {
             playbackGenRef.current += 1;
             files.leaveGuestSession();
-            void patch.stopLocal();
+            void patch.leaveGuestSession();
         },
         onRemoteBufferClosed: (bufferId) => {
             files.closeRemoteBuffer(bufferId);
@@ -352,7 +352,7 @@ function App() {
         jumpTo: controlActions.jumpTo,
         mixer,
         showBuffer: files.setActiveBufferId,
-        visibleBufferId: activeSourceId,
+        visibleBufferId: activeBufferId,
     });
     const mixerPanelProps = {
         mixer,

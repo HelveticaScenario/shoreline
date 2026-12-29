@@ -3,20 +3,15 @@ import type { CodeStyle, SourceEdit } from '@shoreline/lang';
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { HistoryCommand } from '../app/hooks/useControls';
-import type { ModelAnchors } from '../app/modelAnchors';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import {
-    activeSessionBufferPath,
     commitSessionControl,
-    isInMultiplayerSession,
-    modelUriToSessionBufferPath,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
 import { runBufferHistory } from '../session/sessionBufferHooks';
 import {
     applySessionCodePreview,
     getSessionModelText,
-    modelUriToBufferId,
 } from '../session/sessionEditorBinding';
 import {
     dragKey,
@@ -25,6 +20,7 @@ import {
     syncMixerIntent,
 } from './mixerSessionDrags';
 import type { MixerStore } from './mixerStore';
+import { TracksBuffer } from './tracksBuffer';
 
 /** Builds a track's source edit from the document, the offset of the
  *  track's label, and the track's name. Null when the source has no editable
@@ -60,17 +56,8 @@ const VALUE = 'value';
  * mixer's tracks were built from, at each track's tracked label.
  */
 export class MixerSourceEdits {
-    private editor: editor.IStandaloneCodeEditor | null = null;
-    /** Anchors on each track's label, index-aligned with the store's
-     *  strips; they follow the label as the user edits around it. */
-    private anchors: ModelAnchors | null = null;
-    /** The buffer the tracks were built from. It stays through a stop,
-     *  while the mixer still shows those tracks. */
-    private tracksSourceId: string | null = null;
-    /** The buffer path the tracks were built from, for multiplayer commits. */
-    private tracksBufferPath: string | null = null;
-    /** The buffer the editor shows. */
-    private visibleBufferId: string | undefined = undefined;
+    /** The buffer the tracks were built from. */
+    readonly buffer = new TracksBuffer();
     /** The controls being dragged, keyed `<meterKey>:<control>`. */
     private readonly drags = new Map<string, ControlDrag>();
     private readonly sessionDrags = new MixerSessionDrags({
@@ -92,23 +79,12 @@ export class MixerSourceEdits {
     }
 
     attachEditor(instance: editor.IStandaloneCodeEditor | null): void {
-        this.editor = instance;
+        this.buffer.editor = instance;
     }
 
-    setVisibleBuffer(bufferId: string | undefined): void {
-        this.visibleBufferId = bufferId;
-    }
-
-    /** Take over an applied patch's label anchors and source buffer. */
-    setSource(
-        anchors: ModelAnchors | null,
-        sourceId: string | null,
-        bufferPath?: string | null,
-    ): void {
-        this.anchors?.clear();
-        this.anchors = anchors;
-        this.tracksSourceId = sourceId;
-        this.tracksBufferPath = bufferPath ?? null;
+    /** Take the path identity of the buffer the editor shows. */
+    setVisibleBuffer(path: string | undefined): void {
+        this.buffer.visiblePath = path;
     }
 
     /**
@@ -122,26 +98,16 @@ export class MixerSourceEdits {
 
     /** Whether the editor shows the buffer the tracks were built from. */
     showsTracks(): boolean {
-        return (
-            this.tracksSourceId !== null &&
-            this.visibleBufferId === this.tracksSourceId
-        );
+        return this.buffer.isShown();
     }
 
     /** `labelOffset` in the tracks' own buffer, shown or not. */
     private offsetInSource(key: string): number | null {
         const idx = this.store.strips.findIndex((s) => s.key === key);
-        if (idx === -1 || this.tracksSourceId === null) {
+        if (idx === -1 || this.buffer.path === null) {
             return null;
         }
-        return this.store.strip(key)?.main
-            ? 0
-            : (this.anchors?.offsetOf(idx) ?? null);
-    }
-
-    /** Stable id of the buffer the tracks were built from. */
-    get sourceId(): string | null {
-        return this.tracksSourceId;
+        return this.store.strip(key)?.main ? 0 : this.buffer.labelOffset(idx);
     }
 
     /**
@@ -156,7 +122,7 @@ export class MixerSourceEdits {
         semanticAction?: MixerControlAction,
         liveAudioChanged = true,
     ): boolean {
-        const bufferPath = this.sessionBufferPath();
+        const bufferPath = this.buffer.sessionPath();
         const main = this.store.strip(key)?.main;
         if (bufferPath) {
             if (semanticAction) {
@@ -186,7 +152,7 @@ export class MixerSourceEdits {
         if (!model) {
             return false;
         }
-        const gesture = new EditGesture(model, this.editor);
+        const gesture = new EditGesture(model, this.buffer.editor);
         const written = this.write(gesture, key, makeEdit);
         gesture.end();
         if (written && liveAudioChanged && semanticAction) {
@@ -203,18 +169,18 @@ export class MixerSourceEdits {
         const model = this.modelFor(key);
         return model
             ? this.editOf(model, key, makeEdit) !== null
-            : this.sessionBufferPath() !== null;
+            : this.buffer.sessionPath() !== null;
     }
 
     /** Active session buffer path for the running mixer, or null when solo. */
     getSessionBufferPath(): string | null {
-        return this.sessionBufferPath();
+        return this.buffer.sessionPath();
     }
 
     /** Acquire or release the multiplayer lock on a mixer control (e.g. on pointer down/up). */
     setControlLock(key: string, control: string, locked: boolean): void {
         this.sessionDrags.setLock(
-            this.sessionBufferPath(),
+            this.buffer.sessionPath(),
             key,
             control,
             locked,
@@ -236,7 +202,7 @@ export class MixerSourceEdits {
         edit: ControlEdit,
         liveAudioChanged = true,
     ): void {
-        const bufferPath = this.sessionBufferPath();
+        const bufferPath = this.buffer.sessionPath();
         if (bufferPath) {
             this.sessionDrags.drag(
                 bufferPath,
@@ -263,7 +229,7 @@ export class MixerSourceEdits {
 
     /** Write any drag edits waiting for the next frame into the source now. */
     flush(): void {
-        if (this.sessionBufferPath()) {
+        if (this.buffer.sessionPath()) {
             for (const drag of this.drags.values()) {
                 cancelFrame(drag, 'frame');
                 drag.pending = null;
@@ -279,11 +245,6 @@ export class MixerSourceEdits {
         }
     }
 
-    /** Update the path identity of the running patch buffer (e.g. after rename). */
-    setBufferPath(bufferPath: string | null): void {
-        this.tracksBufferPath = bufferPath;
-    }
-
     /** Write a control's final value and end its drag, if it is in one. */
     release(
         key: string,
@@ -295,7 +256,7 @@ export class MixerSourceEdits {
         this.drags.delete(dragKey(key, control));
         cancelFrame(drag, 'frame');
         drag.pending = null;
-        const bufferPath = this.sessionBufferPath();
+        const bufferPath = this.buffer.sessionPath();
         if (bufferPath) {
             // The buffer may have joined the session under a solo drag.
             drag.gesture?.end();
@@ -321,19 +282,9 @@ export class MixerSourceEdits {
      * Does nothing once the tracks' buffer is closed.
      */
     runHistoryUnseen(command: HistoryCommand): void {
-        if (this.tracksBufferPath) {
-            runBufferHistory(this.tracksBufferPath, command);
+        if (this.buffer.path) {
+            runBufferHistory(this.buffer.path, command);
         }
-    }
-
-    private sessionBufferPath(): string | null {
-        if (this.tracksBufferPath) {
-            return activeSessionBufferPath(this.tracksBufferPath);
-        }
-        if (this.showsTracks() && isInMultiplayerSession()) {
-            return modelUriToSessionBufferPath(this.editor?.getModel()?.uri);
-        }
-        return null;
     }
 
     private dragOf(key: string, control: string): ControlDrag {
@@ -346,14 +297,6 @@ export class MixerSourceEdits {
         return drag;
     }
 
-    private targetBufferId(key: string): string | null {
-        if (this.tracksBufferPath) {
-            return this.tracksBufferPath;
-        }
-        const model = this.modelFor(key);
-        return model ? modelUriToBufferId(model.uri) : null;
-    }
-
     /** Record `action` as the committed control intent of track `key`'s buffer. */
     private syncIntent(
         key: string,
@@ -361,7 +304,7 @@ export class MixerSourceEdits {
         main: boolean | undefined,
         bufferPath?: string,
     ): void {
-        const bufferId = this.targetBufferId(key);
+        const bufferId = this.buffer.path;
         syncMixerIntent(
             bufferId,
             bufferPath ?? bufferId ?? '',
@@ -413,16 +356,7 @@ export class MixerSourceEdits {
     /** The model that holds the code of the track named `key`, or null when
      *  its buffer is closed. */
     private modelFor(key: string): editor.ITextModel | null {
-        return this.offsetInSource(key) === null ? null : this.tracksModel();
-    }
-
-    /** The model of the buffer the tracks were built from, or null when it
-     *  is closed. */
-    private tracksModel(): editor.ITextModel | null {
-        const model = this.showsTracks()
-            ? this.editor?.getModel()
-            : this.anchors?.model;
-        return model && !model.isDisposed() ? model : null;
+        return this.offsetInSource(key) === null ? null : this.buffer.model();
     }
 
     /** Replace the control's literal, or write it as the code has it. */
@@ -435,7 +369,7 @@ export class MixerSourceEdits {
         if (!model) {
             return;
         }
-        const gesture = gestureOn(drag.gesture, model, this.editor);
+        const gesture = gestureOn(drag.gesture, model, this.buffer.editor);
         drag.gesture = gesture;
         if (text === null) {
             this.write(gesture, key, makeEdit);

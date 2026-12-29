@@ -19,13 +19,16 @@ import { MixerVideo } from './mixerVideo';
 interface MixerPatch extends PatchStrips {
     /** On the strips' labels, index-aligned with `allStrips`. */
     anchors: ModelAnchors | null;
-    /** The buffer the patch was built from. */
+    /** The stable id of the buffer the patch was built from. */
     sourceId: string | null;
-    bufferPath?: string | null;
+    /** The path identity of that buffer. */
+    bufferPath: string | null;
     /** The store's `trackClickMark` when the patch's run started. */
     clickMark?: number | null;
     /** Whether the engine lets each track be heard or shown, by key. */
     gates?: Readonly<Record<string, boolean>>;
+    /** The engine's id of the patch. */
+    updateId?: number;
 }
 
 /**
@@ -48,6 +51,8 @@ export class MixerController {
     readonly tracks: MixerTrackState;
     readonly video: MixerVideo;
     private readonly engine: MixerEngine;
+    /** The stable id of the buffer the shown patch was built from. */
+    private sourceId: string | null = null;
 
     constructor(engine: MixerEngine) {
         this.engine = engine;
@@ -73,13 +78,16 @@ export class MixerController {
         clickMark = null,
         gates,
         sourceId,
+        updateId,
         ...strips
     }: MixerPatch): void {
         const sameSource =
             sourceId === null ||
-            this.edits.sourceId === null ||
-            sourceId === this.edits.sourceId;
-        this.edits.setSource(anchors, sourceId, bufferPath);
+            this.sourceId === null ||
+            sourceId === this.sourceId;
+        this.sourceId = sourceId;
+        this.edits.buffer.set(anchors, bufferPath);
+        this.tracks.setUpdate(updateId);
         if (this.store.commit(strips, sameSource ? clickMark : null, gates)) {
             this.tracks.reconcileGates(allStrips(strips), this.store.strips);
         }

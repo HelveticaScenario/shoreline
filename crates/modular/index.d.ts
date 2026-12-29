@@ -165,6 +165,15 @@ export declare class Synthesizer {
    */
   setMixerMuteSolo(key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): MixerClick
   /**
+   * Set the mute and solo of mixer strip `key` (each left out keeps its
+   * value) as the stopped patch of update `update_id` last had them, for
+   * the mixer that still shows it: nothing plays the click, and no later
+   * update takes it on. Returns which strips would then be heard or shown,
+   * or `null` when that patch is not the last one to stop, another has
+   * taken over since or it lacks the strip.
+   */
+  setStoppedMuteSolo(updateId: number, key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): Record<string, boolean> | null
+  /**
    * Move the blend and levels of video track `key`, or the opacity of the
    * finished screen when `key` is `null`, in the playing patch and any
    * queued one, and in a patch update still compiling once it arrives.

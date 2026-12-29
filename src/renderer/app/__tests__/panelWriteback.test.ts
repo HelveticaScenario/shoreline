@@ -226,6 +226,7 @@ describe('panel writeback through a text model', () => {
         mixer.edits.setVisibleBuffer(SOURCE_ID);
         mixer.commit({
             anchors,
+            bufferPath: SOURCE_ID,
             outputs,
             sourceId: SOURCE_ID,
             videoStrips: [],

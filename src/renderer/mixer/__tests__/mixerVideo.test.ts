@@ -180,7 +180,7 @@ describe('a move to the value that plays', () => {
 });
 
 test('an option taken out while an update waits is written again after it lands', () => {
-    const { mixer, model, text } = open(
+    const { mixer, model, path, text } = open(
         'back: $v.osc(9).track({ opacity: 0.5 })\n',
         back(levels({ opacity: 0.5 })),
     );
@@ -188,6 +188,7 @@ test('an option taken out while an update waits is written again after it lands'
     expect(text()).toBe(SOURCE);
     mixer.commit({
         anchors: createModelAnchors(model, [{ column: 1, line: 1 }, null]),
+        bufferPath: path,
         outputs: [],
         sourceId: SOURCE_ID,
         videoStrips: [back(levels({ opacity: 0.5 })), videoMain(1)],

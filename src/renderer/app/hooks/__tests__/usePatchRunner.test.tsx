@@ -89,13 +89,14 @@ const panel = {
 
 /** The mixer of the runner `mountRunner` last mounted. */
 let mixer: MixerController;
+const setMixerMuteSolo = vi.fn(() => Promise.resolve({}));
 
-/** The buffer `song`, saved at `filePath`. */
-const savedAt = (filePath: string): EditorBuffer => ({
+/** The buffer `id`, saved at `filePath`. */
+const savedAt = (filePath: string, id = 'song'): EditorBuffer => ({
     content: 'kick: $saw(1)',
     dirty: false,
     filePath,
-    id: 'song',
+    id,
     kind: 'file',
     savedContent: 'kick: $saw(1)',
 });
@@ -116,7 +117,7 @@ function mountRunner(
         setBuffers: (next: EditorBuffer[]) => void;
     };
     mixer = new MixerController({
-        setMixerMuteSolo: () => Promise.resolve({}),
+        setMixerMuteSolo,
         setModuleParam: () => Promise.resolve(),
         setVideoStrip: () => Promise.resolve(),
     });
@@ -154,6 +155,21 @@ const transport = (applied: number, cancelled = 0) =>
         lastAppliedUpdateId: applied,
         lastCancelledUpdateId: cancelled,
     }) as never;
+
+/** Plays the buffer at `bufferPath` as a session does. */
+const playInSession = (
+    runner: ReturnType<typeof mountRunner>,
+    bufferPath: string,
+    trigger: 'Immediate' | 'NextBar' = 'Immediate',
+) =>
+    act(async () =>
+        runner.applySessionPlayback({
+            bufferPath,
+            kind: 'run',
+            source: 'kick: $saw(1)',
+            trigger,
+        } as never),
+    );
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -432,17 +448,8 @@ describe('a run queued for the next bar', () => {
         inSession.current = true;
         const runner = mountRunner();
         electronAPI.executeDSL.mockResolvedValue(PLAYED);
-        const play = (bufferPath: string, trigger: 'Immediate' | 'NextBar') =>
-            act(async () =>
-                runner.applySessionPlayback({
-                    bufferPath,
-                    kind: 'run',
-                    source: 'kick: $saw(1)',
-                    trigger,
-                } as never),
-            );
-        await play('song.sl', 'Immediate');
-        await play('other.sl', 'NextBar');
+        await playInSession(runner, 'song.sl');
+        await playInSession(runner, 'other.sl', 'NextBar');
         expect(mixer.edits.getSessionBufferPath()).toBe('song.sl');
         await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
         expect(mixer.edits.getSessionBufferPath()).toBe('other.sl');
@@ -480,6 +487,124 @@ describe('moving the playing patch', () => {
         act(() => runner.renameRunningBuffer('/w/liv', '/w/other'));
         expect(runner.runningBufferId).toBe('/w/live/song.sl');
     });
+});
+
+const untitled = (content: string): EditorBuffer => ({
+    content,
+    dirty: false,
+    id: 'untitled-1',
+    kind: 'untitled',
+});
+
+describe("the mixer's buffer", () => {
+    const savedPath = () => mixer.edits.getSessionBufferPath();
+
+    beforeEach(() => {
+        inSession.current = true;
+        electronAPI.executeDSL.mockResolvedValue(PLAYED);
+    });
+
+    test('follows its file as that or its folder moves, open or closed', async () => {
+        const runner = mountRunner(undefined, [savedAt('/w/song.sl')]);
+        await playInSession(runner, '/w/song.sl');
+        await act(() => runner.stopLocal());
+        act(() => runner.renameRunningBuffer('/w/song.sl', '/w/set/song.sl'));
+        runner.setBuffers([savedAt('/w/set/song.sl')]);
+        expect(savedPath()).toBe('/w/set/song.sl');
+        runner.setBuffers([]);
+        act(() => runner.renameRunningBuffer('/w/set', '/w/live'));
+        expect(savedPath()).toBe('/w/live/song.sl');
+    });
+
+    test('follows an untitled one that is saved', async () => {
+        const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+        await playInSession(runner, 'untitled-1');
+        await act(() => runner.stopLocal());
+        runner.setBuffers([savedAt('/w/song.sl', 'untitled-1')]);
+        expect(savedPath()).toBe('/w/song.sl');
+    });
+
+    test('is gone once an untitled one closes, whatever takes its id', async () => {
+        const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+        mixer.edits.setVisibleBuffer('untitled-1');
+        await playInSession(runner, 'untitled-1');
+        await act(() => runner.stopLocal());
+        expect(savedPath()).toBe('untitled-1');
+        expect(mixer.edits.showsTracks()).toBe(true);
+        runner.setBuffers([]);
+        runner.setBuffers([untitled('lead: $saw(2)')]);
+        expect(savedPath()).toBeNull();
+        expect(mixer.edits.showsTracks()).toBe(false);
+    });
+
+    test('is gone when an untitled one closed before its update applied', async () => {
+        inSession.current = false;
+        const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+        mixer.edits.setVisibleBuffer('untitled-1');
+        await playInSession(runner, 'untitled-1', 'NextBar');
+        runner.setBuffers([]);
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED)));
+        runner.setBuffers([untitled('lead: $saw(2)')]);
+        expect(mixer.edits.showsTracks()).toBe(false);
+    });
+
+    /** Plays the file `/w/song.sl`, whose id is its path as after a restart,
+     *  then renames it to `/w/old.sl` with its tab open or closed. */
+    const playThenRename = async (isOpen: boolean) => {
+        const at = (path: string) => [savedAt(path, '/w/song.sl')];
+        const runner = mountRunner(undefined, at('/w/song.sl'));
+        await playInSession(runner, '/w/song.sl');
+        runner.setBuffers(isOpen ? at('/w/song.sl') : []);
+        act(() => runner.renameRunningBuffer('/w/song.sl', '/w/old.sl'));
+        runner.setBuffers(isOpen ? at('/w/old.sl') : []);
+        runner.setBuffers([]);
+        return runner;
+    };
+
+    test.each([true, false])(
+        'is never a new file at the path it was renamed from (open: %s)',
+        async (isOpen) => {
+            const runner = await playThenRename(isOpen);
+            mixer.edits.setVisibleBuffer('/w/song.sl');
+            runner.setBuffers([savedAt('/w/song.sl', '/w/song.sl')]);
+            expect(savedPath()).toBe('/w/old.sl');
+            expect(mixer.edits.showsTracks()).toBe(false);
+        },
+    );
+
+    test('is its file again once that opens where it moved', async () => {
+        const runner = await playThenRename(false);
+        runner.setBuffers([savedAt('/w/old.sl', 'reopened')]);
+        mixer.edits.setVisibleBuffer('/w/old.sl');
+        expect(savedPath()).toBe('/w/old.sl');
+        expect(mixer.edits.showsTracks()).toBe(true);
+    });
+
+    test("is gone once this window leaves the session, as its own take the session's ids", async () => {
+        const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+        mixer.edits.setVisibleBuffer('untitled-1');
+        await playInSession(runner, 'untitled-1');
+        await act(() => runner.leaveGuestSession());
+        runner.setBuffers([untitled('lead: $saw(2)')]);
+        expect(savedPath()).toBeNull();
+        expect(mixer.edits.showsTracks()).toBe(false);
+    });
+
+    test('is the one a session shares that this window has yet to open', async () => {
+        const runner = mountRunner();
+        await playInSession(runner, 'untitled-1');
+        runner.setBuffers([savedAt('/w/song.sl')]);
+        expect(savedPath()).toBe('untitled-1');
+    });
+});
+
+test("a solo after a stop names the update that played, so its strips' gates can answer", async () => {
+    const runner = mountRunner();
+    electronAPI.executeDSL.mockResolvedValue({ ...MIXED, updateId: 7 });
+    await act(() => runner.submit());
+    await act(() => runner.stop());
+    mixer.tracks.toggle('bass', 'solo', false);
+    expect(setMixerMuteSolo.mock.calls).toEqual([[7, 'bass', undefined, true]]);
 });
 
 test('Stop stops the engine and clears the running marker', async () => {
@@ -581,6 +706,7 @@ test('shows a solo clicked while the patch compiled once it plays', async () => 
     const runner = mountRunner();
     mixer.commit({
         anchors: null,
+        bufferPath: null,
         outputs: [track('lead'), track('bass')],
         sourceId: null,
         videoStrips: [],
@@ -649,7 +775,7 @@ test('keeps a solo of a picture clicked while its update waits, and places each 
     );
     editorNow.current = { getModel: () => song.model };
     const runner = mountRunner(() => song.text());
-    mixer.edits.setVisibleBuffer('song');
+    mixer.edits.setVisibleBuffer('song.sl');
     const strips = (['back', 'trail'] as const).map((key, i) => {
         const offset = song.text().indexOf(key);
         return {

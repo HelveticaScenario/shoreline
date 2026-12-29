@@ -10,6 +10,7 @@ export type SetModuleParam = (
 ) => Promise<void>;
 
 export type SetMixerMuteSolo = (
+    updateId: number | undefined,
     key: string,
     mute?: boolean,
     solo?: boolean,

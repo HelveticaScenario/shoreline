@@ -25,19 +25,19 @@ it('names the buffer whose patch plays in this window', () => {
     recordSlotRun(begin('a'));
     const next = begin('b');
     void setPlayingModuleParam('cut', '$signal', setValue(1));
-    void setPlayingMuteSolo('bass', true);
+    void setPlayingMuteSolo(1, 'bass', true);
     void setPlayingVideoStrip('back', { blend: 'add' });
     recordSlotRun(next);
     void setPlayingVideoStrip(null, { levels: { opacity: 0 } }, 0.08);
     void setPlayingModuleParam('cut', '$signal', setValue(2));
-    void setPlayingMuteSolo('bass', undefined, true);
+    void setPlayingMuteSolo(2, 'bass', undefined, true);
     expect(setModuleParam.mock.calls).toEqual([
         ['a', 'cut', '$signal', setValue(1)],
         ['b', 'cut', '$signal', setValue(2)],
     ]);
     expect(setMixerMuteSolo.mock.calls).toEqual([
-        ['a', 'bass', true],
-        ['b', 'bass', undefined, true],
+        ['a', 1, 'bass', true],
+        ['b', 2, 'bass', undefined, true],
     ]);
     expect(setVideoStrip.mock.calls).toEqual([
         ['a', 'back', { blend: 'add' }],

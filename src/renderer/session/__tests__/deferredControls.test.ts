@@ -246,7 +246,12 @@ describe('deferred multiplayer live controls', () => {
         // Single-property mute toggle sends `{ type: 'state', prop: 'mute', value: true }`.
         commitControlMock.mockClear();
         mixer.tracks.toggle('bass', 'mute', false);
-        expect(setMixerMuteSolo).toHaveBeenCalledWith('bass', true, undefined);
+        expect(setMixerMuteSolo).toHaveBeenCalledWith(
+            undefined,
+            'bass',
+            true,
+            undefined,
+        );
         expect(commitControlMock).toHaveBeenCalledWith(
             expect.objectContaining({
                 action: { prop: 'mute', type: 'state', value: true },
