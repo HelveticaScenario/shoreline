@@ -264,6 +264,8 @@ export function useControlGesture({
         if (isCtrlPress || gestureRef.current?.by.kind === 'pointer') {
             return;
         }
+        // The release of a held key would commit its value over the reset.
+        endBy('key');
         if (isJumpGesture(e)) {
             revert();
         } else {

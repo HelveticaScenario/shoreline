@@ -42,8 +42,9 @@ export const stampToSend = (
  * after `stamp` applied over it, and the engine now keeps those edits under
  * this patch's module ids. The retry starts from the params and the mixer the
  * engine now holds for it and takes a fresh stamp, so the edits are not
- * applied twice. An update that waits for a bar or beat has not started
- * playing, so it is sent again unchanged with its own stamp.
+ * applied twice. An update that waits for a bar, a beat or a session's bar has
+ * not started playing, so it is sent again unchanged with its own stamp: what
+ * the engine holds is still the patch before it.
  */
 export function prepareRetry(
     engine: RetryEngine,
