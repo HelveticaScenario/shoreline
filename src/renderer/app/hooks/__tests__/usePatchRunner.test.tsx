@@ -11,8 +11,9 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
         executeDSL: vi.fn(),
         getStandingRuns: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
-        session: { playbackRun: vi.fn() },
+        session: { cancelQueuedUpdate: vi.fn(), playbackRun: vi.fn() },
         synthesizer: {
+            cancelQueuedUpdate: vi.fn(),
             getModuleParams: vi.fn(),
             getVideoMix: vi.fn(),
             stop: vi.fn(),
@@ -178,6 +179,27 @@ beforeEach(() => {
     electronAPI.synthesizer.getVideoMix.mockResolvedValue(null);
     editorNow.current = null;
     inSession.current = false;
+});
+
+describe('cancelling the queued update', () => {
+    const { session, synthesizer } = electronAPI;
+
+    test('asks the host in a session, and drops it once the host says so', async () => {
+        const { runner } = opened();
+        inSession.current = true;
+        await act(() => runner.cancelQueued());
+        expect(session.cancelQueuedUpdate).toHaveBeenCalledOnce();
+        expect(synthesizer.cancelQueuedUpdate).not.toHaveBeenCalled();
+        act(() => runner.applySessionPlayback({ kind: 'cancel' } as never));
+        expect(synthesizer.cancelQueuedUpdate).toHaveBeenCalledOnce();
+    });
+
+    test('drops it at once outside a session', async () => {
+        const { runner } = opened();
+        await act(() => runner.cancelQueued());
+        expect(synthesizer.cancelQueuedUpdate).toHaveBeenCalledOnce();
+        expect(session.cancelQueuedUpdate).not.toHaveBeenCalled();
+    });
 });
 
 describe('a run', () => {

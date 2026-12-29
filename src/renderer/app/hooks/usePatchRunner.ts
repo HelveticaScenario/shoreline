@@ -589,6 +589,10 @@ export function usePatchRunner({
             void stopLocal();
             return;
         }
+        if (command.kind === 'cancel') {
+            void electronAPI.synthesizer.cancelQueuedUpdate();
+            return;
+        }
         const absPath =
             fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
         const matching = buffers.find((b) => getBufferId(b) === absPath);
@@ -670,6 +674,19 @@ export function usePatchRunner({
         await stopLocal();
     };
 
+    /** Cancel the update that waits for its bar or beat, in a session for
+     *  everyone. */
+    const cancelQueued = async () => {
+        const { cancelQueuedUpdate } = isInMultiplayerSession()
+            ? electronAPI.session
+            : electronAPI.synthesizer;
+        try {
+            await cancelQueuedUpdate();
+        } catch (err) {
+            errors.fail(getErrorMessage(err, 'Unknown error'));
+        }
+    };
+
     /** Show `value` on the running slider of module `moduleId`. */
     const setSliderValue = (moduleId: string, value: number) =>
         setPatchUi((prev) => ({
@@ -722,6 +739,7 @@ export function usePatchRunner({
 
     return {
         applySessionPlayback,
+        cancelQueued,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
         leaveGuestSession,

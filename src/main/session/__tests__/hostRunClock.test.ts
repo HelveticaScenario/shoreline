@@ -27,6 +27,7 @@ describe('the restart epoch of a run', () => {
                 trigger,
                 { denominator: 4, numerator: 4, tempo },
                 switchingBuffer,
+                null,
             ).clock.restartEpoch;
 
         expect(run(playing, 'Immediate', true)).toBe(4);

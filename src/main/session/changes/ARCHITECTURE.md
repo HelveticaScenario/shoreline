@@ -291,7 +291,9 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   So it does with an option of a sound's track that someone made a picture, and the
   reverse. `moments.ts` also holds the buffer as it was when each update was asked
   for, and types what came after on top once it lands, with what one performer went on
-  typing in one place as one edit if that leaves the text as it is.
+  typing in one place as one edit if that leaves the text as it is. An update that
+  can still be cancelled is undone the same way: `moments.ts` holds the buffer as it
+  was before it landed, and types what came after on top of that (`putBack`).
 
 `src/main/session/__tests__/brokenCode.test.ts` checks point 3 of what is
 proved through all of this, `src/main/session/__tests__/besideEdits.test.ts` and

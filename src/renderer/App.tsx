@@ -392,6 +392,7 @@ function App() {
     );
 
     useAppCommands({
+        cancelQueuedUpdate: () => void patch.cancelQueued(),
         closeActiveBuffer: () => {
             if (activeBufferId) {
                 void files.closeBuffer(activeBufferId);

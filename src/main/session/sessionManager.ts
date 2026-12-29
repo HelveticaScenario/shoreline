@@ -429,6 +429,13 @@ export class SessionManager {
         );
     }
 
+    /** Cancels the update that waits for its bar or beat, for everyone. */
+    cancelQueuedUpdate(): Promise<boolean> {
+        return Promise.resolve().then(() =>
+            this.requireActive().cancelQueuedUpdate(),
+        );
+    }
+
     cancelAssetSync(): Promise<boolean> {
         return Promise.resolve().then(() =>
             this.active ? this.active.cancelAssetSync() : false,

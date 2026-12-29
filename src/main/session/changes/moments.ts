@@ -57,6 +57,12 @@ export class Moment {
     ) {}
 }
 
+/** The buffer as it was before an update that may yet be cancelled. */
+interface Kept extends Pick<Moment, 'at' | 'state'> {
+    /** The moments open then, as they were. */
+    readonly open: ReadonlyMap<Moment, Pick<Moment, 'at' | 'state'>>;
+}
+
 const WAYS = {
     control: heardIn,
     // What it changes besides the layout takes no one's code either.
@@ -80,7 +86,8 @@ const whole = (state: State): Tracked => ({
 /** A buffer over time: what plays of it, and whose the rest is. */
 export class Timeline {
     private readonly open = new Set<Moment>();
-    /** What was written since the first moment that is open. */
+    private kept: Kept | null = null;
+    /** What was written since the first moment that is open, or was kept. */
     private backlog: Made[] = [];
     /** The latest edits, each as it was made. */
     private log: readonly Logged[] = [];
@@ -99,6 +106,15 @@ export class Timeline {
         return this.open.size > 0;
     }
 
+    get isKept(): boolean {
+        return this.kept !== null;
+    }
+
+    /** Whether the edits made now may be made again. */
+    private get isLogging(): boolean {
+        return this.hasOpen || this.isKept;
+    }
+
     write(written: Written): void {
         const { end, start } = written;
         const gone = textOf(this.state).slice(start, end);
@@ -111,7 +127,7 @@ export class Timeline {
         const made = { ...plain, reversed: reversedIn(log, before, plain) };
         this.become(this.next(this.now, made));
         this.log = [...log, { before, made: plain }].slice(-LOGGED);
-        if (this.hasOpen) {
+        if (this.isLogging) {
             this.backlog.push(made);
         }
     }
@@ -130,7 +146,7 @@ export class Timeline {
         }
         this.become(moved.now);
         this.log = [];
-        if (this.hasOpen) {
+        if (this.isLogging) {
             this.backlog.push(...moved.edits);
         }
         return moved.edits;
@@ -145,9 +161,68 @@ export class Timeline {
 
     close(moment: Moment): void {
         this.open.delete(moment);
-        if (!this.hasOpen) {
+        this.trim();
+    }
+
+    private trim(): void {
+        if (!this.isLogging) {
             this.backlog = [];
         }
+    }
+
+    /** Remembers the buffer as it is, for `putBack`, until `letGo`. */
+    keep(): void {
+        this.kept = {
+            at: this.backlog.length,
+            open: new Map(
+                [...this.open].map((moment) => [
+                    moment,
+                    { at: moment.at, state: moment.state },
+                ]),
+            ),
+            state: this.state,
+        };
+    }
+
+    letGo(): void {
+        this.kept = null;
+        this.trim();
+    }
+
+    /**
+     * Undoes what landed or stopped since `keep`, and leaves what was written
+     * since. `playing` is what plays again, with the controls that moved
+     * since, or null when none of the buffer does.
+     */
+    putBack(playing: string | null): void {
+        const { backlog, kept } = this;
+        if (!kept) {
+            return;
+        }
+        const { at, state } = kept;
+        const was = state.playing;
+        const moved = (each: Tracked): Tracked =>
+            playing === null || playing === was || each.playing !== was
+                ? each
+                : followedOn(
+                      each,
+                      playAs(each, playing, this.paramResolver()),
+                      diffEdits(was, playing),
+                  );
+        const base = moved(state);
+        for (const moment of this.open) {
+            const before = kept.open.get(moment);
+            if (before) {
+                moment.state = moved(before.state);
+                moment.at = before.at;
+            } else {
+                const since = backlog.slice(at, moment.at);
+                moment.state = this.again(base, since, moment.state).state;
+            }
+        }
+        this.become(this.again(base, backlog.slice(at), this.state));
+        this.log = [];
+        this.letGo();
     }
 
     /** Takes `playing` as what plays, after a control moved. */

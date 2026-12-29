@@ -3,6 +3,8 @@ import type { AssetManifestEntry } from '../../../shared/sessionTypes';
 import { Moment } from '../changes/moments';
 import { ComingRun } from '../comingRun';
 import type { AssetBarrierResult } from '../hostAssetBarrier';
+import { HostAssetFetches } from '../hostAssetFetches';
+import type { ControlMessage } from '../protocolSchemas';
 import {
     HostPlaybackRunner,
     type HostPlaybackRunnerDeps,
@@ -11,6 +13,12 @@ import {
 const SOURCE = "kick: $saw('c2')\n";
 const COMMAND = { kind: 'run', seq: 1 };
 const CANCELLED = { kind: 'cancelled' };
+const KICK: AssetManifestEntry = {
+    kind: 'wav',
+    path: 'wavs/kick.wav',
+    sha256: 'a'.repeat(64),
+    size: 1000,
+};
 
 /** Resolves once `release` is called, so a test can act mid-run. */
 function gate<T>() {
@@ -29,17 +37,20 @@ function gate<T>() {
 function makeRunner({
     barrier = () => Promise.resolve({ ready: true }),
     getContent = () => SOURCE,
+    held = [],
     hostPrepare = () => Promise.resolve(),
     manifest = [],
-    resetSwitchLandingMs = () => null,
+    landingToAwaitMs = () => null,
     validate = () => Promise.resolve(),
     withGuest = false,
 }: {
     barrier?: () => Promise<AssetBarrierResult>;
-    getContent?: () => string;
+    getContent?: (path: string) => string;
+    /** The hashes of the assets the guest has. */
+    held?: string[];
     hostPrepare?: () => Promise<void>;
     manifest?: AssetManifestEntry[];
-    resetSwitchLandingMs?: () => number | null;
+    landingToAwaitMs?: () => number | null;
     validate?: () => Promise<void>;
     withGuest?: boolean;
 } = {}) {
@@ -52,8 +63,18 @@ function makeRunner({
         isActive: vi.fn(() => false),
         prepare: vi.fn(barrier),
     };
+    /** What the guest is sent for the downloads that runs wait for. */
+    const sent: ControlMessage[] = [];
+    const guest = {
+        channels: { sendControl: (msg: ControlMessage) => sent.push(msg) },
+        heldAssets: new Set(held),
+        lastHeardMs: Date.now(),
+        peer: { name: 'Guest' },
+    };
+    const assetFetches = new HostAssetFetches(() => {});
     const deps = {
         assetBarrier,
+        assetFetches,
         assetStore: { waitReady: () => Promise.resolve(manifest) },
         bridge: {
             discardPreparedSessionPatch: discardPrepared,
@@ -65,14 +86,14 @@ function makeRunner({
         files: { refreshWorkspace: () => Promise.resolve() },
         isDisposed: () => disposed,
         peerRegistry: {
-            guests: new Map(withGuest ? [['guest', {}]] : []),
+            guests: new Map(withGuest ? [['guest', guest]] : []),
         },
         playback: {
             finalizeRun,
             expectRun: (path: string) => new ComingRun(path),
             forgetRun: () => {},
             isPlayingBuffer: () => false,
-            resetSwitchLandingMs,
+            landingToAwaitMs,
             validateRun: async () => {
                 await validate();
                 return [];
@@ -89,11 +110,25 @@ function makeRunner({
         },
     } as unknown as HostPlaybackRunnerDeps;
     const runner = new HostPlaybackRunner(deps);
-    const run = (senderId = 'host') =>
-        runner.run('song.sl', 'NextBar', senderId);
+    const run = (senderId = 'host', path = 'song.sl') =>
+        runner.run(path, 'NextBar', senderId);
+    const fetchesAsked = () =>
+        sent.flatMap((msg) => (msg.type === 'fetchAssets' ? [msg.syncId] : []));
+    /** The guest reports on the download it was asked for as `index`th. */
+    const report = (index: number, isDone: boolean) =>
+        assetFetches.handlePeerProgress('guest', {
+            assetCount: 1,
+            bytesDone: 0,
+            bytesTotal: 1000,
+            done: isDone,
+            syncId: fetchesAsked()[index],
+        });
     return {
         assetBarrier,
         discardPrepared,
+        fetchesAsked,
+        report,
+        sent,
         dispose: () => {
             disposed = true;
         },
@@ -299,14 +334,8 @@ describe('a session run', () => {
         const { assetBarrier, finalizeRun, run } = makeRunner({
             barrier: () => barrier.promise,
             getContent: () => text,
-            manifest: [
-                {
-                    kind: 'wav',
-                    path: 'wavs/kick.wav',
-                    sha256: 'a'.repeat(64),
-                    size: 1000,
-                },
-            ],
+            held: [KICK.sha256],
+            manifest: [KICK],
             validate,
             withGuest: true,
         });
@@ -325,14 +354,30 @@ describe('a session run', () => {
         );
     });
 
-    test('that cannot land with a pending reset switch commits once the switch lands', async () => {
+    test('that cannot land with the waiting run commits once that lands', async () => {
         const landsAt = Date.now() + 20;
-        const resetSwitchLandingMs = vi.fn(() =>
+        const landingToAwaitMs = vi.fn(() =>
             Date.now() < landsAt ? landsAt : null,
         );
-        const { finalizeRun, run } = makeRunner({ resetSwitchLandingMs });
+        const { finalizeRun, run } = makeRunner({ landingToAwaitMs });
         await expect(run()).resolves.toBe(COMMAND);
         expect(Date.now()).toBeGreaterThanOrEqual(landsAt);
+        expect(finalizeRun).toHaveBeenCalledOnce();
+    });
+
+    test('is prepared again when another run lands after it was prepared', async () => {
+        let landsAt: number | null = null;
+        const prepared = vi.fn(async () => {
+            landsAt ??= Date.now() + 20;
+        });
+        const { finalizeRun, run } = makeRunner({
+            hostPrepare: prepared,
+            landingToAwaitMs: () =>
+                landsAt !== null && Date.now() < landsAt ? landsAt : null,
+            withGuest: true,
+        });
+        await expect(run()).resolves.toBe(COMMAND);
+        expect(prepared).toHaveBeenCalledTimes(2);
         expect(finalizeRun).toHaveBeenCalledOnce();
     });
 
@@ -345,5 +390,81 @@ describe('a session run', () => {
         dispose();
         validation.release();
         await expect(pending).resolves.toEqual(CANCELLED);
+    });
+});
+
+describe("a run that needs a file guests don't have", () => {
+    const WITH_KICK = "kick: $sampler('/wavs/kick.wav', 5)\n";
+    const setup = () =>
+        makeRunner({
+            getContent: (path) => (path === 'kick.sl' ? WITH_KICK : SOURCE),
+            manifest: [KICK],
+            withGuest: true,
+        });
+    const playedBy = (finalizeRun: ReturnType<typeof setup>['finalizeRun']) =>
+        (finalizeRun.mock.calls as unknown[][]).map(([, , sender]) => sender);
+
+    test('lets the runs of others go first while they download it', async () => {
+        const { assetBarrier, fetchesAsked, finalizeRun, report, run } =
+            setup();
+        const slow = run('ana', 'kick.sl');
+        await vi.waitFor(() => expect(fetchesAsked()).toHaveLength(1));
+        report(0, false);
+        await expect(run('ben')).resolves.toBe(COMMAND);
+        await expect(run('ben')).resolves.toBe(COMMAND);
+        expect(playedBy(finalizeRun)).toEqual(['ben', 'ben']);
+
+        report(0, true);
+        await expect(slow).resolves.toBe(COMMAND);
+        expect(playedBy(finalizeRun)).toEqual(['ben', 'ben', 'ana']);
+        expect(assetBarrier.prepare).toHaveBeenCalledTimes(3);
+
+        await expect(run('ana', 'kick.sl')).resolves.toBe(COMMAND);
+        expect(fetchesAsked()).toHaveLength(1);
+    });
+
+    test('keeps the download when its performer updates again', async () => {
+        const { fetchesAsked, report, run, sent } = setup();
+        const first = run('ana', 'kick.sl');
+        await vi.waitFor(() => expect(fetchesAsked()).toHaveLength(1));
+        report(0, false);
+        const second = run('ana', 'kick.sl');
+        await expect(first).resolves.toEqual(CANCELLED);
+        // The guest joins the new download before the old one is let go.
+        expect(sent.map(({ type }) => type)).toEqual([
+            'fetchAssets',
+            'fetchAssets',
+            'cancelPrepareAssets',
+        ]);
+        report(1, true);
+        await expect(second).resolves.toBe(COMMAND);
+    });
+
+    test('ends when its download is cancelled, and leaves the others', async () => {
+        const barrier = gate<AssetBarrierResult>();
+        const { fetchesAsked, report, runner, run, sent } = makeRunner({
+            barrier: () => barrier.promise,
+            getContent: (path) => (path === 'kick.sl' ? WITH_KICK : SOURCE),
+            manifest: [KICK],
+            withGuest: true,
+        });
+        const slow = run('ana', 'kick.sl');
+        await vi.waitFor(() => expect(fetchesAsked()).toHaveLength(1));
+        report(0, false);
+        const other = run('ben');
+        expect(runner.cancelAssetSync()).toBe(true);
+        await expect(slow).resolves.toEqual(CANCELLED);
+        expect(sent.at(-1)?.type).toBe('cancelPrepareAssets');
+        barrier.release({ ready: true });
+        await expect(other).resolves.toBe(COMMAND);
+    });
+
+    test('ends when playback stops', async () => {
+        const { fetchesAsked, run, runner, sent } = setup();
+        const slow = run('ana', 'kick.sl');
+        await vi.waitFor(() => expect(fetchesAsked()).toHaveLength(1));
+        runner.cancelPending();
+        await expect(slow).resolves.toEqual(CANCELLED);
+        expect(sent.at(-1)?.type).toBe('cancelPrepareAssets');
     });
 });

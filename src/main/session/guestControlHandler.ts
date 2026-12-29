@@ -10,7 +10,10 @@ import type {
 import { sanitizeCursor } from './clockSync';
 import type { GuestAssetCache } from './guestAssetCache';
 import type { GuestClockSync } from './guestClockSync';
-import type { GuestPrepareRequest } from './guestPrepareAssets';
+import type {
+    GuestFetchRequest,
+    GuestPrepareRequest,
+} from './guestPrepareAssets';
 import type { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { sanitizeControlApplyEvent } from './protocolControlSchemas';
@@ -49,6 +52,7 @@ export interface GuestMessageContext {
     emitState: (treeChanged?: boolean) => void;
     startClockSync: () => void;
     onPrepareAssets: (request: GuestPrepareRequest) => void;
+    onFetchAssets: (request: GuestFetchRequest) => void;
     onCancelPrepareAssets: (syncId: string) => void;
     /** Sends the host everything this guest holds of an open file. */
     sendDocState: (filePath: string) => void;
@@ -241,6 +245,9 @@ export function handleGuestHostMessage(
             break;
         case 'prepareAssets':
             ctx.onPrepareAssets(msg);
+            break;
+        case 'fetchAssets':
+            ctx.onFetchAssets(msg);
             break;
         case 'cancelPrepareAssets':
             ctx.onCancelPrepareAssets(msg.syncId);

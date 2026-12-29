@@ -125,6 +125,12 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
+        z.object({
+            clock: SessionClockStateSchema,
+            kind: z.literal('cancel'),
+            senderId: z.string(),
+            seq: z.number().int().nonnegative(),
+        }),
     ]);
 
 export const ControlMessageSchema = z.discriminatedUnion('type', [
@@ -250,6 +256,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         source: z.string(),
         syncId: z.string().min(1).max(128),
         type: z.literal('prepareAssets'),
+    }),
+    z.object({
+        assets: z.array(AssetManifestEntrySchema),
+        syncId: z.string().min(1).max(128),
+        type: z.literal('fetchAssets'),
     }),
     z.object({
         syncId: z.string().min(1).max(128),

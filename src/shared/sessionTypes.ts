@@ -109,7 +109,7 @@ export interface AssetManifestEntry {
     kind: AssetKind;
 }
 
-/** Synced Play / Update / Stop command broadcast by the Host. */
+/** Synced Play / Update / Stop / Cancel command broadcast by the Host. */
 export type SessionPlaybackCommand =
     | {
           kind: 'run';
@@ -125,6 +125,13 @@ export type SessionPlaybackCommand =
       }
     | {
           kind: 'stop';
+          clock: SessionClockState;
+          senderId: string;
+          seq: number;
+      }
+    | {
+          /** Drops the update that waits for its bar or beat. */
+          kind: 'cancel';
           clock: SessionClockState;
           senderId: string;
           seq: number;
