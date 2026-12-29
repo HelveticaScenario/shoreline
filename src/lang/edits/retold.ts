@@ -27,9 +27,8 @@ export function retold(all: readonly UndoneChar[]): Retold {
     const at = [...all.keys()].filter(
         (i) => !doubled.has(i) && !all[i].isOlder,
     );
-    const { gone, told } = remade(at.map((i) => all[i]));
-    const left = lessMoves(writtenOver(told.filter((_, i) => !gone.has(i))));
-    const from = at.filter((_, i) => !gone.has(i));
+    const { chars: told, from } = remade(all, at);
+    const left = lessMoves(writtenOver(told));
     const moves = [...movesIn(left), ...linesOut(left)];
     const chars = moved(left, moves);
     const [commas, breaks] = [apart(chars), linesApart(chars)];
@@ -108,34 +107,50 @@ function olderIn(
         : [];
 }
 
+/** Whether others took out a character that was there before the step. */
+const isLost = ({ is, stays, was }: UndoneChar) => was && !is && !stays;
+
 const TAKEN_OUT: readonly {
     /** What others took out: what the step wrote, what was there, or their own. */
     readonly isGone: (char: UndoneChar) => boolean;
     /** What the same code is that they wrote since. */
-    readonly again: Partial<UndoneChar>;
+    readonly again: (char: UndoneChar) => Partial<UndoneChar>;
     /** Whether they can have taken some of that out again. */
     readonly isPart?: boolean;
+    /** Whether it is both of what the step wrote and of what was there. */
+    readonly isBoth?: boolean;
+    /** Whether it can have one bracket of a pair. */
+    readonly isOdd?: boolean;
 }[] = [
-    { again: { stays: false }, isGone: ({ isTaken }) => isTaken },
     {
-        again: { stays: false },
+        again: ({ isTaken }) => (isTaken ? { stays: false } : { was: true }),
+        isBoth: true,
+        isGone: (char) => char.isTaken || isLost(char),
+    },
+    { again: () => ({ stays: false }), isGone: ({ isTaken }) => isTaken },
+    {
+        again: () => ({ stays: false }),
         isGone: ({ isTaken }) => isTaken,
         isPart: true,
     },
-    {
-        again: { was: true },
-        isGone: ({ is, stays, was }) => was && !is && !stays,
-    },
-    { again: {}, isGone: (char) => isPassing(char) },
+    { again: () => ({ was: true }), isGone: isLost, isOdd: true },
+    { again: () => ({}), isGone: isPassing },
 ];
 
 /** Whether others wrote a character since, which is still there. */
 const isTheirs = (char: UndoneChar) => char.is && isNew(char);
 
-function remade(chars: readonly UndoneChar[]) {
-    const told = [...chars];
+/**
+ * The characters of all that are `among` some places, less what others took out
+ * and wrote again right beside it, which is as that was, and where each is from.
+ */
+export function remade(
+    all: readonly UndoneChar[],
+    among: readonly number[] = [...all.keys()],
+): { readonly chars: UndoneChar[]; readonly from: number[] } {
+    const told = among.map((i) => all[i]);
     const gone = new Set<number>();
-    for (const { again, isGone, isPart = false } of TAKEN_OUT) {
+    for (const { again, isBoth, isGone, isOdd, isPart = false } of TAKEN_OUT) {
         // What others wrote only for a while is not between any two others.
         const places = [...told.keys()].filter(
             (i) =>
@@ -145,6 +160,10 @@ function remade(chars: readonly UndoneChar[]) {
         const seen = places.map((i) => told[i]);
         let from = 0;
         const same = runsOf(seen, isGone).flatMap((run) => {
+            const taken = run.filter((i) => seen[i].isTaken).length;
+            if (isBoth && (taken === 0 || taken === run.length)) {
+                return [];
+            }
             const isAgain = (start: number) => {
                 const news = seen.slice(start, start + run.length);
                 return (
@@ -174,16 +193,17 @@ function remade(chars: readonly UndoneChar[]) {
         // One bracket of a pair that the step wrote is not the pair.
         const textOf = ({ run }: (typeof same)[number]) =>
             run.map((i) => told[i].text).join('');
-        for (const { run, to } of again.was ? same : pairedOf(same, textOf)) {
+        for (const { run, to } of isOdd ? same : pairedOf(same, textOf)) {
             run.forEach((i, k) => {
                 gone.add(i);
                 if (isTheirs(told[to[k]])) {
-                    told[to[k]] = { ...told[to[k]], ...again };
+                    told[to[k]] = { ...told[to[k]], ...again(told[i]) };
                 }
             });
         }
     }
-    return { gone, told };
+    const isLeft = (_: unknown, i: number) => !gone.has(i);
+    return { chars: told.filter(isLeft), from: among.filter(isLeft) };
 }
 
 const OPENS: Readonly<Record<string, string>> = {

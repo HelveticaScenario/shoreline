@@ -7,6 +7,10 @@ import { apart, type Change, has, type State } from './changes';
 /** What can go before or after code: `lpf(1).` before `hpf` is `.lpf(1)`. */
 export const isSeparator = (text: string) => /^[\s,.]*$/.test(text);
 
+/** Code without the commas and the space around it. */
+export const entryIn = (text: string) =>
+    text.replaceAll(/^[\s,]+|[\s,]+$/g, '');
+
 /** How many more brackets some code opens than it closes. */
 export const depthOf = (code: string) =>
     codePieces(code)
@@ -14,6 +18,13 @@ export const depthOf = (code: string) =>
             /^[([{]$/.test(text) ? 1 : /^[)\]}]$/.test(text) ? -1 : 0,
         )
         .reduce((depth: number, by) => depth + by, 0);
+
+/** Whether some code closes every bracket that it opens, and no other. */
+export const isWhole = (code: string): boolean =>
+    depthOf(code) === 0 &&
+    codePieces(code).pieces.every(
+        ({ closes, text }) => closes !== undefined || !/^[)\]}]$/.test(text),
+    );
 
 /** Whether what plays in one stretch is in brackets that are in another one. */
 export const isInBrackets = (

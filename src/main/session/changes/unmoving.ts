@@ -6,7 +6,7 @@ import {
     type TextEdit,
     textOf,
 } from './changes';
-import { hasCode, leastOf } from './finding';
+import { hasCode, isOption, leastOf } from './finding';
 import { type Moved, movedIn } from './halves';
 import type { Tracked } from './items';
 import { codeStart, placesOf } from './places';
@@ -28,7 +28,8 @@ export function unmoved(state: Tracked, made: TextEdit, author: string): State {
     const text = textOf(state);
     const isRest = (one: number, other: number) =>
         !hasCode(text.slice(one, other));
-    const moved = movedIn(state);
+    // An option that moved is one edit, which whoever deletes it takes whole.
+    const moved = movedIn(state).filter(({ gone }) => !isOption(gone.item));
     const gone = moved.filter(
         ({ at }) => made.start <= codeStart(text, at) && at.end <= made.end,
     );

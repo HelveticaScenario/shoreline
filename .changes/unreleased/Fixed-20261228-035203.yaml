@@ -1,0 +1,3 @@
+kind: Fixed
+body: After a patch is stopped for running too long, the next patches you run light up their notes, place their scopes and name the lines of their errors correctly, without restarting the app.
+time: 2026-12-28T03:52:03.199819-05:00

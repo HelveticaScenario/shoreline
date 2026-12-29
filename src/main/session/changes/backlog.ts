@@ -1,10 +1,14 @@
 import type { EditKind } from '../../../shared/sessionTypes';
 import type { TextEdit } from './changes';
+import type { Reversed } from './reversing';
+import { entryIn } from './telling';
 
 /** An edit, with who made it and how. */
 export interface Written extends TextEdit {
     readonly author: string;
     readonly kind: EditKind;
+    /** What it takes back, if it undoes an edit that is remembered. */
+    readonly reversed?: Reversed;
 }
 
 /** An edit that was made, with the text that it replaced. */
@@ -12,9 +16,13 @@ export interface Made extends Written {
     readonly gone: string;
 }
 
+/** Whether an edit undoes or redoes one that was typed. */
+export const isTakenBack = ({ kind }: Written): boolean =>
+    kind === 'undo' || kind === 'redo';
+
 /** Whether an edit can be part of one that its author made before. */
-export const canGoOn = ({ kind }: Written): boolean =>
-    kind === 'typing' || kind === 'undo';
+export const canGoOn = (made: Written): boolean =>
+    made.kind === 'typing' || isTakenBack(made);
 
 const growthOf = ({ end, start, text }: TextEdit) =>
     text.length - (end - start);
@@ -57,7 +65,7 @@ function isLeft(
 }
 
 /** `made` and then `next` beside it as one edit, or null if they are two. */
-function joined(made: Made, next: Made): Made | null {
+export function joined(made: Made, next: Made): Made | null {
     const isOne = made.author === next.author && [made, next].every(canGoOn);
     if (!isOne) {
         return null;
@@ -71,6 +79,11 @@ function joined(made: Made, next: Made): Made | null {
             next.gone.slice(0, Math.max(0, first)) +
             made.gone +
             next.gone.slice(next.gone.length - beyond),
+        // Two that are undone take back more than either did.
+        reversed:
+            made.reversed?.wasOwn === next.reversed?.wasOwn
+                ? made.reversed
+                : undefined,
         start: Math.min(made.start, next.start),
         text:
             made.text.slice(0, Math.max(0, -first)) +
@@ -194,15 +207,13 @@ interface Later {
     readonly k: number;
 }
 
-const codeIn = (text: string) => text.replaceAll(/^[\s,]+|[\s,]+$/g, '');
-
 /**
  * Whether `next` is no part of `made`, as its author moved code between the two:
  * `made` took out some that they have put elsewhere since, so `next` is not in
  * place of that, or `next` puts back what they took out since.
  */
 function isMoved(made: Made, later: readonly Later[], next: Made): boolean {
-    const [gone, back] = [codeIn(made.gone), codeIn(next.text)];
+    const [gone, back] = [entryIn(made.gone), entryIn(next.text)];
     const since = later
         .map((each) => each.made)
         .filter(({ author }) => author === made.author);
@@ -214,7 +225,7 @@ function isMoved(made: Made, later: readonly Later[], next: Made): boolean {
             )) ||
         // A value can be written in two places.
         (/[([{:]/.test(back) &&
-            since.some((each) => codeIn(each.gone) === back))
+            since.some((each) => entryIn(each.gone) === back))
     );
 }
 

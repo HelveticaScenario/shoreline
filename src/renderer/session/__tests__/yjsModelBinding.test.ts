@@ -214,6 +214,17 @@ describe('formatting', () => {
         ]);
     });
 
+    it('of typing is told apart from redoing it', async () => {
+        const { binding, hostText, kinds, type } =
+            await inSession('a: $saw(1)');
+        type(8, '2');
+        for (const step of ['undo', 'redo', 'undo'] as const) {
+            binding[step]('main.sl');
+        }
+        expect(hostText()).toBe('a: $saw(1)');
+        expect(kinds).toEqual(['typing', 'undo', 'redo', 'undo']);
+    });
+
     it('of what a control wrote is undone with it', async () => {
         const { binding, hostText, kinds, type } = await inSession('a:$saw(1)');
         binding.runInGesture('main.sl', false, () => type(7, '2', 1));

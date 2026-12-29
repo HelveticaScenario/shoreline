@@ -115,15 +115,15 @@ export function diffCallArgs(
             isOptions ? lStep.name : labelOf(i),
         );
     }
+    const canBeOptions = ({ name, params }: CallStep, i: number) =>
+        i === shared && takesOptions(params, i) && canLeaveOut(name);
     for (let i = shared; i < lArgs.length; i++) {
         const arg = lArgs[i];
         const added = outerRange(arg);
         // Options that come right after what plays are there for any of them.
         const options =
-            i === shared &&
+            canBeOptions(lStep, i) &&
             added.start === arg.start &&
-            takesOptions(lStep.params, i) &&
-            canLeaveOut(lStep.name) &&
             isSimpleObject(arg)
                 ? arg
                 : undefined;
@@ -139,20 +139,31 @@ export function diffCallArgs(
         if (!options || options.properties.length === 0) {
             const key = argKey(lStep, i);
             const label = labelOf(i);
-            reportFacet(ctx, key, 'added', label, added, null, { options });
+            reportFacet(ctx, key, 'added', label, added, null, {
+                isNothing: options !== undefined,
+                options,
+            });
         }
     }
     const at =
         shared > 0 ? outerRange(lArgs[shared - 1]).end : lStep.node.end - 1;
     for (let i = shared; i < cArgs.length; i++) {
+        const arg = cArgs[i];
+        const isNothing =
+            canBeOptions(cStep, i) &&
+            isSimpleObject(arg) &&
+            arg.properties.length === 0;
         reportFacet(
             ctx,
             argKey(cStep, i),
             'removed',
             nameOf(cStep, i),
             { end: at, start: at },
-            outerRange(cArgs[i]),
-            { joint: jointOf(ctx, at, lArgs.length, shared > 0, i === 0) },
+            outerRange(arg),
+            {
+                isNothing,
+                joint: jointOf(ctx, at, lArgs.length, shared > 0, i === 0),
+            },
         );
     }
 }

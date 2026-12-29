@@ -179,6 +179,9 @@ describe('undoing where others wrote something again', () => {
         ['f([⟦1⟧«1», 2‹, 3›])', 'f([1, 2, 3])'],
         // What the step wrote goes with it.
         ['f([⟨1⟩«1», 2‹, 3›])', 'f([, 2, 3])'],
+        // So it does where some of that was there and some is the step's.
+        ['f({ ⟦a: 5⟧⟨, ⟩«a: 5, »⟪b: 6⟫ })', 'f({ a: 5 })'],
+        ['f({ «a: »⟦a: ⟧⌊1⌋«5, »⟦5⟧⟨, ⟩⟪b: 6⟫ })', 'f({ a: 5 })'],
         // A comma stays between what is left.
         ['[⟦1⟧⦇, $sine(2)⦈⟦, ⟧2]', '[$sine(2), 2]'],
     ])('%s is %s', (marked, whole) => {

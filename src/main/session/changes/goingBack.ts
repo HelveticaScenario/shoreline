@@ -27,7 +27,7 @@ interface Reached extends Replayed {
 /** What `author`, who is the only one to have edited since, made an edit to. */
 interface Past extends Reached {
     readonly author: string;
-    /** Whether they have moved an option since, so that others' are told anew. */
+    /** Whether what others hold has been told anew since. */
     readonly isMoved: boolean;
 }
 
@@ -41,8 +41,7 @@ export const STEPS = 500;
 
 /**
  * Everyone holds what they did at one of `past` where `made` puts the text back
- * as it was then, as only its author has edited since. Where they moved options,
- * what plays has those in the order that they were in too.
+ * as it was then, as only its author has edited since.
  */
 export function goneBack(
     state: State,
@@ -65,7 +64,7 @@ export function goneBack(
 
 /**
  * Whether an edit by `author` left what plays, or something that others hold, in
- * another place, which only moving options or laying the patch out does.
+ * another place, as laying the patch out does.
  */
 const movesOthers = (before: State, after: State, author: string): boolean =>
     after.playing !== before.playing ||
