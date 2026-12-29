@@ -292,6 +292,10 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   reverse. `moments.ts` also holds the buffer as it was when each update was asked
   for, and types what came after on top once it lands, with what one performer went on
   typing in one place as one edit if that leaves the text as it is.
+- **What a cancelled update leaves.** While an update waits for its bar, the host
+  keeps a second copy of all this as if the update had not landed (`fork` in
+  `moments.ts`), and makes every step in both. Cancelling goes on with that copy, so
+  it is no step of its own, and what the update played is pending again.
 
 `src/main/session/__tests__/brokenCode.test.ts` checks point 3 of what is
 proved through all of this, `src/main/session/__tests__/besideEdits.test.ts` and
