@@ -14,13 +14,18 @@ export const sliderText = (label: string, value: number): string =>
  */
 export function playedRunsWithEngine() {
     const engine = { applied: 0, cancelled: 0 };
+    /** Called after each read of the engine's ids. */
+    let afterRead = () => {};
     const submittedRuns = new SubmittedRuns();
     const playedRuns = new PlayedRuns(submittedRuns, {
-        getTransportState: () =>
-            ({
+        getTransportState: () => {
+            const state = {
                 lastAppliedUpdateId: engine.applied,
                 lastCancelledUpdateId: engine.cancelled,
-            }) as TransportSnapshot,
+            } as TransportSnapshot;
+            afterRead();
+            return state;
+        },
     });
     return {
         cancel: (updateId: number) => {
@@ -31,6 +36,16 @@ export function playedRunsWithEngine() {
         /** The audio thread swaps in update `updateId`. */
         land: (updateId: number) => {
             engine.applied = Math.max(engine.applied, updateId);
+        },
+        /** The audio thread swaps in update `updateId` after `reads` more reads of its ids. */
+        landAfter: (updateId: number, reads: number) => {
+            let left = reads;
+            afterRead = () => {
+                left -= 1;
+                if (left === 0) {
+                    engine.applied = updateId;
+                }
+            };
         },
         /** Moves slider `label` of the patch playing to `value`, as a live control edit does. */
         moveSlider: (label: string, value: number) =>

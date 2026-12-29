@@ -34,7 +34,10 @@ export class PlayedRuns {
         private readonly synth: Pick<Synthesizer, 'getTransportState'>,
     ) {}
 
-    /** Tells listeners of a run that landed since what plays was last read. */
+    /**
+     * Tells listeners of a run that landed since what plays was last read.
+     * Called before a run is sent, as one that lands at once hides the last.
+     */
     check(): void {
         if (this.poll && !this.isWaiting()) {
             this.stopPolling();
@@ -65,12 +68,16 @@ export class PlayedRuns {
         this.listeners.push(listener);
     }
 
-    /** Notes a newly recorded run, heard once it lands. */
+    /**
+     * Notes a newly recorded run, heard once it lands. The audio thread can
+     * land it at any moment, so the wait starts before the check: a run too
+     * late to be waited for is then heard by the check.
+     */
     submitted(): void {
-        this.check();
         if (this.isWaiting()) {
             this.poll ??= setInterval(() => this.check(), WAITING_POLL_MS);
         }
+        this.check();
     }
 
     /**

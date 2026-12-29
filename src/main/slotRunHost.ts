@@ -32,7 +32,7 @@ export interface SlotRunHost {
     lspSupervisor: LspSupervisor;
     /** Rebuilds of a patch update whose baseline went stale while it was prepared. */
     maxBaselineRetries: number;
-    playedRuns: Pick<PlayedRuns, 'submitted'>;
+    playedRuns: Pick<PlayedRuns, 'check' | 'submitted'>;
     remapOptions: ReconcileOptions;
     submittedRuns: SubmittedRuns;
     synth: Synthesizer;

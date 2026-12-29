@@ -108,6 +108,20 @@ describe('PlayedRuns', () => {
         },
     );
 
+    it.each([1, 2, 3, 4])(
+        'hears a run that lands as it is recorded, after %i looks at the engine',
+        async (reads) => {
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+            const { heard, landAfter, record } = watched();
+            landAfter(1, reads);
+            record('song', A, 1);
+            await vi.advanceTimersByTimeAsync(250);
+            expect(heard).toEqual([[A, false]]);
+            await vi.advanceTimersByTimeAsync(250);
+            expect(vi.getTimerCount()).toBe(0);
+        },
+    );
+
     it('sends control edits to the patch that plays, or is about to at once', () => {
         const { cancel, land, playedRuns, record } = watched();
         const taking = () =>
