@@ -450,7 +450,7 @@ describe('a bus or group the patch cannot see', () => {
 
 describe('a picture the patch cannot see', () => {
     const UNSEEN =
-        "This track's value can be a picture, but the patch can't tell from how it is written. Give the track the picture or $v.group(…) itself, or a const or function that always gives one.";
+        "This track's value can be a picture, but the patch can't tell from how it is written. Give the track the picture or $v.group(…) itself, or a const or function that always gives one. If it is always a picture, write `as VideoSignal` after it.";
 
     test.each([
         ['let v = $v.osc(10)\npic: v', 'v'],
@@ -465,6 +465,7 @@ describe('a picture the patch cannot see', () => {
         'pic: $v.osc(10)',
         "clip: $v.video('/a.mp4')\nsoundtrack: $v.video('/a.mp4').audio",
         'let v = $v.osc(10)\npic: v as VideoSignal',
+        'const layers = [1, 2].map((n) => $v.osc(n)).reduce((a, b) => a.add(b))\npic: layers as VideoSignal',
         'const f = (s) => s.hue(0.1)\npic: f($v.osc(10))',
         'pic: back.hue(0.1)\nback: $v.osc(10)',
         'pic: pic.add($v.osc(10))',

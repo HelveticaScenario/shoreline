@@ -20,14 +20,21 @@ export function trackTypeOf(value: ShorelineNode, scopes: ScopeIndex): string {
 }
 
 /** What to give a track of each kind, whose value the patch can then tell. */
-const WRITTEN_KINDS: Record<TrackValueKind, { be: string; give: string }> = {
+const WRITTEN_KINDS: Record<
+    TrackValueKind,
+    { be: string; give: string; or?: string }
+> = {
     bus: { be: 'a bus', give: '$bus(…) itself' },
     group: { be: 'a group', give: '$group(…) itself' },
-    video: { be: 'a picture', give: 'the picture or $v.group(…) itself' },
+    video: {
+        be: 'a picture',
+        give: 'the picture or $v.group(…) itself',
+        or: ' If it is always a picture, write `as VideoSignal` after it.',
+    },
 };
 
 /** What a track whose value may be of `kind`, unseen, says. */
 export function unwrittenKindMessage(kind: TrackValueKind): string {
-    const { be, give } = WRITTEN_KINDS[kind];
-    return `This track's value can be ${be}, but the patch can't tell from how it is written. Give the track ${give}, or a const or function that always gives one.`;
+    const { be, give, or = '' } = WRITTEN_KINDS[kind];
+    return `This track's value can be ${be}, but the patch can't tell from how it is written. Give the track ${give}, or a const or function that always gives one.${or}`;
 }
