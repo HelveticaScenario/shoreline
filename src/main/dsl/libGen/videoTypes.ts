@@ -58,7 +58,9 @@ interface VideoFile extends VideoSignal {
             `/**
  * A picture track's picture, as its label's name reads: a {@link VideoSignal}
  * of the track on this frame, placed, colored and faded by its \`.track()\`,
- * and empty while the track is muted.
+ * and empty while the track is muted. In the track's own line it is the picture
+ * one frame ago, before its \`.track()\` and its mute. In a loop of tracks, one
+ * on a line below is read one frame late.
  */
 interface VideoTrackTap extends VideoSignal {}`,
         ),

@@ -86,8 +86,8 @@ alpha times its opacity says how much of the result shows. It counts as far as t
 is something under the track. Where a numbered picture is still empty, the track shows
 as it is.
 
-A track's name reads as its picture on this frame, on any line, after its options
-and its mute but before its blend. Its color is scaled by its alpha, which fades with
+In another track's line, a track's name reads as its picture on this frame, after its
+options and its mute but before its blend; the exceptions for loops are below. Its color is scaled by its alpha, which fades with
 the opacity, so it gives the light that the track shows over black, and `.add(name)`
 fades with the track as `.layer(name)` does. The
 pass that reads it samples a texture, so an edit to one track leaves the shaders of
@@ -98,14 +98,29 @@ compositor makes it from the track's layer once the track is drawn, with the sam
 muted or faded out. Another track's solo only hides the layer, so a soloed track
 keeps the pictures it reads.
 
-`src/main/dsl/video/videoPasses.ts` finds the order to draw in, each track after
-those it reads, by name or through a group. Tracks that read each other in a loop are
-an error. A frame delay does not break a loop, since what it stores is read on this
-frame.
+`src/main/dsl/video/trackOrder.ts` finds the order to draw in, each track after
+those it reads, by name or through a group. A name can also be of the previous frame,
+which the plan writes into the pass that reads it:
+
+- **A track's own name** (`own`) is the picture that its pass drew, before its options
+  and its mute, so a fader dims a trail as a whole and a muted trail goes on. The
+  previews and `$v.toCV` calls of its line read the same.
+- **In a loop of tracks that read each other**, a track reads those above it as they
+  are on this frame, and what the names below it gave on the last one (`last`). The mix
+  of a group is always of this frame, so a group counts as below the tracks in it. A
+  loop of mixes alone is an error. A frame delay does not break a loop, since what it
+  stores is read on this frame.
+
+`FrameStore.ts` keeps both by the track's name, so a loop carries on through an
+update. One that an update makes late, as when two lines of a loop change places, starts
+from what its name gave on the last frame, or empty where nothing read it then. A frame
+delay in whose picture a name is of the previous frame is stored apart for each track
+that reads it, starting from what the delay last held.
 
 A track that is hidden or faded out is drawn only when something drawn reads its
-name and the name gives a picture, or when it stores a frame delay, which keeps
-running.
+name and the name gives a picture, or when it keeps something for the next frame: a
+frame delay, its own picture, or a name that is read late. A muted track's name gives
+nothing, so muting a track of a loop empties the loop.
 
 ## Groups
 
@@ -121,8 +136,8 @@ stack number past those of the pictures (`groupStack` in `stripStates.ts`).
 Each layer names the next one up that shows in its stack, so laying a stack costs only
 its own tracks.
 `GroupMixes.ts` lays each mix once a frame, just before the first pass that reads it. When
-nothing drawn reads the mix of a track's group, the track is drawn only for its name or a
-frame delay. The plan orders a group after its tracks, so nested groups finish on the same
+nothing drawn reads the mix of a track's group, the track is drawn only for its name or for
+what it keeps for the next frame. The plan orders a group after its tracks, so nested groups finish on the same
 frame.
 
 ## Numbered pictures and the main function
@@ -132,7 +147,7 @@ into, as in `echo$1`. Picture 0, or no number, is the screen. The plan gives eac
 track its `picture`, and a solo closes only tracks of the same number.
 
 `$v.src(n)` reads picture `n` as the previous frame finished it, so it never makes a
-loop, and it is how a patch builds on its own last frame. `$v.src(0)` is the screen
+loop, and it is how several tracks build on one last frame. `$v.src(0)` is the screen
 before the main function and the main fader. Reading a number that no track plays into
 is an error, in the editor (`src/lang/pictureReads.ts`) and in a run alike. A muted
 track still counts, as a click must not break the patch. So does one whose value cannot
@@ -171,8 +186,10 @@ What they cut out is then black and adds nothing, and a soft edge blends into wh
 under it without a dark rim, through a blur, a glow or a frame delay too.
 
 `src/main/dsl/video/scaledColors.ts` finds every value drawn from any of these (`scaled`), and
-those drawn from a numbered picture (`fading`), through a frame delay, a group or the
-name of a track as well. The compiler treats these differently:
+those drawn from a numbered picture, or from the name of a track in a loop (`fading`),
+through a frame delay, a group or the name of a track as well. A loop can go through
+anything the track depends on, such as a mask made of its alpha. The compiler treats
+these differently:
 
 - A layer or a frame delay stores them without scaling them again
   (`src/main/dsl/video/storedColor.ts`).
@@ -189,7 +206,8 @@ name of a track as well. The compiler treats these differently:
 - A module that darkens (`fades`) also takes away as much alpha as light from a `fading`
   color, black included, so a trail ends in nothing, not in black. A shape from a mask
   keeps its alpha: `disc.mask(shape).mult(0.5)` is a half-bright disc that still covers.
-  So does the mix of a group, unless a track in it shows a numbered picture.
+  So does the mix of a group, unless a track in it shows a numbered
+  picture or builds on its own last frame.
   Only the halo of `.bloom` covers less as it is dimmed, whatever it is drawn from
   (`fadesAs`). What only changes a color, such as `.hue`, leaves the alpha.
 
@@ -306,10 +324,10 @@ delays and any previews. While the engine is stopped the picture holds still.
 
 - **Frame delays** hold the previous frames of `$v.frameDelay`, one each.
   `FrameStore.ts` keeps two textures for each, as for each picture
-  that `$v.src` reads. It reads one, writes the other, and swaps them. The first pass
+  that `$v.src` reads and each track that is read a frame late. It reads one, writes the other, and swaps them. The first pass
   that reads a delay stores it, the tracks before the rest. Every pass reads the
   previous frame, whatever order they draw in.
-- **Resizing** redraws the frame delays, the numbered pictures and the scopes' trails
+- **Resizing** redraws the frame delays, the other kept pictures and the scopes' trails
   at the new size, so they carry on.
 - **Previews** are small extra passes, copied back from the GPU
   (`PreviewCapture.ts`) and shown under their `$v.preview` call

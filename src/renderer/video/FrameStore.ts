@@ -1,4 +1,5 @@
 /// <reference types="@webgpu/types" />
+import { delayOfKey } from '../../shared/video/videoGraph';
 import { GROUND } from './compositorShader';
 
 /** Half-float keeps a loop of pictures smooth where 8-bit would band and stall. */
@@ -32,13 +33,20 @@ interface Entry {
     views: [GPUTextureView, GPUTextureView];
 }
 
-/** Names the finished picture `number` in a {@link FrameStore}. No frame delay has such a key. */
+/** Names the finished picture `number` in a {@link FrameStore}. No frame delay has a key like these. */
 export const pictureKey = (number: number) => `picture:${number}`;
 
+/** Names what the name of the track `key` gives. */
+export const nameKey = (key: string) => `name:${key}`;
+
+/** Names the picture of the track `key`, before its options and mute. */
+export const ownKey = (key: string) => `own:${key}`;
+
 /**
- * What each frame delay stored, and what each finished picture was, on the
- * previous frame, by key. One whose key is still used after a patch update keeps
- * its picture. A new one is transparent black, and the screen is as it is with
+ * What each frame delay stored, and what each finished picture and each track that
+ * a pass reads late was, on the previous frame, by key. One whose key is still used
+ * after a patch update keeps its picture, and so does a frame delay that is stored
+ * for another track. A new one is transparent black, and the screen is as it is with
  * no track in it.
  */
 export class FrameStore {
@@ -78,19 +86,30 @@ export class FrameStore {
         return this.side;
     }
 
-    /**
-     * Holds the frame delays of the keys `delays` and the finished pictures of
-     * the numbers `pictures`, keeping those it already has.
-     */
-    sync(delays: readonly string[], pictures: readonly number[]): void {
+    /** Holds the frames of `keys`, keeping those it already has. */
+    sync(keys: readonly string[]): void {
         const held = this.entries;
         const screen = pictureKey(0);
-        this.entries = new Map(
-            [...delays, ...pictures.map(pictureKey)].map((key) => [
-                key,
-                held.get(key) ?? this.create(),
-            ]),
+        const ofDelay = new Map(
+            [...held].map(([key, entry]) => [delayOfKey(key), entry]),
         );
+        const encoder = this.device.createCommandEncoder();
+        const started = (key: string): Entry => {
+            const entry = this.create();
+            const from = ofDelay.get(delayOfKey(key));
+            if (from) {
+                encoder.copyTextureToTexture(
+                    { texture: from.textures[this.side] },
+                    { texture: entry.textures[this.side] },
+                    [this.width, this.height],
+                );
+            }
+            return entry;
+        };
+        this.entries = new Map(
+            keys.map((key) => [key, held.get(key) ?? started(key)]),
+        );
+        this.device.queue.submit([encoder.finish()]);
         if (this.entries.has(screen) && !held.has(screen)) this.ground(screen);
         for (const [key, entry] of held) {
             if (!this.entries.has(key)) destroyEntry(entry);
@@ -128,13 +147,23 @@ export class FrameStore {
         return this.entries.get(key)!.views[1 - this.side];
     }
 
+    /** What {@link readView} reads of a stored `key`, to copy a picture of the frame's size to. */
+    readTexture(key: string): GPUTexture {
+        return this.entries.get(key)!.textures[this.side];
+    }
+
+    /** What {@link writeView} draws into, to copy a picture of the frame's size to. */
+    writeTexture(key: string): GPUTexture {
+        return this.entries.get(key)!.textures[1 - this.side];
+    }
+
     /** Makes the frame just drawn the previous one. */
     flip(): void {
         this.side = this.side === 0 ? 1 : 0;
     }
 
     destroy(): void {
-        this.sync([], []);
+        this.sync([]);
         this.blank.destroy();
     }
 
@@ -186,7 +215,9 @@ export class FrameStore {
                 size: [this.width, this.height],
                 usage:
                     GPUTextureUsage.RENDER_ATTACHMENT |
-                    GPUTextureUsage.TEXTURE_BINDING,
+                    GPUTextureUsage.TEXTURE_BINDING |
+                    GPUTextureUsage.COPY_DST |
+                    GPUTextureUsage.COPY_SRC,
             });
         const textures: Entry['textures'] = [make(), make()];
         return {

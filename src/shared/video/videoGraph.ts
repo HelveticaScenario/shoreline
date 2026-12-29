@@ -15,6 +15,16 @@ export type VideoInputKind = 'rgba' | 'number';
  */
 export const MAX_FRAME_DELAYS = 7;
 
+/**
+ * The key of what the frame delay `key` stores for the track `reader` alone, which
+ * reads a name in it on another frame than others do.
+ */
+export const delayKeyFor = (key: string, reader: string): string =>
+    `${key}@${reader}`;
+
+/** The frame delay that `key`, one of {@link delayKeyFor} or its own, is of. */
+export const delayOfKey = (key: string): string => key.split('@')[0];
+
 /** Where a module input reads its value from. */
 export type VideoValue =
     | { kind: 'node'; id: string }
@@ -48,6 +58,11 @@ export type VideoResource =
     | { kind: 'delay'; key: string }
     /** The picture of the video track `key` on this frame, as the mixer shows it. */
     | { kind: 'track'; key: string }
+    /** What `track` was on the previous frame. */
+    | { kind: 'last'; key: string }
+    /** The picture of the video track `key` on the previous frame, before its
+     *  options and mute. */
+    | { kind: 'own'; key: string }
     /** The finished picture `number` of the previous frame; 0 is the screen. */
     | { kind: 'picture'; number: number }
     /** The finished picture 0 of this frame, before the main pass and fader. */
@@ -244,7 +259,7 @@ interface VideoPlan<P> {
     }[];
     /**
      * The index of every track, in the order a frame draws them: each after the
-     * tracks it reads by name.
+     * tracks whose picture of this frame it reads.
      */
     drawOrder: number[];
     /**

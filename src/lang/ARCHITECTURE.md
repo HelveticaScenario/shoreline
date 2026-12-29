@@ -353,8 +353,8 @@ tracks, in this order:
 
 - What makes a picture or a sound in the loop is read as anywhere else.
 - A track that then still leads only to itself is a picture when one of its methods
-  is given one, as in `trail: trail.add($v.shape(0.1))`. The patch still has no
-  errors here: the run reports a picture that reads itself.
+  is given one, as in `trail: trail.add($v.shape(0.1))`, which builds on its last
+  frame, or when it calls one that no sound's name has, as in `trail.scale(1.02)`.
 - A loop with nothing that tells its kind (`a: b`, `b: a`) cannot be told, and plays
   as sound.
 

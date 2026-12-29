@@ -1,15 +1,15 @@
-import type { PatchLocation } from '@shoreline/lang';
-import type {
-    VideoCvSample,
-    VideoGraph,
-    VideoLevelSignals,
-    VideoNode,
-    VideoPass,
-    VideoResource,
-    VideoValue,
+import {
+    delayKeyFor,
+    type VideoCvSample,
+    type VideoGraph,
+    type VideoLevelSignals,
+    type VideoNode,
+    type VideoPass,
+    type VideoResource,
+    type VideoValue,
 } from '../../../shared/video/videoGraph';
-import { MAX_PICTURE } from '../../../shared/video/videoMix';
-import { lineSuffix } from '../captureSourceLocation';
+import { orderedNodes, reachedNodes } from './nodeReads';
+import { type NameRead, orderTracks, type ReadingTrack } from './trackOrder';
 import type { StoredDelay } from './videoBuilderTypes';
 import { checkDelays, checkTextures } from './videoLimits';
 
@@ -17,21 +17,18 @@ import { checkDelays, checkTextures } from './videoLimits';
 export interface VideoPreviewRequest {
     value: VideoValue;
     cv?: VideoCvSample;
+    /** The binding the call is in. In a track's own line, it draws what the track reads. */
+    binding: string | null;
 }
 
 /** A track of the video, whose picture lies over others of its number. */
-interface PlannedTrack {
-    key: string;
+interface PlannedTrack extends ReadingTrack {
     /** The number of the finished picture it shows in, through the groups around
      *  it; 0 is the screen. */
     picture: number;
-    /** The group whose mix it is laid into, if any. */
-    group?: number;
     /** What it is, as errors about its pass name it. */
     label: string;
-    location?: PatchLocation;
     signals: VideoLevelSignals;
-    value: VideoValue;
 }
 
 /** What a patch wants drawn, out of all the nodes its calls made. */
@@ -47,162 +44,73 @@ interface PlanRequest {
     delays: ReadonlyMap<string, StoredDelay>;
 }
 
+/** The node module that reads the name of a track from each texture. */
+const NAME_MODULES = {
+    last: 'lastRead',
+    own: 'ownRead',
+    track: 'trackRead',
+} as const;
+
 /**
- * The ids of the nodes that `roots` read, theirs included. `onDelay` hears of
- * each frame delay they read, and may answer with another value to follow.
+ * What `reader`, a track or null for anything else, draws from: how it reads each
+ * name, and which store it reads each frame delay from.
  */
-function reachedNodes(
-    roots: readonly VideoValue[],
-    byId: ReadonlyMap<string, VideoNode>,
-    onDelay?: (key: string) => VideoValue | undefined,
-): ReadonlySet<string> {
-    const reached = new Set<string>();
-    const queue = [...roots];
-    for (const value of queue) {
-        if (value.kind !== 'node' || reached.has(value.id)) continue;
-        reached.add(value.id);
-        const { inputs, resource } = byId.get(value.id)!;
-        queue.push(...Object.values(inputs));
-        if (resource?.kind === 'delay') {
-            const input = onDelay?.(resource.key);
-            if (input !== undefined) queue.push(input);
-        }
-    }
-    return reached;
+interface Reading {
+    reader: string | null;
+    nameRead: (key: string) => NameRead;
+    /** The key of the store of the frame delay `key`. */
+    delayKey: (key: string) => string;
 }
 
 /**
- * The nodes that `roots` read, theirs included, each after those it reads. Their
- * order follows from `roots` alone, whatever else the patch draws.
+ * `pass` as `reading` has it. A pass that reads an earlier frame of a track has
+ * nodes of its own: another pass can have the same ones and read this frame.
  */
-function orderedNodes(
-    roots: readonly VideoValue[],
-    byId: ReadonlyMap<string, VideoNode>,
-): VideoNode[] {
-    const ordered = new Set<VideoNode>();
-    const nodeOf = (value: VideoValue) =>
-        value.kind === 'node' ? byId.get(value.id)! : null;
-    for (const root of roots) {
-        const open = [nodeOf(root)];
-        while (open.length > 0) {
-            const node = open.at(-1);
-            const unread = Object.values(node?.inputs ?? {})
-                .map(nodeOf)
-                .find((input) => input && !ordered.has(input));
-            if (unread) {
-                open.push(unread);
-                continue;
+function readAs(
+    pass: VideoPass,
+    { delayKey, nameRead, reader }: Reading,
+): VideoPass {
+    const isOwn = pass.nodes.some(
+        ({ resource }) =>
+            (resource?.kind === 'track' &&
+                nameRead(resource.key) !== 'track') ||
+            (resource?.kind === 'delay' &&
+                delayKey(resource.key) !== resource.key),
+    );
+    if (!isOwn) return pass;
+    const idOf = (id: string) => `${id}@${reader}`;
+    const mapped = mapPass(
+        pass,
+        (value) =>
+            value.kind === 'node' ? { ...value, id: idOf(value.id) } : value,
+        (resource) => {
+            switch (resource.kind) {
+                case 'track':
+                    return { ...resource, kind: nameRead(resource.key) };
+                case 'delay':
+                    return { ...resource, key: delayKey(resource.key) };
             }
-            if (node) ordered.add(node);
-            open.pop();
-        }
-    }
-    return [...ordered];
-}
-
-/** The lowest number of a picture that none of `tracks` plays into, or 1. */
-function freeNumber(tracks: readonly PlannedTrack[]): number {
-    const taken = new Set(tracks.map(({ picture }) => picture));
-    let number = 1;
-    while (taken.has(number)) number += 1;
-    return number > MAX_PICTURE ? 1 : number;
-}
-
-/** A track of a loop. */
-interface LoopedTrack extends PlannedTrack {
-    /** Whether the track before it in the loop reads it by name, and not only in
-     *  the mix of its group. */
-    isNamed: boolean;
-}
-
-/**
- * The error for `loop`, those of `tracks` that read one another in a circle, in
- * line order.
- */
-function loopMessage(
-    loop: readonly LoopedTrack[],
-    tracks: readonly PlannedTrack[],
-): string {
-    const names = loop.map(({ key, location }) => key + lineSuffix(location));
-    const circle =
-        names.length === 1
-            ? `${names[0]} reads itself`
-            : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} read each other`;
-    const named = loop.filter(({ isNamed }) => isNamed);
-    const reads =
-        named.length < loop.length
-            ? `${circle}, as a group reads what plays into it`
-            : circle;
-    const alone = named.filter(({ group }) => group === undefined);
-    const numbered = alone.find(({ picture }) => picture > 0);
-    const replaced = numbered ?? alone[0] ?? named[0];
-    if (replaced === undefined) return `${reads}.`;
-    const { group, key } = replaced;
-    const number = numbered?.picture ?? freeNumber(tracks);
-    const read = `read $v.src(${number}) in place of ${key}`;
-    let advice = read;
-    if (group !== undefined) {
-        advice = `add a track that keeps it, as in \`${key}_last$${number}: ${key}\`, and ${read}`;
-    } else if (!numbered) {
-        advice = `end a label in a number, as in \`${key}$${number}:\`, ${read}, and show $v.src(${number}) in another track`;
-    }
-    return `${reads}. To build on the previous frame, ${advice}.`;
-}
-
-/**
- * The index of each of `tracks`, after those of the tracks it reads, by name or
- * in the mix of a group. What a frame delay stores counts as read by every track
- * that reads the delay, whichever track stores it, so whether tracks make a loop
- * does not depend on the order of their lines.
- */
-function orderTracks(
-    tracks: readonly PlannedTrack[],
-    byId: ReadonlyMap<string, VideoNode>,
-    stored: ReadonlyMap<string, StoredDelay>,
-): number[] {
-    /** The tracks that each one reads, in line order, and whether it does by name. */
-    const reads = tracks.map(({ value }) => {
-        const reached = reachedNodes(
-            [value],
-            byId,
-            (key) => stored.get(key)?.input,
-        );
-        const names = new Set<string>();
-        const groups = new Set<number | undefined>();
-        for (const id of reached) {
-            const { resource } = byId.get(id)!;
-            if (resource?.kind === 'track') names.add(resource.key);
-            if (resource?.kind === 'group') groups.add(resource.index);
-        }
-        return new Map(
-            tracks.flatMap(({ group, key }, index): [number, boolean][] =>
-                names.has(key) || groups.has(group)
-                    ? [[index, names.has(key)]]
-                    : [],
-            ),
-        );
-    });
-    const order = new Set<number>();
-    const visit = (index: number, readers: readonly number[]): void => {
-        if (order.has(index)) return;
-        const start = readers.indexOf(index);
-        if (start >= 0) {
-            const loop = readers
-                .slice(start)
-                .map((k, at, path) => ({
-                    index: k,
-                    isNamed: reads[path.at(at - 1)!].get(k)!,
-                    ...tracks[k],
-                }))
-                .sort((a, b) => a.index - b.index);
-            throw new Error(loopMessage(loop, tracks));
-        }
-        const inner = [...readers, index];
-        for (const read of reads[index].keys()) visit(read, inner);
-        order.add(index);
+            return resource;
+        },
+    );
+    return {
+        ...mapped,
+        delays: mapped.delays.map(({ input, key }) => ({
+            input,
+            key: delayKey(key),
+        })),
+        nodes: mapped.nodes.map((node) => {
+            const { id, kind, resource } = node;
+            const isName = kind === NAME_MODULES.track;
+            return {
+                ...node,
+                id: idOf(id),
+                kind: isName
+                    ? NAME_MODULES[resource!.kind as keyof typeof NAME_MODULES]
+                    : kind,
+            };
+        }),
     };
-    tracks.forEach((_, index) => visit(index, []));
-    return [...order];
 }
 
 /**
@@ -213,11 +121,14 @@ function orderTracks(
  * A frame delay is stored once, by the first pass that reads it: the tracks
  * claim in order, then the main function, then the pass that stores what only
  * previews read. Every reader samples the previous frame, whichever pass stored
- * it. A delay nothing reads is dropped.
+ * it. A delay nothing reads is dropped. One whose picture has a name that is of an
+ * earlier frame for a track is stored apart for that track, so that what others
+ * read changes nothing in a loop.
  *
- * A track's name and the mix of a group are of this frame, so tracks that read
- * each other in a loop are an error. `$v.src` reads the previous frame, so it
- * never makes a loop.
+ * A track's name and the mix of a group are of this frame, except in a loop of
+ * tracks that read each other, where {@link orderTracks} says which names are of
+ * the previous one. `$v.src` always reads the previous frame, so it never makes a
+ * loop.
  */
 export function planPasses({
     delays: stored,
@@ -230,23 +141,50 @@ export function planPasses({
     'tracks' | 'drawOrder' | 'delays' | 'previews'
 > & { main: VideoPass | null } {
     const byId = new Map(nodes.map((node) => [node.id, node]));
-    const drawOrder = orderTracks(tracks, byId, stored);
+    const { drawOrder, nameRead } = orderTracks(tracks, byId, stored);
+    /** The tracks named in what each delay stores, through others too. */
+    const namesIn = new Map(
+        Array.from(stored, ([key, { input }]) => {
+            const reached = reachedNodes(
+                [input],
+                byId,
+                (inner) => stored.get(inner)?.input,
+            );
+            const names = Array.from(reached, (id) => byId.get(id)!.resource)
+                .filter((resource) => resource?.kind === 'track')
+                .map((resource) => resource.key);
+            return [key, names];
+        }),
+    );
+    const readingOf = (reader: string | null): Reading => ({
+        delayKey: (key) =>
+            namesIn.get(key)!.some((name) => nameRead(reader, name) !== 'track')
+                ? delayKeyFor(key, reader!)
+                : key,
+        nameRead: (key) => nameRead(reader, key),
+        reader,
+    });
     const owned = new Set<string>();
 
-    /** The delays without an owner that `roots` read, directly or through one another. */
-    const claim = (roots: VideoValue[]): VideoPass['delays'] => {
+    /** The delays without an owner that `root` reads, directly or through one another. */
+    const claim = (
+        root: VideoValue,
+        { delayKey }: Reading,
+    ): VideoPass['delays'] => {
         const claimed: VideoPass['delays'] = [];
-        reachedNodes(roots, byId, (key) => {
-            if (owned.has(key)) return undefined;
+        reachedNodes([root], byId, (key) => {
+            const store = delayKey(key);
+            if (owned.has(store)) return undefined;
             const { input } = stored.get(key)!;
-            owned.add(key);
+            owned.add(store);
             claimed.push({ input, key });
             return input;
         });
         return claimed;
     };
 
-    const pass = (
+    /** The pass that draws `output` and stores `delays`, before any reading. */
+    const plain = (
         label: string,
         output: VideoValue | null,
         delays: VideoPass['delays'],
@@ -255,13 +193,21 @@ export function planPasses({
             ...(output === null ? [] : [output]),
             ...delays.map(({ input }) => input),
         ];
-        const made = {
-            delays,
-            label,
-            nodes: orderedNodes(drawn, byId),
-            output,
-        };
-        checkDelays(made, stored);
+        return { delays, label, nodes: orderedNodes(drawn, byId), output };
+    };
+
+    /** The pass that draws `output` for `reader` and stores what it claims. */
+    const pass = (
+        label: string,
+        output: VideoValue,
+        reader: string | null = null,
+        stores = true,
+    ): VideoPass => {
+        const reading = readingOf(reader);
+        const claimed = stores ? claim(output, reading) : [];
+        const drawn = plain(label, output, claimed);
+        checkDelays(label, claimed, stored);
+        const made = readAs(drawn, reading);
         checkTextures(made);
         return made;
     };
@@ -270,21 +216,52 @@ export function planPasses({
         const { group, key, label, picture, signals, value } = track;
         return {
             key,
-            pass: pass(label, value, claim([value])),
+            pass: pass(label, value, key),
             picture,
             signals,
             ...(group !== undefined && { group }),
         };
     });
-    const mainPass = main && pass('$v.setEndOfChainCb', main, claim([main]));
-    const unshown = claim(previews.map(({ value }) => value));
+    const mainPass = main && pass('$v.setEndOfChainCb', main);
+
+    /** The pass that stores what only previews read, each as the line it is in. */
+    const unshown = (): VideoPass | null => {
+        const label = 'a delay outside any track';
+        const parts = previews.map(({ binding, value }) => {
+            const reading = readingOf(binding);
+            const claimed = claim(value, reading);
+            return {
+                claimed,
+                made: readAs(plain(label, null, claimed), reading),
+            };
+        });
+        const claimed = parts.flatMap((part) => part.claimed);
+        if (claimed.length === 0) return null;
+        checkDelays(label, claimed, stored);
+        const made: VideoPass = {
+            delays: parts.flatMap((part) => part.made.delays),
+            label,
+            nodes: [
+                ...new Map(
+                    parts
+                        .flatMap((part) => part.made.nodes)
+                        .map((node) => [node.id, node]),
+                ).values(),
+            ],
+            output: null,
+        };
+        checkTextures(made);
+        return made;
+    };
     return {
-        delays:
-            unshown.length === 0
-                ? null
-                : pass('a delay outside any track', null, unshown),
-        previews: previews.map(({ cv, value }) => ({
-            pass: pass(cv === undefined ? 'a preview' : '$v.toCV', value, []),
+        delays: unshown(),
+        previews: previews.map(({ binding, cv, value }) => ({
+            pass: pass(
+                cv === undefined ? 'a preview' : '$v.toCV',
+                value,
+                binding,
+                false,
+            ),
             ...(cv !== undefined && { cv }),
         })),
         drawOrder,

@@ -37,8 +37,12 @@ export interface PassTextures {
 export class PassProgram {
     /** The keys of the frame delays it stores, in the order of its last targets. */
     readonly delays: readonly string[];
-    /** The tracks whose pictures it reads by name. */
+    /** The tracks whose pictures of this frame it reads by name. */
     readonly reads: readonly string[];
+    /** The tracks whose names it reads as they were on the previous frame. */
+    readonly lateReads: readonly string[];
+    /** The tracks whose own pictures of the previous frame it reads. */
+    readonly ownReads: readonly string[];
     /** The groups whose mix it reads. */
     readonly groupMixes: readonly number[];
     /** The numbers of the pictures whose previous frame it reads. */
@@ -57,9 +61,13 @@ export class PassProgram {
         private readonly uniforms: GPUBufferBinding,
     ) {
         this.delays = compiled.delays;
-        this.reads = compiled.textures.flatMap((resource) =>
-            resource.kind === 'track' ? [resource.key] : [],
-        );
+        const tracksRead = (kind: 'last' | 'own' | 'track') =>
+            compiled.textures.flatMap((resource) =>
+                resource.kind === kind ? [resource.key] : [],
+            );
+        this.reads = tracksRead('track');
+        this.lateReads = tracksRead('last');
+        this.ownReads = tracksRead('own');
         this.groupMixes = compiled.textures.flatMap((resource) =>
             resource.kind === 'group' ? [resource.index] : [],
         );

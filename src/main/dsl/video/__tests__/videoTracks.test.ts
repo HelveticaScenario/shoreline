@@ -274,68 +274,7 @@ back: $v.osc(10)`).video!;
     });
 });
 
-describe('tracks that read each other in a loop', () => {
-    /** The error for one track, and for several, that `key` can be numbered in. */
-    const how = (key: string) =>
-        `To build on the previous frame, end a label in a number, as in \`${key}$1:\`, read $v.src(1) in place of ${key}, and show $v.src(1) in another track.`;
-    const self = (key: string) => `reads itself. ${how(key)}`;
-    const eachOther = (key: string) => `read each other. ${how(key)}`;
-
-    it.each([
-        [
-            'itself',
-            [`back: $v.osc(1)`, `trail: trail.add($v.shape(0.1))`],
-            `trail (line 2) ${self('trail')}`,
-        ],
-        [
-            'itself through a frame delay',
-            [`a: $v.osc(1).add(a.frameDelay(3))`],
-            `a (line 1) ${self('a')}`,
-        ],
-        [
-            'two tracks',
-            [`a: $v.osc(1).add(b)`, `c: a`, `b: a.hue(0.1)`],
-            `a (line 1) and b (line 3) ${eachOther('a')}`,
-        ],
-        [
-            'two tracks through a frame delay',
-            [`a: b.frameDelay(3)`, `b: $v.osc(1).add(a)`],
-            `a (line 1) and b (line 2) ${eachOther('a')}`,
-        ],
-        [
-            'three tracks, one below another that only reads them',
-            [`x: a.hue(0.2)`, `b: c.hue(0.1)`, `a: b`, `c: $v.osc(1).add(a)`],
-            `b (line 2), a (line 3) and c (line 4) ${eachOther('b')}`,
-        ],
-    ])('are an error that names them: %s', (_which, lines, message) => {
-        expect(() => exec(lines.join('\n'))).toThrow(
-            `DSL execution error: ${message}`,
-        );
-    });
-
-    it('are the same error whichever of them stores a shared delay', () => {
-        const late = `const late = b.frameDelay(3)`;
-        const a = `a: late.hue(0.1)`;
-        const b = `b: $v.osc(1).add(late)`;
-        expect(() => exec([late, a, b].join('\n'))).toThrow(
-            `b (line 3) ${self('b')}`,
-        );
-        expect(() => exec([late, b, a].join('\n'))).toThrow(
-            `b (line 2) ${self('b')}`,
-        );
-    });
-
-    it('point to the number that one has, or to the first that is free', () => {
-        expect(() =>
-            exec(`a: b\nb$2: $v.osc(1).add(a)\nc$1: $v.osc(2)`),
-        ).toThrow(
-            'a (line 1) and b (line 2) read each other. To build on the previous frame, read $v.src(2) in place of b.',
-        );
-        expect(() =>
-            exec(`a: a.hue(0.1)\nb$1: $v.osc(1)\nc$3: $v.osc(2)`),
-        ).toThrow('as in `a$2:`, read $v.src(2) in place of a');
-    });
-
+describe('a loop of tracks', () => {
     it('can be written with a number and $v.src', () => {
         expect(
             drawn(`a: b.hue(0.1)\nb$1: $v.osc(1).add($v.src(1).hue(0.1))`),

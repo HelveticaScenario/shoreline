@@ -1,9 +1,11 @@
 import type { Diagnostic } from 'vscode-languageserver-protocol';
 import {
     declaredTypes,
+    dotMember,
     GENERATED_NAMES,
     GENERATED_WORDS,
     MISSING_MEMBERS,
+    missingOnUntoldMessage,
     nameAt,
     noFileSoundMessage,
     NOT_A_PICTURE_MESSAGE,
@@ -231,7 +233,10 @@ export class TscRewording {
             return { message: noFileSoundMessage(fileSound[1]), span };
         }
         const missing = MISSING_MEMBER.exec(message);
-        const instead = missing && this.insteadOf(missing[1], missing[2]);
+        const instead =
+            missing &&
+            (this.insteadOf(missing[1], missing[2]) ??
+                this.untoldPicture(missing[1], missing[2], span));
         if (instead) {
             return { message: instead, span };
         }
@@ -258,6 +263,22 @@ export class TscRewording {
                     PICTURE_TYPE.exec(part)?.[0] === part && this.isOfLib(part),
             );
         return isPicture ? MISSING_MEMBERS.picture.get(name) : undefined;
+    }
+
+    /** Why the track before a picture's method `name` at `span`, a `type`, lacks it. */
+    private untoldPicture(
+        name: string,
+        type: string,
+        span: SourceSpan,
+    ): string | null {
+        if (type !== 'TrackTap' || !this.isOfLib(type)) {
+            return null;
+        }
+        const { parsed, scopes } = this.doc;
+        const id = nameAt(parsed.program, span.start);
+        const member = id && scopes.parentOf(id);
+        const object = member && dotMember(member)?.object;
+        return object ? missingOnUntoldMessage(name, object, scopes) : null;
     }
 
     /** Whether the patch declares none of the types that `type` names. */

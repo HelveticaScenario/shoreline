@@ -23,6 +23,8 @@ export const SL_EXPECTED_TYPE = '__SlExpected';
 /** The type of the name of each kind of track, whatever a patch declares. */
 export const SL_TAP_TYPES = {
     bus: '__SlBusTap',
+    /** Of a track that can still be a sound or a picture, as while it is typed. */
+    either: '__SlEitherTap',
     group: '__SlGroupTap',
     track: '__SlTrackTap',
     video: '__SlVideoTrackTap',
@@ -42,6 +44,7 @@ const TRACK_VALUE_NAME = /^__sl_t(\d+)$/;
 export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
     [SL_TAP_TYPES.bus, 'BusTap'],
     [SL_TAP_TYPES.group, 'GroupTap'],
+    [SL_TAP_TYPES.either, 'TrackTap'],
     [SL_TAP_TYPES.track, 'TrackTap'],
     [SL_TAP_TYPES.video, 'VideoTrackTap'],
     [SL_UNMIXED_TYPE, 'Collection'],
@@ -156,6 +159,8 @@ declare global {
     type ${SL_TAP_TYPES.bus} = BusTap;
     /** @internal */
     type ${SL_TAP_TYPES.group} = GroupTap;
+    /** @internal */
+    type ${SL_TAP_TYPES.either} = TrackTap & VideoTrackTap;
     /** @internal */
     type ${SL_TAP_TYPES.track} = TrackTap;
     /** @internal */

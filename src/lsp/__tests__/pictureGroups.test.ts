@@ -74,6 +74,32 @@ describe('errors', () => {
     });
 
     test.each([
+        [
+            'mult',
+            2551,
+            'let p = trail.mult(0.95)\np = p.add($v.shape(0.1))\ntrail: p',
+        ],
+        [
+            'scale',
+            2339,
+            'let p = trail.scale(1.02)\np = p.add($v.shape(0.1))\ntrail: p',
+        ],
+    ])(
+        'has it where a track that builds on itself hides that it is one: %s',
+        async (method, code, patch) => {
+            expect(await errorsIn(patch)).toEqual([
+                [code, method, unwrittenKindMessage('video', 'trail')],
+            ]);
+        },
+    );
+
+    test('has none for what a sound lacks', async () => {
+        expect(await errorsIn('a: $saw(1).add(a)\nb: a.hue(2)')).toEqual([
+            [2339, 'hue', "Property 'hue' does not exist on type 'TrackTap'."],
+        ]);
+    });
+
+    test.each([
         ['tr', 'shapes: $v.group().tr'],
         ['hue', 'shapes: $v.group().hue(0.2)'],
     ])(

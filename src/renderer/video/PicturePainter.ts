@@ -8,7 +8,7 @@ import type {
 import { VIDEO_MAIN_KEY, type VideoLevel } from '../../shared/video/videoMix';
 import { AudioInputs } from './AudioInputs';
 import { Compositor } from './Compositor';
-import { FrameStore, pictureKey } from './FrameStore';
+import { FrameStore, nameKey, ownKey, pictureKey } from './FrameStore';
 import { GroupMixes } from './GroupMixes';
 import { LayerTextures } from './LayerTextures';
 import { LevelGlides } from './levelGlides';
@@ -51,8 +51,13 @@ export class PicturePainter {
      * the last frame with small pictures or since.
      */
     private readonly drawn = new Map<string, number>();
-    /** What each track's name reads, for the tracks a pass reads by name. */
+    /**
+     * What each track's name reads, for the tracks a pass reads by name. `frames`
+     * keeps those that a pass reads a frame later.
+     */
     private readonly names: LayerTextures;
+    /** The layer of `names` that holds each name the last frame gave there, by key. */
+    private readonly given = new Map<string, number>();
     /**
      * The screen before the main function, where a pass reads it and none reads
      * its last frame, which `frames` keeps.
@@ -160,9 +165,8 @@ export class PicturePainter {
         // The next frame then starts `drawn` over, before it draws into the layers.
         this.frameIndex = 0;
         this.pipelines.keep(program?.pipelines ?? []);
-        this.frames.sync(program?.storedDelays ?? [], [
-            ...(program?.picturesRead ?? []),
-        ]);
+        this.frames.sync(program?.keptFrames ?? []);
+        if (program !== null) this.keepNames(program);
         this.sources.sync(program?.sources ?? [], program?.sampledSourceCount);
         this.scopes.sync(program?.scopes ?? []);
         const tracks = program?.tracks.map(({ key }) => key) ?? [];
@@ -290,6 +294,21 @@ export class PicturePainter {
         this.scopes.destroy();
     }
 
+    /**
+     * Starts each name that `program` reads a frame late from what it gave on the
+     * last frame, where `names` holds that.
+     */
+    private keepNames({ namesKept }: VideoProgram): void {
+        const encoder = this.device.createCommandEncoder();
+        for (const key of namesKept) {
+            const layer = this.given.get(key);
+            if (layer === undefined) continue;
+            const target = this.frames.readTexture(nameKey(key));
+            this.names.copy(encoder, layer, target);
+        }
+        this.device.queue.submit([encoder.finish()]);
+    }
+
     /** Frees every picture that only the frame being drawn uses. */
     private destroyPictures(): void {
         const { groups, layers, main, mix, names } = this;
@@ -297,6 +316,7 @@ export class PicturePainter {
             pictures.destroy();
         }
         this.drawn.clear();
+        this.given.clear();
     }
 
     private clear(encoder: GPUCommandEncoder, target: GPUTextureView): void {
@@ -335,12 +355,13 @@ export class PicturePainter {
         wanted: StripTarget['cells'] | undefined,
     ): void {
         const { compositor, glides, groups } = this;
-        const { mainSignal, slotValues, tracks } = program;
+        const { mainSignal, ownKept, slotValues, tracks } = program;
         const looks = trackLooks(tracks, mix, slotValues, glides);
         compositor.setMix(
             looks,
             mainOpacity(mainSignal, mix, slotValues, glides),
         );
+        this.given.clear();
         for (const step of tracksToDraw(program, looks, readers, wanted)) {
             const { index, isDrawn, name } = step;
             const { key, pass } = tracks[index];
@@ -352,9 +373,15 @@ export class PicturePainter {
                     [this.layers.layer(index), ...this.stores(pass)],
                     textures,
                 );
+                if (ownKept.has(key)) {
+                    const kept = this.frames.writeTexture(ownKey(key));
+                    this.layers.copy(encoder, index, kept);
+                }
             }
             if (name === null) continue;
             const target = this.nameView(program, key);
+            const layer = program.namesRead.get(key);
+            if (layer !== undefined) this.given.set(key, layer);
             if (name === 'picture') {
                 compositor.read(encoder, target, layers, index);
             } else compositor.empty(encoder, target);
@@ -403,6 +430,9 @@ export class PicturePainter {
 
     /** What the name of the track `key` of `program` reads, to draw or to read. */
     private nameView(program: VideoProgram, key: string): GPUTextureView {
+        if (program.namesKept.has(key)) {
+            return this.frames.writeView(nameKey(key));
+        }
         return this.names.layer(program.namesRead.get(key)!);
     }
 
@@ -435,6 +465,10 @@ export class PicturePainter {
                         return frames.readView(resource.key);
                     case 'track':
                         return this.nameView(program, resource.key);
+                    case 'last':
+                        return frames.readView(nameKey(resource.key));
+                    case 'own':
+                        return frames.readView(ownKey(resource.key));
                     case 'picture':
                         return frames.readView(pictureKey(resource.number));
                     case 'mix':

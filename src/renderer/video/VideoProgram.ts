@@ -10,7 +10,7 @@ import type {
     VideoSetting,
     VideoSourceDef,
 } from '../../shared/video/videoGraph';
-import { FRAME_FORMAT } from './FrameStore';
+import { FRAME_FORMAT, nameKey, ownKey, pictureKey } from './FrameStore';
 import { LAYER_FORMAT } from './LayerTextures';
 import { PassProgram } from './PassProgram';
 import type { PassPipeline, PipelineCache } from './PipelineCache';
@@ -40,10 +40,17 @@ export class VideoProgram {
         picture: number;
         signals: VideoLevelSignals;
     }[];
-    /** The index of every track, each after the tracks it reads. */
+    /** The index of every track, each after those it reads on this frame. */
     readonly drawOrder: readonly number[];
-    /** Numbers the tracks that a pass reads by name, by key. */
+    /**
+     * Numbers the tracks that a pass reads by name on this frame and none on the
+     * next, by key.
+     */
     readonly namesRead: ReadonlyMap<string, number>;
+    /** The tracks whose names a pass reads on the next frame, by key. */
+    readonly namesKept: ReadonlySet<string>;
+    /** The tracks whose own pictures a pass reads on the next frame, by key. */
+    readonly ownKept: ReadonlySet<string>;
     /** Numbers the groups whose mix a pass reads. */
     readonly groupsRead: ReadonlyMap<number, number>;
     /** The numbers of the pictures whose previous frame a pass reads. */
@@ -89,7 +96,18 @@ export class VideoProgram {
             pass: rest.shift() ?? null,
         }));
         this.drawOrder = compiled.drawOrder;
-        const read = new Set(passes.flatMap((pass) => pass?.reads ?? []));
+        this.namesKept = new Set(
+            passes.flatMap((pass) => pass?.lateReads ?? []),
+        );
+        const drawn = new Set(
+            this.tracks.flatMap(({ key, pass }) => (pass ? [key] : [])),
+        );
+        this.ownKept = new Set(
+            passes.flatMap((pass) => pass?.ownReads ?? []),
+        ).intersection(drawn);
+        const read = new Set(
+            passes.flatMap((pass) => pass?.reads ?? []),
+        ).difference(this.namesKept);
         this.namesRead = new Map([...read].map((key, k) => [key, k]));
         const mixes = new Set(passes.flatMap((pass) => pass?.groupMixes ?? []));
         this.groupsRead = new Map([...mixes].map((group, k) => [group, k]));
@@ -198,9 +216,14 @@ export class VideoProgram {
         return this.passes.some((pass) => pass !== null);
     }
 
-    /** The keys of the frame delays its passes store. */
-    get storedDelays(): string[] {
-        return this.passes.flatMap((pass) => pass?.delays ?? []);
+    /** The keys, in a `FrameStore`, of every frame it draws for the next. */
+    get keptFrames(): string[] {
+        return [
+            ...this.passes.flatMap((pass) => pass?.delays ?? []),
+            ...[...this.picturesRead].map(pictureKey),
+            ...[...this.namesKept].map(nameKey),
+            ...[...this.ownKept].map(ownKey),
+        ];
     }
 
     get pipelines(): PassPipeline[] {

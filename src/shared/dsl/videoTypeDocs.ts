@@ -107,8 +107,11 @@ export const VIDEO_TYPE_DOCS: Record<VideoTypeName, CheckedTypeDocumentation> =
                 'It is the picture as the Video Mixer shows it: placed, colored and faded by the options of its `.track()`. ' +
                 "It is empty while the track is muted, and another track's solo leaves it as it is. " +
                 'Its channels are clipped to 0..1, and its border color continues past the frame, so to keep a value above 1, or a pattern wider than the frame, put the picture in a `const` and chain on that. ' +
-                'It has no `audio` or `_playhead`: read those from the video file. Tracks cannot read each other in a loop: to build on the previous frame, end one of their labels in a number, as in `loop$1:`, and read it with `$v.src(1)`.',
+                'It has no `audio` or `_playhead`: read those from the video file.\n\n' +
+                'In its own line, the name is the picture one frame ago, before the options of its `.track()` and its mute. A trail so builds on itself, is dimmed as a whole by its fader, and goes on while it is muted. ' +
+                'Tracks can also read each other in a loop: each then reads those above it on this frame and those below it one frame late, and a group counts as below its tracks. Muting one of them empties the loop.',
             examples: [
+                'trail: trail\n  .scale(1.03)\n  .mult(0.95)\n  .layer($v.hsv($v.time).mask($v.shape(0.1))) // Builds on its last frame',
                 'back: $v.osc(10, $v.time).hsv()\nglow: back.blur().mask($v.shape(0.3, 0.2))',
             ],
             name: 'VideoTrackTap',

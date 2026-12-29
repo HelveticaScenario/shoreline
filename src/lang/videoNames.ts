@@ -45,6 +45,17 @@ const PICTURE_METHODS: ReadonlySet<string> = new Set([
     'read',
 ]);
 
+/** Those of the shared methods that the name of a sound's track lacks and a picture has. */
+const UNLIKE_SOUND: ReadonlySet<string> = new Set([
+    'mix',
+    'repeat',
+    'scale',
+    'shift',
+]);
+
+/** Whether the name of a track that has a method `name` is a picture. */
+export const isPictureName = (name: string): boolean => UNLIKE_SOUND.has(name);
+
 /**
  * Whose method `name` is, of those that can give a picture: only a picture's,
  * or one that sound `shared`s. Null for any other.

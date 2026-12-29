@@ -222,60 +222,6 @@ describe('what cannot be grouped', () => {
 });
 
 describe('a loop through a group', () => {
-    const GROUP_READS = 'as a group reads what plays into it';
-
-    it.each([
-        [
-            `dot$shapes: shapes.hue(0.1)\nshapes$1: $v.group()`,
-            `dot (line 1) and shapes (line 2) read each other, ${GROUP_READS}. To build on the previous frame, read $v.src(1) in place of shapes.`,
-        ],
-        [
-            `dot$shapes: shapes.hue(0.1)\nshapes: $v.group()`,
-            `dot (line 1) and shapes (line 2) read each other, ${GROUP_READS}. To build on the previous frame, end a label in a number, as in \`shapes$1:\`, read $v.src(1) in place of shapes, and show $v.src(1) in another track.`,
-        ],
-        [
-            `dot$inner: inner.hue(0.1)\ninner$outer: $v.group()\nouter: $v.group()`,
-            `dot (line 1) and inner (line 2) read each other, ${GROUP_READS}. To build on the previous frame, add a track that keeps it, as in \`inner_last$1: inner\`, and read $v.src(1) in place of inner.`,
-        ],
-        [
-            `dot$inner: inner.hue(0.1)\ninner$outer: $v.group()\nouter$1: $v.group()`,
-            `as in \`inner_last$2: inner\`, and read $v.src(2) in place of inner.`,
-        ],
-        [
-            `dot$inner: outer.hue(0.1)\ninner$outer: $v.group()\nouter$1: $v.group()`,
-            `dot (line 1), inner (line 2) and outer (line 3) read each other, ${GROUP_READS}. To build on the previous frame, read $v.src(1) in place of outer.`,
-        ],
-        // Neither goes through the group, whose number is not theirs.
-        ...['g', 'g$1'].map((label) => [
-            `a$g: b.hue()\nb$g: a.hue()\n${label}: $v.group()`,
-            `a (line 1) and b (line 2) read each other. To build on the previous frame, add a track that keeps it, as in \`a_last$${label === 'g' ? 1 : 2}: a\`, and read`,
-        ]),
-        [
-            `shapes: $v.group((mix) => mix.add(shapes))`,
-            'shapes (line 1) reads itself. To build on the previous frame, end a label in a number, as in `shapes$1:`, read',
-        ],
-        [
-            `inner$outer: $v.group((mix) => mix.add(inner))\nouter: $v.group()`,
-            'inner (line 1) reads itself. To build on the previous frame, add a track that keeps it, as in `inner_last$1: inner`, and read',
-        ],
-        [
-            `dot$shapes: shapes.frameDelay(2)\nshapes: $v.group()`,
-            `dot (line 1) and shapes (line 2) read each other, ${GROUP_READS}.`,
-        ],
-    ])('is an error that says how to go on: %j', (source, message) => {
-        expect(() => exec(source)).toThrow(message);
-    });
-
-    it('says no more when no track in it is read by name', () => {
-        expect(() =>
-            exec(
-                `let m = $v.osc(1)\ng: $v.group((mix) => (m = mix))\na$g: m.hue(0.1)`,
-            ),
-        ).toThrow(
-            /: a \(line 3\) reads itself, as a group reads what plays into it\.$/,
-        );
-    });
-
     it('can be written with a number and $v.src', () => {
         expect(
             drawOrder(

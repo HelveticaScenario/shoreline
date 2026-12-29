@@ -86,9 +86,12 @@ $v.setEndOfChainCb((mix) => mix.bloom().vignette());
 - `name$1m` is an error on a video track. So is `name$group` when the group is
   one of sounds.
 - Darkening a group's mix leaves what it covers, as on a plain picture. Only the
-  last frame of a numbered picture gets more transparent, also inside a group.
-- Tracks can read each other in any order; a loop is an error that points to
-  `$v.src`.
+  last frame of a numbered picture, or of a track that builds on itself, gets more
+  transparent, also inside a group.
+- Tracks can read each other in any order. In its own line, a track's name is its
+  picture on the last frame, before its knobs, fader and mute, so a muted trail goes
+  on. In a loop of several tracks, a track reads those above it on this frame and
+  those below it on the last one. A group counts as below its tracks.
 - Rust decides mute and solo, in a pool for video. The picture changes on the
   same update as the sound.
 - A picture belongs to its number and survives an update that adds, removes or

@@ -46,6 +46,8 @@ function frame(
         drawOrder = Object.keys(passes),
         groups = {},
         muted,
+        namesKept,
+        ownKept,
         pictures = {},
         picturesUsed = [0],
         readers = [],
@@ -56,6 +58,8 @@ function frame(
         /** The group that each track plays into, none when left out. */
         groups?: Record<string, number>;
         muted?: string[];
+        namesKept?: string[];
+        ownKept?: string[];
         /** The number of the picture that each track plays into, 0 when left out. */
         pictures?: Record<string, number>;
         picturesUsed?: number[];
@@ -67,6 +71,8 @@ function frame(
     const keys = Object.keys(passes);
     const program = {
         drawOrder: drawOrder.map((key) => keys.indexOf(key)),
+        namesKept: new Set(namesKept),
+        ownKept: new Set(ownKept),
         picturesUsed: new Set(picturesUsed),
         tracks: keys.map((key) => ({
             group: groups[key],
@@ -113,6 +119,27 @@ describe('the tracks a frame draws', () => {
         expect(
             frame({ a: pass(), b: pass(['a']) }, { muted: ['a', 'b'] }),
         ).toEqual([]);
+    });
+
+    it('are those whose own picture the next frame reads, hidden or not', () => {
+        expect(
+            frame(
+                { back: pass(), trail: pass(['back']) },
+                { muted: ['trail'], ownKept: ['trail'], soloed: 'none' },
+            ),
+        ).toEqual(['back drawn picture', 'trail drawn']);
+    });
+
+    it('are those whose name the next frame reads, unless it gives nothing', () => {
+        const passes = { a: pass(), b: pass(['a']) };
+        const names = { namesKept: ['b'], soloed: 'none' };
+        expect(frame(passes, names)).toEqual([
+            'a drawn picture',
+            'b drawn picture',
+        ]);
+        expect(frame(passes, { ...names, muted: ['b'] })).toEqual([
+            'b nothing',
+        ]);
     });
 
     it('are those that a preview or the delays pass reads by name', () => {
@@ -253,6 +280,8 @@ describe('the tracks a frame draws', () => {
     it('are none before the engine has told which show', () => {
         const program = {
             drawOrder: [0],
+            namesKept: new Set<string>(),
+            ownKept: new Set<string>(),
             picturesUsed: new Set([0]),
             tracks: [{ key: 'a', pass: pass(), picture: 0, signals: {} }],
         };

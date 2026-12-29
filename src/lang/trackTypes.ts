@@ -1,9 +1,108 @@
-import type { ShorelineNode } from './ast';
+import { isIdentifier, isTrackStatement, type ShorelineNode } from './ast';
+import { callArguments } from './astLiterals';
 import type { TrackValueKind } from './kindSets';
 import { missingGlobals } from './missingMembers';
+import {
+    dotMember,
+    isFunction,
+    returnedValues,
+    unwrapAssertions,
+} from './nodeQueries';
 import type { ScopeIndex } from './scope';
 import { SL_TAP_TYPES } from './spanEmitter';
-import { canBePicture, trackKindOf } from './trackKinds';
+import { canBePicture, CHANNELS, trackKindOf } from './trackKinds';
+import { isPictureName, pictureMethod } from './videoNames';
+
+/** Whether `call` of the method `name` shows that what it is called on is a picture. */
+function makesPicture(
+    name: string,
+    call: ShorelineNode,
+    scopes: ScopeIndex,
+): boolean {
+    const whose = pictureMethod(name);
+    return (
+        whose === 'picture' ||
+        isPictureName(name) ||
+        (whose === 'shared' &&
+            callArguments(call).some(
+                (arg) => trackKindOf(arg, scopes) === 'video',
+            ))
+    );
+}
+
+/** A chain of members and method calls, as far as they tell what it starts from. */
+interface Chain {
+    start: ShorelineNode;
+    /** How many members and calls follow the start. */
+    length: number;
+    /** A method in it shows that its start is a picture. */
+    showsPicture: boolean;
+    /** It has a member that no picture has, as while a method is typed. */
+    isUnfinished: boolean;
+}
+
+function chainOf(value: ShorelineNode, scopes: ScopeIndex): Chain {
+    const chain: Chain = {
+        isUnfinished: false,
+        length: 0,
+        showsPicture: false,
+        start: value,
+    };
+    while (true) {
+        const { start } = chain;
+        const call = start.type === 'CallExpression' ? start : null;
+        const member = dotMember(call ? unwrapAssertions(call.callee) : start);
+        if (!member) {
+            return chain;
+        }
+        const { name, object } = member;
+        if (call) {
+            chain.showsPicture ||= makesPicture(name, call, scopes);
+            chain.isUnfinished ||=
+                name === 'pipe' && givesUnfinished(call, scopes);
+        } else {
+            chain.isUnfinished ||= !CHANNELS.has(name);
+        }
+        chain.length += 1;
+        chain.start = object;
+    }
+}
+
+/** Whether a function given to `call` gives an unfinished chain. */
+const givesUnfinished = (call: ShorelineNode, scopes: ScopeIndex): boolean =>
+    callArguments(call).some(
+        (arg) =>
+            isFunction(arg) &&
+            returnedValues(arg).some(
+                (value) => chainOf(value, scopes).isUnfinished,
+            ),
+    );
+
+/**
+ * What a track is while its `value`, a chain that starts from the track's own name,
+ * is typed: a picture once a method shows it, and either a sound or a picture
+ * before the first method. Null for any other value.
+ */
+function kindBeingTyped(
+    value: ShorelineNode,
+    scopes: ScopeIndex,
+): 'video' | 'either' | null {
+    const { isUnfinished, length, showsPicture, start } = chainOf(
+        value,
+        scopes,
+    );
+    const binding = isIdentifier(start) ? scopes.resolve(start) : null;
+    const isOwnName =
+        binding?.kind === 'track' &&
+        scopes.parentOf(binding.node) === scopes.parentOf(value);
+    if (!isOwnName || !isUnfinished) {
+        return null;
+    }
+    if (showsPicture) {
+        return 'video';
+    }
+    return length === 1 ? 'either' : null;
+}
 
 /**
  * The type of the name of a track whose value is `value`. It is read from how
@@ -11,7 +110,7 @@ import { canBePicture, trackKindOf } from './trackKinds';
  * freely.
  */
 export function trackTypeOf(value: ShorelineNode, scopes: ScopeIndex): string {
-    const kind = trackKindOf(value, scopes);
+    const kind = trackKindOf(value, scopes) ?? kindBeingTyped(value, scopes);
     if (!kind && missingGlobals(scopes).length && canBePicture(value, scopes)) {
         // The global's own error is then the only one about what it makes.
         return 'any';
@@ -26,8 +125,35 @@ const WRITTEN_KINDS: Record<TrackValueKind, { be: string; give: string }> = {
     video: { be: 'a picture', give: 'the picture or $v.group(…) itself' },
 };
 
-/** What a track whose value may be of `kind`, unseen, says. */
-export function unwrittenKindMessage(kind: TrackValueKind): string {
+/**
+ * What a track whose value may be of `kind`, unseen, says. An error elsewhere gives
+ * the track's `name`.
+ */
+export function unwrittenKindMessage(
+    kind: TrackValueKind,
+    name?: string,
+): string {
     const { be, give } = WRITTEN_KINDS[kind];
-    return `This track's value can be ${be}, but the patch can't tell from how it is written. Give the track ${give}, or a const or function that always gives one.`;
+    const track = name === undefined ? 'This track' : `The track ${name}`;
+    return `${track}'s value can be ${be}, but the patch can't tell from how it is written. Give the track ${give}, or a const or function that always gives one.`;
+}
+
+/**
+ * The error for a method `name`, which only a picture has, of the track that
+ * `track` names, when that can be a picture that the patch does not tell. Null for
+ * any other.
+ */
+export function missingOnUntoldMessage(
+    name: string,
+    track: ShorelineNode,
+    scopes: ScopeIndex,
+): string | null {
+    if (pictureMethod(name) !== 'picture' && !isPictureName(name)) {
+        return null;
+    }
+    const binding = isIdentifier(track) ? scopes.resolve(track) : null;
+    const label = binding && scopes.parentOf(binding.node);
+    return isTrackStatement(label) && canBePicture(label.body, scopes)
+        ? unwrittenKindMessage('video', binding!.name)
+        : null;
 }

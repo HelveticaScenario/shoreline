@@ -21,7 +21,9 @@ const TEXTURE_NAMES: Record<VideoResource['kind'], string> = {
     delay: 'stored frame',
     group: 'mixed group',
     history: 'audio history',
+    last: 'last frame',
     mix: 'finished screen',
+    own: 'own last frame',
     picture: 'finished picture',
     source: 'source',
     scope: 'XY scope',
@@ -40,6 +42,8 @@ export function textureKey(resource: VideoResource): string {
         case 'picture':
             return `picture:${resource.number}`;
         case 'delay':
+        case 'last':
+        case 'own':
         case 'track':
             return `${resource.kind}:${resource.key}`;
         case 'group':
@@ -50,18 +54,23 @@ export function textureKey(resource: VideoResource): string {
 }
 
 /**
- * Rejects a pass that stores more frames than WebGPU guarantees a shader color
- * targets. The error names the line of the first one past the limit, in the
- * call order of `stored`.
+ * Rejects a pass, called `label`, that stores more `delays` than WebGPU guarantees a
+ * shader color targets. The error names the line of the first one past the limit,
+ * in the call order of `stored`.
  */
 export function checkDelays(
-    { delays, label }: VideoPass,
+    label: string,
+    delays: VideoPass['delays'],
     stored: ReadonlyMap<string, StoredDelay>,
 ): void {
     if (delays.length <= MAX_FRAME_DELAYS) return;
-    const keys = new Set(delays.map(({ key }) => key));
-    const inCallOrder = [...stored].filter(([key]) => keys.has(key));
-    const [, { sourceLocation }] = inCallOrder[MAX_FRAME_DELAYS];
+    const order = [...stored.keys()];
+    const inCallOrder = delays
+        .map(({ key }) => order.indexOf(key))
+        .sort((a, b) => a - b);
+    const { sourceLocation } = stored.get(
+        order[inCallOrder[MAX_FRAME_DELAYS]],
+    )!;
     throw new Error(
         `${label} stores ${delays.length} frames and can store at most ${MAX_FRAME_DELAYS}; each frame of a $v.frameDelay is one${lineSuffix(sourceLocation)}`,
     );
