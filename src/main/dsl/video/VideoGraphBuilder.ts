@@ -1,3 +1,4 @@
+import { slotKeyOf } from '@shoreline/lang';
 import {
     MAX_SCOPE_TRACES,
     MAX_VIDEO_TAPS,
@@ -445,7 +446,7 @@ export class VideoGraphBuilder implements VideoCore {
     }
 
     callKey(kind: 'delay' | 'scope'): string {
-        const binding = this.host.bindingName() ?? '';
+        const binding = slotKeyOf(this.host.bindingName() ?? '');
         const counted = `${kind}\0${binding}`;
         const nth = (this.callCounts.get(counted) ?? 0) + 1;
         this.callCounts.set(counted, nth);

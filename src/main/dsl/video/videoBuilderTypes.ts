@@ -243,6 +243,7 @@ export interface VideoCore {
      * Names this call among the calls of `kind` in the top-level binding it
      * runs in. The name is the same in the next patch update, wherever that
      * binding has moved, which is how stored frames and trails carry over.
+     * Calls in statements without a name count together, in order.
      */
     callKey(kind: 'delay' | 'scope'): string;
     /** Makes frame delay `key` store `input` for the next frame. */

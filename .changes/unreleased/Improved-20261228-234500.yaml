@@ -1,0 +1,3 @@
+kind: Improved
+body: Video feedback, frame delays and XY scope trails written in a `const` keep their picture when you add or reorder other video code. Loops and delays that nothing shows no longer count toward the limit of seven, and those that only previews and `$v.toCV` read get seven of their own.
+time: 2026-12-28T23:45:00.000000-05:00

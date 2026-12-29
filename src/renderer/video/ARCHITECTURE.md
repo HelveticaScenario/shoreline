@@ -43,9 +43,10 @@ becomes a function that runs again for each sample taken. Nesting multiplies the
 cost, so the compiler counts evaluations and refuses a pass that is too
 expensive.
 
-A shader numbers its nodes, textures and uniform slots for itself, by first use,
-so its text depends on its own pass alone. `PipelineCache.ts` keeps the live
-pipelines by that text: after an edit, only the passes it changed compile.
+A shader numbers its nodes, textures and uniform slots for itself, by first use. So
+its text depends on its own pass alone, but for the rows of the audio history, which
+are numbered over the patch. `PipelineCache.ts` keeps the live pipelines by that text:
+after an edit, only the passes it changed compile.
 
 Numbers that change without a new shader live in **uniforms**, a small buffer
 written before each frame: the time, the picture's size, and a slot for each

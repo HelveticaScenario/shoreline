@@ -103,6 +103,29 @@ describe('the key of a frame delay', () => {
             `),
         ).toEqual(['v/1/1', 'v/2/1']);
     });
+
+    it.each([
+        ['nothing', ''],
+        ['an audio scope', `$sine('c2').scope();`],
+        ['a preview', `$v.osc(2).preview();`],
+        ['an if', `if (true) { $sine('c2').scope(); }`],
+    ])('stays the same in a bare statement with %s above it', (_, above) => {
+        expect(
+            keys(`
+                ${above}
+                $v.feedback((prev) => prev.hue(0.1)).out();
+            `),
+        ).toEqual(['stmt:top/1/1']);
+    });
+
+    it('counts the calls of bare statements together', () => {
+        const { delays, screen } = compiled(`
+            $v.osc(4).frameDelay(1).preview();
+            $v.osc(2).frameDelay(1).out();
+        `);
+        expect(delays!.delays).toEqual(['stmt:top/1/1']);
+        expect(screen!.delays).toEqual(['stmt:top/2/1']);
+    });
 });
 
 describe('an edit to one pass', () => {
