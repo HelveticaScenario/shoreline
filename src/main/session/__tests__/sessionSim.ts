@@ -1,5 +1,9 @@
 import type { ModuleSchema, QueuedTrigger } from '@modular/core';
-import type { SessionNeededEdit } from '../../../shared/sessionTypes';
+import type {
+    SemanticControlIntent,
+    SessionNeededEdit,
+    SessionPlaybackCommand,
+} from '../../../shared/sessionTypes';
 import type { HostAssetBarrier } from '../hostAssetBarrier';
 import type { HostAssetStore } from '../hostAssetStore';
 import type { HostControlCommitQueue } from '../hostControlQueue';
@@ -7,15 +11,15 @@ import type { HostFileStore } from '../hostFileStore';
 import type { HostPeerRegistry } from '../hostPeers';
 import { compose, type Update } from '../changes/needs';
 import { HostPlaybackController } from '../hostPlayback';
-import { HostPlaybackRunner } from '../hostPlaybackRunner';
+import { HostPlaybackRunner, type DroppedRun } from '../hostPlaybackRunner';
 import { HostSlotClaims } from '../hostSlotClaims';
 import { createPeerDocs, makeBridge } from './sessionPeerDocs';
 
 /**
  * A host session reduced to the parts that decide what a run commits: the
  * real `HostPlaybackRunner`, `HostSlotClaims` and `HostPlaybackController`
- * over one Yjs doc per peer, wired as `HostSession` wires them. There are no
- * guests in the peer registry, so a run skips the asset and prepare barrier.
+ * over one Yjs doc per peer, wired as `HostSession` wires them. The guests
+ * are always ready for a run, until `holdGuests` has them prepare forever.
  */
 export function createSessionSim(options: {
     initialSource: string;
@@ -33,12 +37,18 @@ export function createSessionSim(options: {
     const { hostPeerId } = options;
     const bridge = makeBridge({
         getSchemas: () => options.schemas ?? [],
-        validatePlaybackCandidate: async () => {
-            await options.whileValidating?.();
-            return {};
-        },
     });
-    const playback = new HostPlaybackController(bridge, () => {});
+    const validate = bridge.validatePlaybackCandidate!;
+    bridge.validatePlaybackCandidate = async (...args) => {
+        await options.whileValidating?.();
+        return validate(...args);
+    };
+    /** Everything the host told the engines, in order. */
+    const commands: SessionPlaybackCommand[] = [];
+    const dropped: DroppedRun[] = [];
+    const playback = new HostPlaybackController(bridge, (command) => {
+        commands.push(command);
+    });
     let slotClaims: HostSlotClaims | null = null;
 
     const peerDocs = createPeerDocs({
@@ -65,12 +75,33 @@ export function createSessionSim(options: {
         playback,
     });
 
+    let isHolding = false;
+    let stopPreparing: (() => void) | null = null;
+    let releaseGuests: (() => void) | null = null;
     const runner = new HostPlaybackRunner({
         assetBarrier: {
-            cancel: () => false,
-            isActive: () => false,
+            cancel: () => {
+                const wasPreparing = stopPreparing !== null;
+                stopPreparing?.();
+                return wasPreparing;
+            },
+            isActive: () => stopPreparing !== null,
+            prepare: () =>
+                isHolding
+                    ? new Promise((resolve) => {
+                          const end = (ready: boolean) => () => {
+                              stopPreparing = null;
+                              releaseGuests = null;
+                              resolve({ ready });
+                          };
+                          stopPreparing = end(false);
+                          releaseGuests = end(true);
+                      })
+                    : Promise.resolve({ ready: true }),
         } as unknown as HostAssetBarrier,
-        assetStore: {} as HostAssetStore,
+        assetStore: {
+            waitReady: () => Promise.resolve([]),
+        } as unknown as HostAssetStore,
         bridge,
         controlQueue: {
             drain: () => Promise.resolve(),
@@ -78,7 +109,10 @@ export function createSessionSim(options: {
         docs,
         files: {} as HostFileStore,
         isDisposed: () => false,
-        peerRegistry: { guests: new Map() } as unknown as HostPeerRegistry,
+        onRunDropped: (run) => dropped.push(run),
+        peerRegistry: {
+            guests: new Map(options.guestPeerIds.map((id) => [id, {}])),
+        } as unknown as HostPeerRegistry,
         playback,
         slotClaims,
     });
@@ -92,18 +126,22 @@ export function createSessionSim(options: {
         path = filePath,
     ) => runner.run(path, trigger, senderId, accepted);
 
-    const run = async (senderId: string, trigger?: QueuedTrigger) => {
-        const result = await ask(senderId, trigger);
+    const run = async (
+        senderId: string,
+        trigger?: QueuedTrigger,
+        path?: string,
+    ) => {
+        const result = await ask(senderId, trigger, [], path);
         if (result.kind !== 'run') {
             throw new Error(`The run gave ${JSON.stringify(result)}`);
         }
         return result;
     };
 
-    /** Claim owners in this buffer, keyed by claim id. */
-    const claimOwners = (): Record<string, string> => {
+    /** Claim owners in a buffer, keyed by claim id. */
+    const claimOwners = (path = filePath): Record<string, string> => {
         const out: Record<string, string> = {};
-        const buf = claims.getClaimsSnapshot()[filePath] ?? {};
+        const buf = claims.getClaimsSnapshot()[path] ?? {};
         for (const [id, rec] of Object.entries(buf)) {
             out[id] = rec.peerId;
         }
@@ -115,15 +153,36 @@ export function createSessionSim(options: {
         return last?.kind === 'run' ? last.source : null;
     };
 
+    const rename = (from: string, to: string) => {
+        docs.rename(from, to);
+        runner.cancelRunOn(from, true);
+        playback.remapPath(from, to);
+        claims.remapFacets(from, to);
+        claims.remapClaimsAndLocks(from, to);
+    };
+
+    const remove = (path: string) => {
+        runner.cancelRunOn(path);
+        playback.deletePath(path);
+        claims.deleteFacets(path);
+        claims.deleteClaimsAndLocks(path);
+        docs.delete(path);
+    };
+
     return {
         ask,
+        bridge,
+        cancel: (senderId: string) => runner.cancelQueued(senderId),
         claimOwners,
+        commands,
         committedSource,
         dispose: peerDocs.dispose,
         disconnect: (peerId: string) => {
             peerDocs.disconnect(peerId);
             claims.releaseLocksOf(peerId);
         },
+        dropped,
+        docs,
         docText: () => docs.getContent(filePath) ?? '',
         editAt: peerDocs.editAt,
         editReplace: peerDocs.editReplace,
@@ -135,6 +194,13 @@ export function createSessionSim(options: {
             text: string,
         ) =>
             docs.applyHostAtomicEdits(filePath, [{ end, start, text }], peerId),
+        holdGuests: (hold: boolean) => {
+            isHolding = hold;
+            if (!hold) {
+                releaseGuests?.();
+            }
+        },
+        isPreparing: () => stopPreparing !== null,
         peer: peerDocs.peer,
         /** What an update would be if this peer asked for one now. */
         preview: (peerId: string): Update => {
@@ -143,9 +209,28 @@ export function createSessionSim(options: {
             claims.forgetMoment(moment);
             return compose(moment.state, peerId);
         },
+        /** Someone moves a control. */
+        moveControl: (intent: SemanticControlIntent) => {
+            const isHeard = playback.applyLiveControl(
+                intent.bufferPath,
+                intent,
+            );
+            if (isHeard && claims.syncPlaying(intent.bufferPath)) {
+                claims.broadcastClaims();
+            }
+        },
+        playback,
         /** Rejoins as the same peer, as the host recognises its guest key. */
         reconnect: peerDocs.reconnect,
+        remove,
+        rename,
         run,
+        runner,
+        stop: (senderId: string) => {
+            runner.cancelPending();
+            claims.clearForStop();
+            playback.stop(senderId);
+        },
     };
 }
 

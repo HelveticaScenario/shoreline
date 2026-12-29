@@ -48,6 +48,7 @@ import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
+import { SessionCloseRequests } from './components/SessionCloseRequests';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { StatusNotice, type Notice } from './components/StatusNotice';
@@ -78,10 +79,12 @@ import {
 } from './app/playingModuleParam';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
+    fromSessionBufferPath,
     isInMultiplayerSession,
     isManagedByHost,
     toSessionBufferPath,
 } from './session/sessionBridge';
+import { noticeMessage } from './session/sessionNotices';
 import { useSession } from './session/useSession';
 import { changeConfig, useConfig } from './queries/config';
 import { useSettings } from './settings/useSettings';
@@ -143,11 +146,14 @@ function App() {
 
     const errors = usePatchErrors();
     const [statusNotice, setStatusNotice] = useState<Notice | null>(null);
+    const showNotice = (message: string) => setStatusNotice({ message });
     const workspace = useWorkspace();
     const keybindingsFile = useKeybindingsFile();
     const files = useEditorBuffers({
         onFileSaved: keybindingsFile.onFileSaved,
         quotes: prettierOptions.quotes,
+        showError: errors.show,
+        showNotice,
         refreshFileTree: workspace.refreshFileTree,
         workspaceRoot: workspace.root,
     });
@@ -200,15 +206,14 @@ function App() {
             files.leaveGuestSession();
             void patch.leaveGuestSession();
         },
+        onNotice: (notice) => showNotice(noticeMessage(notice)),
         onRemoteBufferClosed: (bufferId) => {
             files.closeRemoteBuffer(bufferId);
         },
         onRemoteFileOpened: (absPath, content, savedContent, activate) => {
             files.openRemoteFile(absPath, content, savedContent, activate);
         },
-        onRemoteUntitledOpened: (id, content, activate) => {
-            files.openRemoteUntitled(id, content, activate);
-        },
+        onRemoteUntitledOpened: files.openRemoteUntitled,
         onRemoteControlApply: (event) =>
             applyRemoteControl(event, {
                 codeStyle,
@@ -239,7 +244,7 @@ function App() {
                     toSessionBufferPath(activeBufferId) === null;
                 if (needsOpen) {
                     const openPromise = session
-                        .openSessionPath(command.bufferPath, true)
+                        .openSessionPath(command.bufferPath)
                         .catch(() => {});
                     void openPromise.finally(() => {
                         if (
@@ -259,7 +264,7 @@ function App() {
     const openRunBuffer = async ({ bufferId, sourceId }: RunBuffer) => {
         const sessionPath = toSessionBufferPath(bufferId);
         if (isInMultiplayerSession() && sessionPath) {
-            await session.openSessionPath(sessionPath, true);
+            await session.openSessionPath(sessionPath);
         } else if (findBuffer(buffers, bufferId)) {
             files.setActiveBufferId(bufferId);
         } else if (!isUntitledId(bufferId)) {
@@ -395,6 +400,25 @@ function App() {
         [],
     );
 
+    const cancelQueuedUpdate = async () => {
+        try {
+            const refusal = await patch.cancelQueuedUpdate();
+            if (refusal) {
+                showNotice(refusal);
+            }
+        } catch {
+            errors.show('Failed to cancel the update');
+        }
+    };
+    /** Runs `settle` on the buffer open on a session path. */
+    const onSessionBuffer =
+        (settle: (bufferId: string) => unknown) => (path: string) => {
+            const bufferId = fromSessionBufferPath(path);
+            if (bufferId) {
+                void settle(bufferId);
+            }
+        };
+
     const canSave = !isManagedByHost(activeBufferId, session.snapshot);
     useAppCommands(canSave, {
         closeActiveBuffer: () => {
@@ -402,6 +426,7 @@ function App() {
                 void files.closeBuffer(activeBufferId);
             }
         },
+        cancelQueuedUpdate: () => void cancelQueuedUpdate(),
         newFile: files.createUntitledFile,
         openEngineHealth: () => setIsEngineHealthOpen(true),
         openKeybindings: () => void fileActions.openKeybindings(),
@@ -626,7 +651,17 @@ function App() {
                 onToggle={bottomPanel.toggle}
                 docsLocation={bottomPanel.docs.location}
             />
-            <SaveConflicts files={files} showError={errors.show} />
+            <div className="ui-toast-stack">
+                <SaveConflicts files={files} showError={errors.show} />
+                <SessionCloseRequests
+                    requests={session.snapshot.closeRequests ?? []}
+                    onSave={onSessionBuffer(files.saveAndClose)}
+                    onDiscard={onSessionBuffer(files.discardAndClose)}
+                    onDecline={(path) =>
+                        void electronAPI.session.declineClose(path)
+                    }
+                />
+            </div>
             <AppUpdates />
             {/* Keyed by the workspace: a switch closes the dialog, whose save
                 path is relative to the workspace. */}

@@ -70,7 +70,8 @@ async function typeOver(
     );
 }
 
-/** Drags `peer`'s cutoff slider to `value`, once `other` has the code. */
+/** Drags `peer`'s cutoff slider to `value`, once `other` has the code and
+ *  nobody holds the slider. */
 async function drag([peer, other]: readonly [Peer, Peer], value: number) {
     const find = () =>
         peer.ui.controls.views.sliders.find((s) => s.label === 'cutoff');
@@ -79,6 +80,12 @@ async function drag([peer, other]: readonly [Peer, Peer], value: number) {
             find() !== undefined &&
             (peer.engine.ui === null || find()!.moduleId !== null),
         'the slider',
+    );
+    await waitFor(
+        () =>
+            Object.values(peer.snapshot().controlLocks?.[FILE] ?? {}).length ===
+            0,
+        'the slider being let go of',
     );
     const at = find()!.callStart;
     peer.run(() => {

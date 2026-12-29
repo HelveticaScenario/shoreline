@@ -1,0 +1,3 @@
+kind: Fixed
+body: In a session, stopping while a guest's computer downloads samples for the patch ends that download. It used to run on and finish with an error.
+time: 2026-12-25T03:03:34.020463-06:00

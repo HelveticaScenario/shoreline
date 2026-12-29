@@ -12,7 +12,6 @@ export interface AskedRun {
     /** The edits of others that it plays too if it needs them. */
     accepted: readonly SessionNeededEdit[];
     moment: Moment;
-    normalized: string;
     run: ComingRun;
     senderId: string;
     source: string;

@@ -6,6 +6,7 @@ import type {
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionNeededEdit,
     SessionPlaybackCommand,
@@ -91,11 +92,11 @@ export class SessionManager {
         return this.active;
     }
 
-    /** The hosted session, for changes to the workspace folder's files. */
+    /** The hosted session, for what only the host does. */
     private requireHost(): HostSession {
         const active = this.requireActive();
         if (!(active instanceof HostSession)) {
-            throw new Error('Only the host can change files in this session');
+            throw new Error('Only the host can do that in this session');
         }
         return active;
     }
@@ -319,10 +320,34 @@ export class SessionManager {
         );
     }
 
-    closeSharedEditor(relativePath: string): Promise<void> {
+    /** Closes a tab for everyone; `discard` drops a file's unsaved edits. */
+    closeSharedEditor(
+        relativePath: string,
+        discard: boolean,
+    ): Promise<boolean> {
         return Promise.resolve().then(() =>
-            this.requireActive().closeSharedEditor(relativePath),
+            this.requireHost().closeSharedEditor(relativePath, discard),
         );
+    }
+
+    /**
+     * Asks the host to close a tab. Returns whether the host's user has to
+     * decide, which they do when it has unsaved edits.
+     */
+    requestEditorClose(relativePath: string): Promise<boolean> {
+        return Promise.resolve().then(() => {
+            const active = this.requireActive();
+            if (!(active instanceof GuestSession)) {
+                throw new Error('Only a guest asks the host to close a tab');
+            }
+            return active.requestEditorClose(relativePath);
+        });
+    }
+
+    declineClose(relativePath: string): void {
+        if (this.active instanceof HostSession) {
+            this.active.declineClose(relativePath);
+        }
     }
 
     promoteUntitled(
@@ -434,15 +459,24 @@ export class SessionManager {
         );
     }
 
+    cancelQueuedRun(): Promise<SessionCancelRunResult> {
+        return Promise.resolve().then(() =>
+            this.requireActive().cancelQueuedRun(),
+        );
+    }
+
     cancelAssetSync(): Promise<boolean> {
         return Promise.resolve().then(() =>
             this.active ? this.active.cancelAssetSync() : false,
         );
     }
 
-    async ensureAssetsForSource(source: string): Promise<void> {
+    async ensureAssetsForSource(
+        source: string,
+        ended?: AbortSignal,
+    ): Promise<void> {
         if (this.active instanceof GuestSession) {
-            await this.active.ensureAssetsForSource(source);
+            await this.active.ensureAssetsForSource(source, ended);
         }
     }
 

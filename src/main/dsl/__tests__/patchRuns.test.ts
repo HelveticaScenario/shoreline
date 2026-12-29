@@ -87,15 +87,22 @@ describe('a run', () => {
 });
 
 describe('a compile', () => {
-    /** Runs a compile that only its signal ends. */
-    function wait(): { done: Promise<unknown>; signal: AbortSignal } {
+    /** Runs a compile that nothing ends, or that fails when told to end. */
+    function wait(isFailing = false): {
+        done: Promise<unknown>;
+        signal: AbortSignal;
+    } {
         let signal!: AbortSignal;
         const done = runs.run(
             false,
             (given) => {
                 signal = given;
-                return new Promise((resolve) => {
-                    given.addEventListener('abort', resolve);
+                return new Promise((_resolve, reject) => {
+                    if (isFailing) {
+                        given.addEventListener('abort', () =>
+                            reject(new Error('download cancelled')),
+                        );
+                    }
                 });
             },
             () => engine.push('ran'),
@@ -106,13 +113,22 @@ describe('a compile', () => {
     test.each<[string, () => void]>([
         ['a stop', () => runs.cancel()],
         ['a newer run', () => void wait()],
-    ])('is told to end by %s, which ends the run', async (_what, act) => {
-        const { done, signal } = wait();
-        expect(signal.aborted).toBe(false);
-        act();
-        expect(signal.aborted).toBe(true);
+    ])(
+        'is told to end by %s, which ends the run at once',
+        async (_what, act) => {
+            const { done, signal } = wait();
+            expect(signal.aborted).toBe(false);
+            act();
+            expect(signal.aborted).toBe(true);
+            expect(await done).toBeNull();
+            expect(engine).toEqual([]);
+        },
+    );
+
+    test('that fails once told to end is no failed run', async () => {
+        const { done } = wait(true);
+        runs.cancel();
         expect(await done).toBeNull();
-        expect(engine).toEqual([]);
     });
 
     test('keeps the changes made while it waits out of the next run', async () => {

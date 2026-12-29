@@ -6,6 +6,7 @@ import type {
     AssetManifestEntry,
     SessionControlApplyEvent,
     SessionCursorEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackRunResult,
@@ -125,4 +126,6 @@ export interface SessionHostBridge {
     history?: HistoryMarker;
     /** On a guest: the host's history of the file at `filePath` gained records. */
     onHistoryChanged?: (filePath: string) => void;
+    /** Something to tell this peer's user in passing. */
+    onNotice?: (notice: SessionNotice) => void;
 }

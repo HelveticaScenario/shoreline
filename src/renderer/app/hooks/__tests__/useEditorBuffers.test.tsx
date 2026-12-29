@@ -58,6 +58,8 @@ function renderBuffersHook(refreshFileTree = async () => {}) {
         const hook = useEditorBuffers({
             quotes: 'single',
             refreshFileTree,
+            showError: () => {},
+            showNotice: () => {},
             workspaceRoot: WORKSPACE,
         });
         // act() flushes effects, so hookRef is fresh after every act block.

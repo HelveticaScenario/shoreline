@@ -4,6 +4,7 @@ import type {
     ControlCommitResult,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionNeededEdit,
     SessionPlaybackCommand,
@@ -56,12 +57,12 @@ export function handleGuestYjsSync(
 export interface HostRpcTarget {
     readonly peerRegistry: HostPeerRegistry;
     readonly docs: WorkspaceDocStore;
-    loadFile: (
-        normalizedPath: string,
+    openFile: (
+        relativePath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitledBuffer: (content: string) => { path: string };
-    closeSharedEditor: (relativePath: string) => void;
+    requestEditorClose: (relativePath: string, peerId: string) => boolean;
     getOpenEditorsState: () => {
         openEditors: string[];
         openEditorsRev: number;
@@ -78,8 +79,9 @@ export interface HostRpcTarget {
         accepted: readonly SessionNeededEdit[],
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
+    cancelQueuedRun: (senderId: string) => SessionCancelRunResult;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
-    cancelAssetSync: () => boolean;
+    cancelAssetSync: (senderId: string) => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
     onAssetSyncProgress: (peerId: string, update: AssetProgressUpdate) => void;
     onControlApply: (event: SessionControlApplyEvent, senderId: string) => void;
@@ -110,7 +112,7 @@ export function registerHostRpcResponders(
     rpc.respond('openFile', async (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         const normalized = normalizeRelativePath(rawPath);
-        const loaded = await target.loadFile(normalized);
+        const loaded = await target.openFile(normalized);
         guest.openFiles.add(normalized);
         const step2 = target.docs.encodeSyncStep2(normalized);
         const step1 = target.docs.encodeSyncStep1(normalized);
@@ -151,8 +153,8 @@ export function registerHostRpcResponders(
 
     rpc.respond('closeSharedEditor', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
-        target.closeSharedEditor(rawPath);
-        return { ok: true, ...target.getOpenEditorsState() };
+        const asked = target.requestEditorClose(rawPath, peerId);
+        return { asked, ...target.getOpenEditorsState() };
     });
 
     rpc.respond('historyGet', async (params) => {
@@ -210,9 +212,13 @@ export function registerHostRpcResponders(
         );
     });
 
+    rpc.respond('playbackCancel', () => target.cancelQueuedRun(peerId));
+
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
 
-    rpc.respond('cancelAssetSync', () => ({ ok: target.cancelAssetSync() }));
+    rpc.respond('cancelAssetSync', () => ({
+        ok: target.cancelAssetSync(peerId),
+    }));
 
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();

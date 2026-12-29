@@ -136,6 +136,26 @@ export class Timeline {
         return moved.edits;
     }
 
+    /** This timeline again, to go its own way, and each open moment in it. */
+    fork(): {
+        readonly moments: ReadonlyMap<Moment, Moment>;
+        readonly timeline: Timeline;
+    } {
+        const timeline = new Timeline(this.state, this.paramResolver);
+        const moments = new Map(
+            [...this.open].map((each) => [
+                each,
+                new Moment(each.state, each.at),
+            ]),
+        );
+        moments.forEach((moment) => timeline.open.add(moment));
+        timeline.backlog = [...this.backlog];
+        timeline.log = this.log;
+        timeline.past = this.past;
+        timeline.steps = this.steps;
+        return { moments, timeline };
+    }
+
     /** Remembers the buffer as it is, until `close`. */
     mark(): Moment {
         const moment = new Moment(this.state, this.backlog.length);

@@ -1,0 +1,3 @@
+kind: Fixed
+body: In a session, Cancel Queued Update takes your own update back for everyone, and leaves updates others have queued to play. Before, it cancelled only on your computer, so you heard a different patch from everyone else.
+time: 2026-12-22T16:26:48.988982-05:00

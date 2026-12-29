@@ -21,6 +21,7 @@ import type {
 import type {
     SessionControlApplyEvent,
     SessionCursorEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -129,6 +130,7 @@ interface PushAPI {
         onPathRenamed: (
             callback: (event: SessionPathRenamedEvent) => void,
         ) => () => void;
+        onNotice: (callback: (notice: SessionNotice) => void) => () => void;
         onPathDeleted: (
             callback: (event: SessionPathDeletedEvent) => void,
         ) => () => void;
@@ -256,6 +258,9 @@ const pushAPI: PushAPI = {
         ),
         onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
+        ),
+        onNotice: menuEventHandler<[SessionNotice]>(
+            IPC_CHANNELS.SESSION_ON_NOTICE,
         ),
         onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_DELETED,

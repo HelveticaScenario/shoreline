@@ -71,7 +71,8 @@ function makeRunner({
             finalizeRun,
             expectRun: (path: string) => new ComingRun(path),
             forgetRun: () => {},
-            isPlayingBuffer: () => false,
+            getQueuedRuns: () => [],
+            playingSource: () => null,
             resetSwitchLandingMs,
             validateRun: async () => {
                 await validate();

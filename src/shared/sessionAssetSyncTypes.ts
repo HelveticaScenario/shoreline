@@ -15,4 +15,6 @@ export interface SessionAssetSyncState {
     bytesDone: number;
     bytesTotal: number;
     peers: SessionPeerAssetProgress[];
+    /** Set on what a guest fetches by itself, for a patch others already play. */
+    isOwnDownload?: true;
 }

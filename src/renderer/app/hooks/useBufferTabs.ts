@@ -5,14 +5,14 @@ import {
 } from '../../../shared/sessionPaths';
 import electronAPI from '../../electronAPI';
 import {
-    getSessionBridgeState,
+    activeSessionBufferPath,
+    currentSessionKey,
     hostedSessionReady,
     isGuestSession,
-    isInMultiplayerSession,
-    isManagedByHost,
-    toSessionBufferPath,
 } from '../../session/sessionBridge';
+import { sessionTabName } from '../../session/sessionNotices';
 import type { EditorBuffer } from '../../types/editor';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { findBuffer, findFileBuffer, newFileBuffer } from '../bufferList';
 import type { BufferAction } from '../bufferState';
 import { formatBufferLabel, toAbsoluteWorkspacePath } from '../buffers';
@@ -42,6 +42,10 @@ export function forgetUntitledHistory(bufferId: string): void {
     }
 }
 
+/** What `reply` resolves to, or null when it fails. */
+const orNull = <T>(reply: Promise<T>): Promise<T | null> =>
+    reply.catch(() => null);
+
 interface UseBufferTabsParams {
     buffers: EditorBuffer[];
     activeBufferId: string | undefined;
@@ -50,6 +54,9 @@ interface UseBufferTabsParams {
     /** The content a new untitled buffer starts with. */
     defaultPatch: string;
     saveFile: (targetId?: string) => Promise<string | undefined>;
+    showError: (message: string) => void;
+    /** Tells the user something that is not an error, for a moment. */
+    showNotice: (message: string) => void;
 }
 
 /** Opening, editing, previewing and closing the buffers shown as tabs. */
@@ -60,6 +67,8 @@ export function useBufferTabs({
     workspaceRoot,
     defaultPatch,
     saveFile,
+    showError,
+    showNotice,
 }: UseBufferTabsParams) {
     const [readFile] = useState(createFileReader);
 
@@ -79,9 +88,7 @@ export function useBufferTabs({
             await ready;
         }
         const keep = preview === false;
-        const sessionRel = isInMultiplayerSession()
-            ? toSessionBufferPath(absPath)
-            : null;
+        const sessionRel = activeSessionBufferPath(absPath);
         const notifyShared = () => {
             if (!sessionRel) {
                 return;
@@ -137,120 +144,127 @@ export function useBufferTabs({
     // in userData, which has no workspace-relative path.
     const openAbsoluteFile = (absPath: string) => openPath(absPath, undefined);
 
-    const createUntitledFile = () => {
+    const openUntitled = async () => {
         const ready = hostedSessionReady();
         if (ready) {
-            void ready.then(createUntitledFile);
-            return;
+            await ready;
         }
-        if (!isInMultiplayerSession()) {
-            dispatch({ content: defaultPatch, type: 'createUntitled' });
-            return;
-        }
-        void electronAPI.session
-            .createUntitled(defaultPatch)
-            .then(({ path }) => {
-                const id = fromUntitledSessionPath(path);
-                if (!id) {
-                    return;
+        const session = currentSessionKey();
+        if (session !== null) {
+            const created = await orNull(
+                electronAPI.session.createUntitled(defaultPatch),
+            );
+            if (currentSessionKey() === session) {
+                const id = fromUntitledSessionPath(created?.path);
+                if (id) {
+                    dispatch({
+                        activate: true,
+                        content: defaultPatch,
+                        id,
+                        savedContent: defaultPatch,
+                        type: 'openRemoteUntitled',
+                    });
+                } else {
+                    showError('Failed to open a new patch in this session');
                 }
-                dispatch({
-                    activate: true,
-                    content: defaultPatch,
-                    id,
-                    type: 'openRemoteUntitled',
-                });
-            })
-            .catch(() => {
-                dispatch({ content: defaultPatch, type: 'createUntitled' });
-            });
+                return;
+            }
+        }
+        dispatch({ content: defaultPatch, type: 'createUntitled' });
+    };
+
+    const createUntitledFile = () => void openUntitled();
+
+    const closeHere = (bufferId: string) => {
+        dispatch({ bufferId, type: 'close' });
+        forgetUntitledHistory(bufferId);
+    };
+
+    /** Asks the host to close a shared tab, which stays open until it has. */
+    const requestClose = async (bufferId: string, rel: string) => {
+        const session = currentSessionKey();
+        const asked = await orNull(electronAPI.session.requestEditorClose(rel));
+        if (currentSessionKey() !== session) {
+            return;
+        }
+        if (asked === null) {
+            showError(`Failed to close ${sessionTabName(rel)}`);
+        } else if (asked) {
+            showNotice(`Asked the host to close ${sessionTabName(rel)}`);
+        } else {
+            closeHere(bufferId);
+        }
     };
 
     /**
-     * Whether closing a guest's shared `buffer` gives up work. An untitled one
-     * may hold what others typed before this guest joined, which `dirty` misses.
+     * Closes a tab, in a session for everyone; `discard` drops its edits.
+     * Without it, a tab a guest has just typed in stays open.
      */
-    const holdsUnsavedWork = (buffer: EditorBuffer) =>
-        buffer.kind === 'file'
-            ? buffer.dirty
-            : buffer.content.trim() !== '' && buffer.content !== defaultPatch;
+    const finishClose = async (bufferId: string, discard: boolean) => {
+        const rel = activeSessionBufferPath(bufferId);
+        if (rel) {
+            const session = currentSessionKey();
+            const closed = await orNull(
+                electronAPI.session.closeSharedEditor(rel, discard),
+            );
+            if (!closed) {
+                if (currentSessionKey() !== session) {
+                    return;
+                }
+                if (closed === null) {
+                    showError(`Failed to close ${sessionTabName(rel)}`);
+                } else {
+                    showNotice(
+                        `Kept ${sessionTabName(rel)} open: it has new edits`,
+                    );
+                }
+                return;
+            }
+        }
+        closeHere(bufferId);
+    };
 
-    const confirmSharedClose = (buffer: EditorBuffer) =>
-        electronAPI.showCloseSharedDialog(
-            buffer.kind === 'file'
-                ? (toSessionBufferPath(buffer.filePath) ?? buffer.filePath)
-                : buffer.id,
-            buffer.kind,
+    const discardAndClose = (bufferId: string) => finishClose(bufferId, true);
+
+    const saveAndClose = async (bufferId: string) => {
+        const session = currentSessionKey();
+        // Saving an untitled buffer changes its id to the chosen file path;
+        // close under the post-save id. A failed save or a cancelled save
+        // dialog leaves the buffer open, so its content is not lost.
+        const savedId = await saveFile(bufferId).catch((error: unknown) =>
+            showError(getErrorMessage(error, 'Failed to save file')),
         );
+        if (savedId !== undefined && currentSessionKey() === session) {
+            await finishClose(savedId, false);
+        }
+    };
 
     const closeBuffer = async (bufferId: string) => {
-        const finishClose = (idToClose: string) => {
-            dispatch({ bufferId: idToClose, type: 'close' });
-            forgetUntitledHistory(idToClose);
-            if (!isInMultiplayerSession()) {
-                return;
-            }
-            const rel = toSessionBufferPath(idToClose);
-            if (!rel) {
-                return;
-            }
-            void electronAPI.session.closeSharedEditor(rel).catch(() => {});
-        };
         const buffer = findBuffer(buffers, bufferId);
         if (!buffer) {
             return;
         }
-        if (isManagedByHost(bufferId)) {
-            if (!holdsUnsavedWork(buffer)) {
-                finishClose(bufferId);
-                return;
-            }
-            const asked = getSessionBridgeState().snapshot;
-            const confirmed = await confirmSharedClose(buffer);
-            // Outside this session the same id can name another buffer, such
-            // as an untitled one of the guest's own.
-            const { roomCode, selfId } = getSessionBridgeState().snapshot;
-            if (
-                confirmed &&
-                isManagedByHost(bufferId) &&
-                roomCode === asked.roomCode &&
-                selfId === asked.selfId
-            ) {
-                finishClose(bufferId);
-            }
+        const rel = activeSessionBufferPath(bufferId);
+        if (rel && isGuestSession()) {
+            await requestClose(bufferId, rel);
             return;
         }
         if (!buffer.dirty) {
-            finishClose(bufferId);
+            await finishClose(bufferId, false);
             return;
         }
 
-        const asGuest = isGuestSession();
+        const session = currentSessionKey();
         const response = await electronAPI.showUnsavedChangesDialog(
             formatBufferLabel(buffer),
         );
-        // A guest's own untitled buffers and the host's share ids, and
-        // joining or leaving a session swaps the one for the other.
-        if (response === 2 || isGuestSession() !== asGuest) {
+        if (response === 2 || currentSessionKey() !== session) {
             return;
         }
-        if (response !== 0) {
-            finishClose(bufferId);
-            return;
-        }
-
-        try {
-            // Saving an untitled buffer changes its id to the chosen file
-            // path; close under the post-save id. A cancelled save dialog
-            // aborts the close so the unsaved content is not discarded.
-            const savedId = await saveFile(bufferId);
-            if (savedId !== undefined) {
-                finishClose(savedId);
-            }
-        } catch (error) {
-            // A failed save aborts the close: the content never reached
-            // disk, so the buffer must stay open.
-            console.error('Error saving file:', error);
+        if (response === 0) {
+            await saveAndClose(bufferId);
+        } else {
+            await discardAndClose(bufferId);
         }
     };
 
@@ -260,11 +274,13 @@ export function useBufferTabs({
     return {
         closeBuffer,
         createUntitledFile,
+        discardAndClose,
         discardUnsavedFiles,
         handlePatchChange,
         keepBuffer,
         openAbsoluteFile,
         openFile,
+        saveAndClose,
         setActiveBufferId,
     };
 }

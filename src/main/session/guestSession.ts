@@ -8,6 +8,7 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionAssetSyncState,
+    SessionCancelRunResult,
     SessionClockState,
     SessionControlApplyEvent,
     SessionControlLocks,
@@ -34,7 +35,8 @@ import {
 } from './guestControlHandler';
 import { GuestFileClient } from './guestFileClient';
 import {
-    requestEditorTabChange,
+    requestEditorClose,
+    requestEditorOpen,
     requestUntitledBuffer,
 } from './guestOpenEditors';
 import type { GuestPrepareRequest } from './guestPrepareAssets';
@@ -365,15 +367,15 @@ export class GuestSession implements GuestMessageContext {
     }
 
     openSharedEditor(relativePath: string): Promise<void> {
-        return requestEditorTabChange(this, 'openSharedEditor', relativePath);
+        return requestEditorOpen(this, relativePath);
     }
 
     createUntitledBuffer(content: string): Promise<{ path: string }> {
         return requestUntitledBuffer(this, content);
     }
 
-    closeSharedEditor(relativePath: string): Promise<void> {
-        return requestEditorTabChange(this, 'closeSharedEditor', relativePath);
+    requestEditorClose(relativePath: string): Promise<boolean> {
+        return requestEditorClose(this, relativePath);
     }
 
     commitControlIntent(
@@ -410,15 +412,25 @@ export class GuestSession implements GuestMessageContext {
         ) as Promise<SessionPlaybackCommand>;
     }
 
+    cancelQueuedRun(): Promise<SessionCancelRunResult> {
+        return this.transport.sendRpc(
+            'playbackCancel',
+            {},
+        ) as Promise<SessionCancelRunResult>;
+    }
+
     async cancelAssetSync(): Promise<boolean> {
-        const localCancelled = this.localAssets.cancelLocal();
         const res = (await this.transport.sendRpc('cancelAssetSync', {})) as {
             ok?: boolean;
         } | null;
-        return Boolean(res?.ok) || localCancelled;
+        return Boolean(res?.ok);
     }
 
-    async ensureAssetsForSource(source: string): Promise<void> {
+    /** Downloads what `source` lacks here, until `ended` aborts. */
+    async ensureAssetsForSource(
+        source: string,
+        ended?: AbortSignal,
+    ): Promise<void> {
         if (!this.manifestReady) {
             await this.waitForManifestReady();
         }
@@ -426,7 +438,7 @@ export class GuestSession implements GuestMessageContext {
         if (needed.length === 0) {
             return;
         }
-        await this.localAssets.ensureEntriesWithLocalBanner(needed);
+        await this.localAssets.ensureEntriesWithLocalBanner(needed, ended);
     }
 
     async ensureAssetPath(relativePath: string): Promise<string | null> {

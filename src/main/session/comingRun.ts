@@ -15,10 +15,17 @@ export class ComingRun {
     /** What a patch that sets no tempo or time signature plays at. */
     transport: PatchTransport = { denominator: 4, numerator: 4, tempo: 120 };
     private code: string | null = null;
-    /** The controls that moved before it was known what the run plays. */
-    private readonly moves: Move[] = [];
 
-    constructor(readonly bufferPath: string) {}
+    constructor(
+        public bufferPath: string,
+        /** The controls that moved since it was asked for. */
+        private readonly moves: Move[] = [],
+    ) {}
+
+    /** The same request, before it is known what it plays. */
+    again(): ComingRun {
+        return new ComingRun(this.bufferPath, [...this.moves]);
+    }
 
     /** What it plays, with every control as it was last left. */
     get source(): string {
@@ -35,9 +42,8 @@ export class ComingRun {
 
     /** Writes a control that moved in what it plays. */
     move(...move: Move): void {
-        if (this.code === null) {
-            this.moves.push(move);
-        } else {
+        this.moves.push(move);
+        if (this.code !== null) {
             this.code = afterMove(this.code, move);
         }
     }

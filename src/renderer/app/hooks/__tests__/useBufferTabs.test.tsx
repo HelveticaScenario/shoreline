@@ -47,6 +47,8 @@ function renderTabs() {
                 calls.push(`dispatch ${type}`);
             },
             saveFile: async () => undefined,
+            showError: () => {},
+            showNotice: () => {},
             workspaceRoot: '/ws',
         });
         return null;

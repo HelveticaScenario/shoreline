@@ -104,8 +104,6 @@ const INVOKE_METHODS = {
     },
     showContextMenu: 'SHOW_CONTEXT_MENU',
     showUnsavedChangesDialog: 'SHOW_UNSAVED_CHANGES_DIALOG',
-    /** Asks a guest whether to close a shared buffer only the host can save. */
-    showCloseSharedDialog: 'SHOW_CLOSE_SHARED_DIALOG',
     performanceWindow: {
         /** Tells the main process whether the performance window is open, so it keeps this window painting. */
         setOpen: 'VIDEO_SET_OUTPUT_OPEN',
@@ -184,10 +182,15 @@ const INVOKE_METHODS = {
         playbackStop: 'SESSION_PLAYBACK_STOP',
         openSharedEditor: 'SESSION_OPEN_SHARED_EDITOR',
         createUntitled: 'SESSION_CREATE_UNTITLED',
+        /** On the host: closes a tab for everyone. Resolves to whether it did, which it does not with unsaved edits unless told to discard them. */
         closeSharedEditor: 'SESSION_CLOSE_SHARED_EDITOR',
+        /** On a guest: resolves to whether the host's user has to decide. */
+        requestEditorClose: 'SESSION_REQUEST_EDITOR_CLOSE',
+        declineClose: 'SESSION_DECLINE_CLOSE',
         promoteUntitled: 'SESSION_PROMOTE_UNTITLED',
         setControlLock: 'SESSION_SET_CONTROL_LOCK',
         cancelAssetSync: 'SESSION_CANCEL_ASSET_SYNC',
+        cancelQueuedRun: 'SESSION_CANCEL_QUEUED_RUN',
     },
 } as const satisfies InvokeTable;
 

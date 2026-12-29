@@ -1,8 +1,5 @@
 import type { QueuedTrigger } from '@modular/core';
-import {
-    withControlPlaying,
-    type PlayingControlOptions,
-} from '../../shared/playingControls';
+import type { PlayingControlOptions } from '../../shared/playingControls';
 import type {
     SemanticControlIntent,
     SessionClockState,
@@ -17,8 +14,13 @@ import {
 } from './clockSync';
 import { ComingRun } from './comingRun';
 import type { AdoptedRun } from './hostAdoptPlaying';
-import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
+import {
+    PLAY_START_LEAD_MS,
+    resetSwitchToAwait,
+    scheduleRunClock,
+} from './hostRunClock';
 import { buildRunCommand } from './hostRunCommand';
+import { PlayingState } from './playingState';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
@@ -26,10 +28,14 @@ import type { SessionHostBridge } from './sessionTypesInternal';
  * Authoritative Host clock timeline and playback sequencer.
  */
 export class HostPlaybackController {
-    private clock: SessionClockState = defaultClock();
+    /** What the last run made play, from its bar on if it waits for one. */
+    private playing = new PlayingState(defaultClock());
     private playbackSeq = 0;
-    private lastPlayback: SessionPlaybackCommand | null = null;
-    private activeBufferPath: string | null = null;
+    /** What plays until the update that waits for its bar lands, and the runs in that. */
+    private queued: {
+        readonly before: PlayingState;
+        runs: readonly ComingRun[];
+    } | null = null;
     /**
      * The runs on their way. Every control that moves meanwhile is written in
      * those of its buffer, so each lands with the controls as they were last
@@ -44,24 +50,61 @@ export class HostPlaybackController {
         ) => void,
     ) {}
 
+    get state(): PlayingState {
+        return this.playing;
+    }
+
+    /** What plays until the update that waits for its bar lands; null if none does. */
+    get before(): PlayingState | null {
+        if (this.queued && this.landingMs() <= Date.now()) {
+            this.queued = null;
+        }
+        return this.queued?.before ?? null;
+    }
+
+    /** When the last run lands, or landed. */
+    private landingMs(): number {
+        const { lastPlayback: last } = this.playing;
+        return last?.kind === 'run' && last.atBar !== undefined
+            ? hostMsAtBar(last.clock, last.atBar)
+            : 0;
+    }
+
+    /** The runs in the update that waits for its bar, in the order they landed in it. */
+    getQueuedRuns(): readonly ComingRun[] {
+        return this.before ? this.queued!.runs : [];
+    }
+
+    /** Leaves only `runs` to take back of the update that waits for its bar. */
+    keepQueuedRuns(runs: readonly ComingRun[]): void {
+        if (this.queued) {
+            this.queued.runs = runs;
+        }
+    }
+
+    /** Whether every peer can still hear in time that the queued update is off. */
+    canCancel(): boolean {
+        return this.landingMs() - Date.now() >= PLAY_START_LEAD_MS;
+    }
+
     getClock(): SessionClockState {
-        return settleClockAtHostMs(this.clock, Date.now());
+        return settleClockAtHostMs(this.playing.clock, Date.now());
     }
 
     isPlaying(): boolean {
-        return this.clock.playing;
+        return this.playing.clock.playing;
     }
 
     getActiveBufferPath(): string | null {
-        return this.clock.playing ? this.activeBufferPath : null;
+        return this.playing.clock.playing ? this.playing.bufferPath : null;
     }
 
     isPlayingBuffer(normalizedPath: string): boolean {
-        return this.clock.playing && this.activeBufferPath === normalizedPath;
+        return this.playing.isPlaying(normalizedPath);
     }
 
     getLastPlayback(): SessionPlaybackCommand | null {
-        return this.lastPlayback;
+        return this.playing.lastPlayback;
     }
 
     /**
@@ -74,8 +117,8 @@ export class HostPlaybackController {
         lastPlayback: SessionPlaybackCommand | null;
     } {
         const now = Date.now();
-        const clock = settleClockAtHostMs(this.clock, now);
-        const last = this.lastPlayback;
+        const clock = settleClockAtHostMs(this.playing.clock, now);
+        const last = this.playing.lastPlayback;
         if (last?.kind !== 'run' || last.atBar === undefined) {
             return { clock, lastPlayback: last };
         }
@@ -103,7 +146,7 @@ export class HostPlaybackController {
         trigger: QueuedTrigger,
     ): number | null {
         const now = Date.now();
-        const settled = settleClockAtHostMs(this.clock, now);
+        const settled = settleClockAtHostMs(this.playing.clock, now);
         return resetSwitchToAwait(
             settled,
             now,
@@ -116,65 +159,49 @@ export class HostPlaybackController {
         settled: SessionClockState,
         normalizedPath: string,
     ): boolean {
+        const { bufferPath } = this.playing;
         return (
             settled.playing &&
-            this.activeBufferPath !== null &&
-            this.activeBufferPath !== normalizedPath
+            bufferPath !== null &&
+            bufferPath !== normalizedPath
         );
     }
 
     /** Takes `run`, the patch the engine already plays, as the session's first run. */
     adopt(run: AdoptedRun): void {
-        this.clock = run.clock;
-        this.activeBufferPath = run.bufferPath;
-        this.lastPlayback = { ...run.command, seq: ++this.playbackSeq };
+        this.playing.clock = run.clock;
+        this.playing.bufferPath = run.bufferPath;
+        this.playing.lastPlayback = {
+            ...run.command,
+            seq: ++this.playbackSeq,
+        };
     }
 
-    publishInitialClock(): void {
-        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
+    publishClock(): void {
+        this.bridge.onClockConfig(toLocalClockConfig(this.playing.clock, 0));
     }
 
     remapPath(oldNorm: string, newNorm: string): void {
-        if (this.activeBufferPath) {
-            this.activeBufferPath = remapPath(
-                this.activeBufferPath,
-                oldNorm,
-                newNorm,
-            );
-        }
-        if (this.lastPlayback?.kind === 'run') {
-            this.lastPlayback = {
-                ...this.lastPlayback,
-                bufferPath: remapPath(
-                    this.lastPlayback.bufferPath,
-                    oldNorm,
-                    newNorm,
-                ),
-            };
+        this.playing.remapPath(oldNorm, newNorm);
+        this.queued?.before.remapPath(oldNorm, newNorm);
+        for (const run of [...this.coming, ...(this.queued?.runs ?? [])]) {
+            run.bufferPath = remapPath(run.bufferPath, oldNorm, newNorm);
         }
     }
 
     deletePath(normalized: string): void {
-        if (
-            this.activeBufferPath &&
-            matchesOrUnder(this.activeBufferPath, normalized)
-        ) {
-            this.activeBufferPath = null;
-        }
-        if (
-            this.lastPlayback?.kind === 'run' &&
-            matchesOrUnder(this.lastPlayback.bufferPath, normalized)
-        ) {
-            this.lastPlayback = null;
-        }
+        this.playing.deletePath(normalized);
+        this.queued?.before.deletePath(normalized);
+        this.keepQueuedRuns(
+            this.queued?.runs.filter(
+                ({ bufferPath }) => !matchesOrUnder(bufferPath, normalized),
+            ) ?? [],
+        );
     }
 
     /** What plays of `normalizedPath`, or null if another buffer plays. */
     playingSource(normalizedPath: string): string | null {
-        return this.isPlayingBuffer(normalizedPath) &&
-            this.lastPlayback?.kind === 'run'
-            ? this.lastPlayback.source
-            : null;
+        return this.playing.sourceOf(normalizedPath);
     }
 
     /**
@@ -187,36 +214,13 @@ export class HostPlaybackController {
         options: PlayingControlOptions = {},
     ): boolean {
         this.applyToComing(normalizedPath, intent, options);
-        const playing = this.playingSource(normalizedPath);
-        if (playing === null || this.lastPlayback?.kind !== 'run') {
-            return false;
-        }
-        const source = withControlPlaying(playing, intent, options);
-        if (source === null) {
-            return false;
-        }
-        this.lastPlayback = { ...this.lastPlayback, source };
-        return true;
+        this.before?.move(normalizedPath, intent, options);
+        return this.playing.move(normalizedPath, intent, options);
     }
 
-    /**
-     * Takes `source` as what plays of `normalizedPath`: the same program in
-     * another layout.
-     */
-    layOut(normalizedPath: string, source: string): void {
-        const playing = this.playingSource(normalizedPath);
-        if (
-            playing !== null &&
-            playing !== source &&
-            this.lastPlayback?.kind === 'run'
-        ) {
-            this.lastPlayback = { ...this.lastPlayback, source };
-        }
-    }
-
-    /** The runs of `normalizedPath` on their way. */
+    /** The runs of `normalizedPath` on their way, and those that wait for their bar. */
     private comingOf(normalizedPath: string): ComingRun[] {
-        return [...this.coming].filter(
+        return [...this.coming, ...this.getQueuedRuns()].filter(
             ({ bufferPath }) => bufferPath === normalizedPath,
         );
     }
@@ -237,9 +241,11 @@ export class HostPlaybackController {
         );
     }
 
-    /** Follows the controls for a run of `bufferPath` asked for now, until `forgetRun`. */
-    expectRun(bufferPath: string): ComingRun {
-        const run = new ComingRun(bufferPath);
+    /**
+     * Follows the controls for a run of `bufferPath` asked for now, or for `run`
+     * once it is asked for again, until `forgetRun`.
+     */
+    expectRun(bufferPath: string, run = new ComingRun(bufferPath)): ComingRun {
         this.coming.add(run);
         return run;
     }
@@ -255,32 +261,74 @@ export class HostPlaybackController {
     ): SessionPlaybackCommand {
         const { bufferPath, source, transport } = run;
         this.forgetRun(run);
+        const queuedRuns = this.getQueuedRuns();
+        const before = this.before ?? this.playing.copy();
         const now = Date.now();
-        const settled = settleClockAtHostMs(this.clock, now);
-        const scheduled = scheduleRunClock(
+        const settled = settleClockAtHostMs(this.playing.clock, now);
+        const { atBar, clock } = scheduleRunClock(
             settled,
             now,
             trigger,
             transport,
             this.isSwitchingTo(settled, bufferPath),
         );
-        this.clock = scheduled.clock;
+        const isWaiting =
+            settled.playing && trigger !== 'Immediate' && atBar !== undefined;
+        this.queued = isWaiting ? { before, runs: [...queuedRuns, run] } : null;
 
         const command = buildRunCommand({
-            atBar: scheduled.atBar,
+            atBar,
             bufferPath,
-            clock: this.clock,
+            clock,
             senderId,
             seq: ++this.playbackSeq,
             source,
             trigger,
         });
-        this.activeBufferPath = bufferPath;
-        this.lastPlayback = command;
-        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
+        this.playing.clock = clock;
+        this.playing.bufferPath = bufferPath;
+        this.playing.lastPlayback = command;
+        this.send(command);
+        return command;
+    }
+
+    /**
+     * Sends what was just committed: the clock it needs, then the command to
+     * the guests, then to the host's own engine.
+     */
+    private send(command: SessionPlaybackCommand): void {
+        this.publishClock();
         this.broadcastPlayback(command);
         this.bridge.onPlaybackCommand(command);
-        return command;
+    }
+
+    /** Has every engine drop the update that waits for its bar, and play on. */
+    cancelQueued(senderId: string): void {
+        const { before } = this;
+        if (!before) {
+            return;
+        }
+        this.queued = null;
+        before.clock = settleClockAtHostMs(before.clock, Date.now());
+        this.playing = before;
+        const { clock, lastPlayback } = before;
+        if (lastPlayback?.kind !== 'run') {
+            this.stop(senderId);
+            return;
+        }
+        const { bufferPath, seq, source } = lastPlayback;
+        this.send({
+            clock: { ...clock },
+            kind: 'cancel',
+            playing: {
+                bufferPath,
+                senderId: lastPlayback.senderId,
+                seq,
+                source,
+            },
+            senderId,
+            seq: ++this.playbackSeq,
+        });
     }
 
     /**
@@ -302,10 +350,10 @@ export class HostPlaybackController {
     }
 
     stop(senderId: string): SessionPlaybackCommand {
-        this.activeBufferPath = null;
+        this.queued = null;
         const now = Date.now();
-        const settled = settleClockAtHostMs(this.clock, now);
-        this.clock = {
+        const settled = settleClockAtHostMs(this.playing.clock, now);
+        const clock: SessionClockState = {
             denominator: settled.denominator,
             numerator: settled.numerator,
             originBar: barAtHostMs(settled, now),
@@ -315,15 +363,15 @@ export class HostPlaybackController {
             tempo: settled.tempo,
         };
         const command: SessionPlaybackCommand = {
-            clock: { ...this.clock },
+            clock: { ...clock },
             kind: 'stop',
             senderId,
             seq: ++this.playbackSeq,
         };
-        this.lastPlayback = command;
-        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
-        this.broadcastPlayback(command);
-        this.bridge.onPlaybackCommand(command);
+        this.playing.clock = clock;
+        this.playing.bufferPath = null;
+        this.playing.lastPlayback = command;
+        this.send(command);
         return command;
     }
 }

@@ -297,14 +297,10 @@ export class WorkspaceDocStore {
     }
 
     /**
-     * Makes a file's content what was written to disk on the Host, as edits by
-     * `authorPeerId` to only what differs.
+     * Makes a file's content what its disk file holds, as edits by the Host to
+     * only what differs.
      */
-    syncFromDisk(
-        filePath: string,
-        diskContent: string,
-        authorPeerId: string,
-    ): void {
+    syncFromDisk(filePath: string, diskContent: string): void {
         const entry = this.docs.get(filePath);
         if (!entry) {
             return;
@@ -314,7 +310,7 @@ export class WorkspaceDocStore {
         this.applyHostAtomicEdits(
             filePath,
             diffEdits(entry.text.toJSON(), normalized).toReversed(),
-            authorPeerId,
+            this.callbacks.localPeerId?.(),
             'typing',
         );
     }

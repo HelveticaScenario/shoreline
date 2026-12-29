@@ -4,19 +4,17 @@
  * the host's files, and a peer waiting to be let in can send nothing large.
  */
 import * as fsp from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Duplex } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as Y from 'yjs';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { InMemorySwarm } from '../../../renderer/session/__tests__/inMemorySwarm';
-import { readWorkspaceTree } from '../../workspaceTree';
 import * as controlChunks from '../controlChunks';
 import { GuestTransport } from '../guestTransport';
 import { attachSessionChannels } from '../protocol';
 import { topicFromRoomCode } from '../roomCode';
-import { SessionManager } from '../sessionManager';
-import { makeBridge } from './sessionPeerDocs';
+import type { SessionManager } from '../sessionManager';
+import { startSession, withSessionWorkspace } from './sessionMembers';
+import { session, SONG, typeAtStart } from './songSession';
 
 vi.mock('hyperswarm', async () => ({
     default: (await import('../../../renderer/session/__tests__/inMemorySwarm'))
@@ -24,71 +22,7 @@ vi.mock('hyperswarm', async () => ({
 }));
 vi.mock('../localNetworkPermission', () => ({ askForLocalNetwork: () => {} }));
 
-const ROOM = 'tide-6161-test';
-const SONG = "bass: $saw('c2')\nlead: $sine('e4')\n";
-
-let tmp: string;
-const cleanups: Array<() => Promise<unknown>> = [];
-
-beforeEach(async () => {
-    tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sl-docs-'));
-    await fsp.mkdir(path.join(tmp, 'ws'));
-    await fsp.writeFile(path.join(tmp, 'ws', 'song.sl'), SONG, 'utf8');
-});
-
-afterEach(async () => {
-    while (cleanups.length > 0) {
-        await cleanups.pop()!();
-    }
-    await fsp.rm(tmp, { force: true, recursive: true });
-});
-
-function member(name: string, workspace: string | null) {
-    const onPathRenamed = vi.fn<() => void>();
-    const onFileSaved = vi.fn<(file: string, content: string) => void>();
-    const manager = new SessionManager(
-        makeBridge({
-            cacheRoot: path.join(tmp, `${name}-cache`),
-            getHostWorkspaceRoot: () => workspace,
-            listWorkspaceTree: async (root) => readWorkspaceTree(root).entries,
-            onFileSaved,
-            onPathRenamed,
-        }),
-    );
-    cleanups.push(() => manager.leaveSession());
-    return { manager, onFileSaved, onPathRenamed };
-}
-
-async function session() {
-    const host = member('host', path.join(tmp, 'ws'));
-    await host.manager.hostSession({ displayName: 'Host', roomCode: ROOM });
-    const guest = member('guest', null);
-    const joined = guest.manager.joinSession({
-        displayName: 'Guest',
-        roomCode: ROOM,
-    });
-    await vi.waitFor(() =>
-        expect(host.manager.getSnapshot().pendingJoinRequests).toHaveLength(1),
-    );
-    host.manager.approveJoinRequest(
-        host.manager.getSnapshot().pendingJoinRequests![0].id,
-    );
-    await joined;
-    return { guest, host };
-}
-
-/** `peer` types `text` at the start of `file`, as its renderer sends it. */
-function typeAtStart(peer: SessionManager, file: string, text: string): void {
-    const doc = new Y.Doc();
-    Y.applyUpdate(doc, peer.getDocState(file)!);
-    const before = Y.encodeStateVector(doc);
-    doc.getText('content').insert(0, text);
-    peer.applyLocalYjsUpdate(
-        file,
-        Y.encodeStateAsUpdate(doc, before),
-        'typing',
-    );
-}
+const workspace = withSessionWorkspace({ 'song.sl': SONG });
 
 describe('an edit a guest sends while the host renames its file', () => {
     it.each([
@@ -151,31 +85,12 @@ describe('a change written over the playing buffer', () => {
     });
 });
 
-/** Every path under the host's workspace, with each file's content. */
-async function hostDisk(): Promise<Record<string, string | null>> {
-    const root = path.join(tmp, 'ws');
-    const entries = await fsp.readdir(root, {
-        recursive: true,
-        withFileTypes: true,
-    });
-    return Object.fromEntries(
-        await Promise.all(
-            entries.map(async (entry) => {
-                const full = path.join(entry.parentPath, entry.name);
-                return [
-                    path.relative(root, full),
-                    entry.isFile() ? await fsp.readFile(full, 'utf8') : null,
-                ];
-            }),
-        ),
-    ) as Record<string, string | null>;
-}
-
 describe('an untitled number names one buffer for the whole session', () => {
     it.each([
         [
             'closed',
-            (host: SessionManager) => host.closeSharedEditor('untitled:1'),
+            (host: SessionManager) =>
+                host.closeSharedEditor('untitled:1', false),
         ],
         [
             'saved to a file',
@@ -191,28 +106,68 @@ describe('an untitled number names one buffer for the whole session', () => {
             const next = await host.manager.createUntitledBuffer(SONG);
             expect(next.path).toBe('untitled:2');
 
-            await guest.manager.closeSharedEditor('untitled:1');
+            await guest.manager.requestEditorClose('untitled:1');
             expect(host.manager.getSnapshot().openEditors).toContain(next.path);
             expect(host.manager.getDocContent(next.path)).toBe(SONG);
         },
     );
 
     it('counts on from the buffers the host starts with', async () => {
-        const { manager } = member('host', path.join(tmp, 'ws'));
-        await manager.hostSession({
-            displayName: 'Host',
-            initialBuffers: [
-                { content: SONG, path: 'untitled:3', savedContent: SONG },
-            ],
-            roomCode: ROOM,
-        });
-        await manager.closeSharedEditor('untitled:3');
+        const { manager } = await startSession(
+            {},
+            {
+                initialBuffers: [
+                    { content: SONG, path: 'untitled:3', savedContent: SONG },
+                ],
+            },
+        );
+        await manager.closeSharedEditor('untitled:3', false);
         const { path: next } = await manager.createUntitledBuffer(SONG);
         expect(next).toBe('untitled:4');
+    });
+
+    it('counts on from a file the host saved an untitled buffer to', async () => {
+        const { manager } = await startSession({}, { lastUntitled: 7 });
+        const { path: next } = await manager.createUntitledBuffer(SONG);
+        expect(next).toBe('untitled:8');
+    });
+
+    it('a guest opens none that the host has not', async () => {
+        const { guest, host } = await session();
+        for (const file of ['untitled:1', 'untitled:9007199254740991']) {
+            await expect(guest.manager.openSharedEditor(file)).rejects.toThrow(
+                'No longer open',
+            );
+        }
+        expect((await host.manager.createUntitledBuffer(SONG)).path).toBe(
+            'untitled:1',
+        );
     });
 });
 
 describe("a guest and the host's files", () => {
+    /** Every path under the host's workspace, with each file's content. */
+    async function hostDisk(): Promise<Record<string, string | null>> {
+        const root = workspace();
+        const entries = await fsp.readdir(root, {
+            recursive: true,
+            withFileTypes: true,
+        });
+        return Object.fromEntries(
+            await Promise.all(
+                entries.map(async (entry) => {
+                    const full = path.join(entry.parentPath, entry.name);
+                    return [
+                        path.relative(root, full),
+                        entry.isFile()
+                            ? await fsp.readFile(full, 'utf8')
+                            : null,
+                    ] as const;
+                }),
+            ),
+        );
+    }
+
     it.each([
         ['saveFile', { path: 'song.sl' }],
         ['writeFile', { content: 'x', path: 'song.sl' }],
@@ -256,6 +211,7 @@ describe("a guest and the host's files", () => {
             manager.renamePath('song.sl', 'verse.sl'),
             manager.deletePath('song.sl'),
             manager.promoteUntitled('untitled:1', 'new.sl', SONG),
+            manager.closeSharedEditor('untitled:1', false),
         ]) {
             await expect(change).rejects.toThrow('Only the host');
         }
@@ -277,8 +233,9 @@ describe("a guest and the host's files", () => {
             trackKey: 'bass',
         });
         await manager.requestPlaybackStop();
-        await manager.closeSharedEditor('song.sl');
-        await manager.closeSharedEditor(untitled);
+        await manager.cancelQueuedRun();
+        await manager.requestEditorClose('song.sl');
+        await manager.requestEditorClose(untitled);
         await manager.leaveSession();
         expect(await hostDisk()).toEqual({ 'song.sl': SONG });
     });
@@ -297,33 +254,15 @@ describe("a guest and the host's files", () => {
             expect(guest.onFileSaved).toHaveBeenCalledWith('song.sl', edited),
         );
     });
-
-    it('edits to a file a guest closed are there when it opens again', async () => {
-        const { guest, host } = await session();
-        await guest.manager.openSharedEditor('song.sl');
-        await guest.manager.openFile('song.sl');
-        typeAtStart(guest.manager, 'song.sl', '// ');
-        await vi.waitFor(() =>
-            expect(host.manager.getDocContent('song.sl')).toBe(`// ${SONG}`),
-        );
-        await guest.manager.closeSharedEditor('song.sl');
-        expect(host.manager.getSnapshot().openEditors).toEqual([]);
-        const reopened = await host.manager.openFile('song.sl');
-        expect(reopened).toMatchObject({
-            content: `// ${SONG}`,
-            savedContent: SONG,
-        });
-    });
 });
 
 describe('a peer the host has not let in', () => {
     it('cannot make the host unpack a large message', async () => {
-        const host = member('host', path.join(tmp, 'ws'));
-        await host.manager.hostSession({ displayName: 'Host', roomCode: ROOM });
+        const { manager } = await startSession({});
         const unpacked = vi.spyOn(controlChunks, 'dispatchControlJson');
 
         const swarm = new InMemorySwarm();
-        cleanups.push(() => swarm.destroy());
+        onTestFinished(() => swarm.destroy());
         swarm.on('connection', (socket: Duplex) => {
             const channels = attachSessionChannels(socket, {
                 acceptsLargeControl: () => true,
@@ -346,12 +285,13 @@ describe('a peer the host has not let in', () => {
                 type: 'hello',
             });
         });
-        swarm.join(topicFromRoomCode(ROOM), { client: true, server: false });
+        swarm.join(topicFromRoomCode(manager.getSnapshot().roomCode!), {
+            client: true,
+            server: false,
+        });
 
         await vi.waitFor(() =>
-            expect(host.manager.getSnapshot().pendingJoinRequests).toHaveLength(
-                1,
-            ),
+            expect(manager.getSnapshot().pendingJoinRequests).toHaveLength(1),
         );
         const hellos = unpacked.mock.calls.filter(([raw]) =>
             raw.includes('"hello"'),

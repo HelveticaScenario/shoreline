@@ -13,8 +13,7 @@ const api = vi.hoisted(() => ({
         writeFile: vi.fn(async () => ({ success: true })),
     },
     history: { buffersReopened: vi.fn(), untitledClosed: vi.fn() },
-    session: { closeSharedEditor: vi.fn(async () => {}) },
-    showCloseSharedDialog: vi.fn(),
+    session: { closeSharedEditor: vi.fn(), requestEditorClose: vi.fn() },
     showUnsavedChangesDialog: vi.fn(),
 }));
 
@@ -39,6 +38,8 @@ function start() {
         const hook = useEditorBuffers({
             quotes: 'single',
             refreshFileTree: async () => {},
+            showError: () => {},
+            showNotice: () => {},
             workspaceRoot: '/workspace',
         });
         useEffect(() => {
@@ -59,7 +60,9 @@ function start() {
                 });
                 ref.current.enterGuestSession();
             });
-            act(() => ref.current.openRemoteUntitled(ID, 'saved', true));
+            act(() =>
+                ref.current.openRemoteUntitled(ID, 'saved', 'saved', true),
+            );
             act(() => ref.current.applyRemoteContent(ID, 'host'));
         },
         leave: () =>
@@ -89,18 +92,18 @@ beforeEach(() => {
     act(() => setSessionSnapshot(idle));
 });
 
-describe('a dialog answered once its buffer’s id is another’s', () => {
+describe('an answer given once its buffer’s id is another’s', () => {
     test('leaves a guest’s own buffer as it is after the session', async () => {
         const { join, leave, ref, texts } = start();
         join();
-        const answer = held<boolean>(api.showCloseSharedDialog);
+        const answer = held<boolean>(api.session.requestEditorClose);
         let closing!: Promise<void>;
         act(() => {
             closing = ref.current.closeBuffer(ID);
         });
         leave();
         await act(async () => {
-            answer(true);
+            answer(false);
             await closing;
         });
         expect(texts()).toEqual(['own']);

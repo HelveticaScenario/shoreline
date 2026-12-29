@@ -3,7 +3,8 @@ import type { SessionClockState } from '../../shared/sessionTypes';
 import { barAtHostMs, barsPerMsOf, hostMsAtBar } from './clockSync';
 import type { PatchTransport } from './sessionTypesInternal';
 
-const PLAY_START_LEAD_MS = 220;
+/** How far ahead of its landing every peer must hear of a run or its cancelling. */
+export const PLAY_START_LEAD_MS = 220;
 
 /**
  * The bar a quantized run committed at `now` lands on, in the bars of

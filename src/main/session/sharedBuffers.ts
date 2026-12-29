@@ -12,7 +12,7 @@ import { matchesOrUnder, remapPath } from './sessionPathMaps';
  * and what each update plays.
  */
 export class SharedBuffer {
-    private readonly timeline: Timeline;
+    private timeline: Timeline;
     /** Every performer who edited it, the latest last. */
     private lately: readonly string[] = [];
     /** Who held what when `owners` was last read, where it is since. */
@@ -27,6 +27,23 @@ export class SharedBuffer {
             { changes: [], playing, taken: [] },
             paramResolver,
         );
+    }
+
+    /** This buffer again, to go its own way, and each awaited moment in it. */
+    fork(): {
+        readonly buffer: SharedBuffer;
+        readonly moments: ReadonlyMap<Moment, Moment>;
+    } {
+        const { moments, timeline } = this.timeline.fork();
+        const buffer = new SharedBuffer(
+            this.path,
+            this.playing,
+            this.paramResolver,
+        );
+        buffer.timeline = timeline;
+        buffer.lately = this.lately;
+        buffer.held = this.held;
+        return { buffer, moments };
     }
 
     get text(): string {
