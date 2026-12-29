@@ -44,7 +44,7 @@ export function useEditorBuffers({
 }: UseEditorBuffersParams) {
     const defaultPatch = requote(DEFAULT_PATCH, quotes);
     const [restoredBuffers] = useState(readUnsavedBuffers);
-    const [{ buffers, activeBufferId }, dispatch] = useReducer(
+    const [{ buffers, activeBufferId, moves }, dispatch] = useReducer(
         bufferReducer,
         restoredBuffers,
         initialBufferState,
@@ -63,7 +63,7 @@ export function useEditorBuffers({
     const patchCode =
         findBuffer(buffers, activeBufferId)?.content ?? defaultPatch;
 
-    const preGuestStateRef = useRef<BufferState | null>(null);
+    const preGuestStateRef = useRef<Omit<BufferState, 'moves'> | null>(null);
 
     useEffect(() => {
         // Never persist ephemeral Guest session tabs (files or shared untitled buffers) to localStorage.
@@ -160,27 +160,10 @@ export function useEditorBuffers({
         forgetUntitledHistory(bufferId);
     };
 
-    const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
-        const prefix = `${oldPath}/`;
-        for (const buf of buffers) {
-            if (buf.kind === 'untitled' && buf.id === oldPath) {
-                viewStates.move(oldPath, newPath);
-                continue;
-            }
-            if (buf.kind !== 'file') {
-                continue;
-            }
-            if (buf.filePath === oldPath) {
-                viewStates.move(oldPath, newPath);
-            } else if (buf.filePath.startsWith(prefix)) {
-                viewStates.move(
-                    buf.filePath,
-                    `${newPath}${buf.filePath.slice(oldPath.length)}`,
-                );
-            }
-        }
-        dispatch({ newPath, oldPath, type: 'remotePathRenamed' });
-    };
+    // The session has already replaced the shared text of a buffer something
+    // moves onto, so there are no edits of its own left to keep.
+    const applyRemotePathRenamed = (oldPath: string, newPath: string) =>
+        files.applyPathRenamed(oldPath, newPath, false);
 
     const adoptBufferId = (filePath: string, id: string) =>
         dispatch({ filePath, id, type: 'adoptId' });
@@ -202,6 +185,7 @@ export function useEditorBuffers({
         enterGuestSession,
         leaveGuestSession,
         markRemoteFileSaved,
+        moves,
         openRemoteFile,
         openRemoteUntitled,
         patchCode,

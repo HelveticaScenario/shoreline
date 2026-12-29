@@ -7,8 +7,8 @@ import {
     updateFileBuffer,
     withOpenedBuffer,
     withoutPreview,
-    withUntitledSavedAs,
 } from './bufferList';
+import { withPathRenamed, withUntitledSaved } from './bufferRename';
 import {
     getBufferId,
     withBufferContent,
@@ -23,6 +23,16 @@ import {
 export interface BufferState {
     buffers: EditorBuffer[];
     activeBufferId: string | undefined;
+    /** Every change of an open buffer's `getBufferId`, oldest first. The list
+     *  starts over when `replaceState` swaps the buffers for others. */
+    moves: readonly BufferMove[];
+}
+
+/** An open buffer whose `getBufferId` went from `from` to `to`, because its
+ *  file moved or it was saved to one. */
+export interface BufferMove {
+    from: string;
+    to: string;
 }
 
 export type BufferAction =
@@ -44,7 +54,7 @@ export type BufferAction =
           activate: boolean;
       }
     /** Replace the entire open buffer list and active buffer (e.g. Guest enter/leave session). */
-    | { type: 'replaceState'; state: BufferState }
+    | { type: 'replaceState'; state: Omit<BufferState, 'moves'> }
     /** Show the buffer open on a path; `keep` ends its preview. */
     | { type: 'showFile'; filePath: string; keep: boolean }
     /** Open and show a new untitled buffer holding `content`. */
@@ -64,8 +74,14 @@ export type BufferAction =
     | { type: 'close'; bufferId: string }
     /** Close the buffer of a file removed from disk. */
     | { type: 'deleteFile'; filePath: string }
-    /** Carry the buffer of a file moved on disk to its new path. */
-    | { type: 'renameFile'; oldPath: string; newPath: string }
+    /** Carry open buffers along when a file or folder is renamed or moved;
+     *  see `withPathRenamed`. */
+    | {
+          type: 'pathRenamed';
+          oldPath: string;
+          newPath: string;
+          keepReplaced: boolean;
+      }
     /** An untitled buffer was written to `filePath` as `savedContent`. */
     | {
           type: 'saveUntitledAs';
@@ -73,8 +89,14 @@ export type BufferAction =
           filePath: string;
           savedContent: string;
       }
-    /** A file buffer's `savedContent` reached disk. */
-    | { type: 'fileSaved'; filePath: string; savedContent: string }
+    /** A file buffer's `savedContent` reached disk. `sourceId`, its stable id,
+     *  finds it when its file moved during the save. */
+    | {
+          type: 'fileSaved';
+          filePath: string;
+          savedContent: string;
+          sourceId?: string;
+      }
     /** A file changed on disk outside the editor. */
     | { type: 'diskChanged'; filePath: string; content: string }
     /**
@@ -92,14 +114,13 @@ export type BufferAction =
     | { type: 'revertToDisk'; bufferId: string; diskContent: string }
     /** Close every file buffer with unsaved changes, dropping the changes. */
     | { type: 'discardUnsavedFiles' }
-    /** Carry open buffers along when a remote peer renames a file or folder. */
-    | { type: 'remotePathRenamed'; oldPath: string; newPath: string }
     /** Close open buffers when a remote peer deletes a file or folder. */
     | { type: 'remotePathDeleted'; filePath: string };
 
 export const initialBufferState = (buffers: EditorBuffer[]): BufferState => ({
     activeBufferId: buffers.length > 0 ? getBufferId(buffers[0]) : undefined,
     buffers,
+    moves: [],
 });
 
 /**
@@ -122,13 +143,13 @@ const withoutBuffers = (
         return { ...state, buffers };
     }
     if (buffers.length === 0) {
-        return { activeBufferId: undefined, buffers };
+        return { ...state, activeBufferId: undefined, buffers };
     }
     const keptBefore = state.buffers
         .slice(0, activeIndex)
         .filter((b) => !isRemoved(b)).length;
     const next = buffers[Math.min(keptBefore, buffers.length - 1)];
-    return { activeBufferId: getBufferId(next), buffers };
+    return { ...state, activeBufferId: getBufferId(next), buffers };
 };
 
 const showFile = (
@@ -140,6 +161,7 @@ const showFile = (
         return state;
     }
     return {
+        ...state,
         activeBufferId: filePath,
         buffers: keep
             ? updateFileBuffer(state.buffers, filePath, withoutPreview)
@@ -159,6 +181,7 @@ export const bufferReducer = (
                 return showFile(state, filePath, action.keep);
             }
             return {
+                ...state,
                 activeBufferId: filePath,
                 buffers: withOpenedBuffer(buffers, action.buffer),
             };
@@ -177,6 +200,7 @@ export const bufferReducer = (
                 savedContent: action.savedContent,
             };
             return {
+                ...state,
                 activeBufferId:
                     action.activate || !activeBufferId
                         ? filePath
@@ -191,6 +215,7 @@ export const bufferReducer = (
                     : state;
             }
             return {
+                ...state,
                 activeBufferId:
                     action.activate || !activeBufferId
                         ? action.id
@@ -207,12 +232,13 @@ export const bufferReducer = (
             };
         }
         case 'replaceState':
-            return action.state;
+            return { ...action.state, moves: [] };
         case 'showFile':
             return showFile(state, action.filePath, action.keep);
         case 'createUntitled': {
             const id = nextUntitledId(buffers);
             return {
+                ...state,
                 activeBufferId: id,
                 buffers: [
                     ...buffers,
@@ -269,43 +295,39 @@ export const bufferReducer = (
                 state,
                 (b) => b.kind === 'file' && b.filePath === action.filePath,
             );
-        case 'renameFile':
-            if (!findFileBuffer(buffers, action.oldPath)) {
-                return state;
-            }
-            return {
-                activeBufferId:
-                    activeBufferId === action.oldPath
-                        ? action.newPath
-                        : activeBufferId,
-                buffers: updateFileBuffer(buffers, action.oldPath, (b) => ({
-                    ...b,
-                    filePath: action.newPath,
-                })),
-            };
+        case 'pathRenamed':
+            return withPathRenamed(
+                state,
+                action.oldPath,
+                action.newPath,
+                action.keepReplaced,
+            );
         case 'saveUntitledAs':
-            if (!findBuffer(buffers, action.untitledId)) {
-                return state;
-            }
-            return {
-                activeBufferId:
-                    activeBufferId === action.untitledId
-                        ? action.filePath
-                        : activeBufferId,
-                buffers: withUntitledSavedAs(
-                    buffers,
-                    action.untitledId,
-                    action.filePath,
-                    action.savedContent,
-                ),
-            };
-        case 'fileSaved':
+            return findBuffer(buffers, action.untitledId)
+                ? withUntitledSaved(
+                      state,
+                      action.untitledId,
+                      action.filePath,
+                      action.savedContent,
+                  )
+                : state;
+        case 'fileSaved': {
+            // Two files saved from session tabs of the same number share an
+            // id, which then says nothing about which was saved.
+            const [saved, ...others] = buffers.filter(
+                (b) => b.id === action.sourceId,
+            );
+            const filePath =
+                saved?.kind === 'file' && others.length === 0
+                    ? saved.filePath
+                    : action.filePath;
             return {
                 ...state,
-                buffers: updateFileBuffer(buffers, action.filePath, (b) =>
+                buffers: updateFileBuffer(buffers, filePath, (b) =>
                     withSavedContent(b, action.savedContent),
                 ),
             };
+        }
         case 'diskChanged':
             return {
                 ...state,
@@ -343,51 +365,6 @@ export const bufferReducer = (
             };
         case 'discardUnsavedFiles':
             return withoutBuffers(state, (b) => b.kind === 'file' && b.dirty);
-        case 'remotePathRenamed': {
-            const untitledSource = findBuffer(buffers, action.oldPath);
-            if (untitledSource && untitledSource.kind === 'untitled') {
-                return {
-                    activeBufferId:
-                        activeBufferId === action.oldPath
-                            ? action.newPath
-                            : activeBufferId,
-                    buffers: withUntitledSavedAs(
-                        buffers,
-                        action.oldPath,
-                        action.newPath,
-                        untitledSource.content,
-                    ),
-                };
-            }
-            const prefix = `${action.oldPath}/`;
-            const remap = (p: string): string =>
-                p === action.oldPath
-                    ? action.newPath
-                    : p.startsWith(prefix)
-                      ? `${action.newPath}${p.slice(action.oldPath.length)}`
-                      : p;
-            let changed = false;
-            const nextBuffers = buffers.map((b) => {
-                if (b.kind !== 'file') {
-                    return b;
-                }
-                const nextPath = remap(b.filePath);
-                if (nextPath === b.filePath) {
-                    return b;
-                }
-                changed = true;
-                return { ...b, filePath: nextPath };
-            });
-            if (!changed) {
-                return state;
-            }
-            return {
-                activeBufferId: activeBufferId
-                    ? remap(activeBufferId)
-                    : activeBufferId,
-                buffers: nextBuffers,
-            };
-        }
         case 'remotePathDeleted': {
             const prefix = `${action.filePath}/`;
             return withoutBuffers(

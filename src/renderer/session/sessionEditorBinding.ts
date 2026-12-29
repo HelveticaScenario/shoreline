@@ -25,6 +25,7 @@ export function modelUriToBufferId(
  * session-relative path or a buffer id and resolves it here.
  */
 export interface SessionEditorBinding {
+    rename(oldBufferId: string, newBufferId: string): void;
     resyncModel(bufferId: string): void;
     syncLocalPreviewToYjs(bufferId: string): boolean;
     applyCodePreviewEdits(
@@ -50,6 +51,14 @@ export function setSessionEditorBinding(
 
 function bufferIdOf(pathOrBufferId: string): string {
     return fromSessionBufferPath(pathOrBufferId) ?? pathOrBufferId;
+}
+
+/** Keep the doc and undo history of a buffer whose id changed. */
+export function renameSessionDoc(
+    oldBufferId: string,
+    newBufferId: string,
+): void {
+    editorBinding?.rename(oldBufferId, newBufferId);
 }
 
 /** Reconcile a local Monaco model back to its authoritative `Y.Doc` text. */

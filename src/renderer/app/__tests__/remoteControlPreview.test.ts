@@ -32,6 +32,7 @@ function dragged(playing: string, live: string): string | null {
         },
         encodeRelPos: () => undefined,
         getModelText: () => text,
+        rename: () => {},
         resolveRelPos: () => live.indexOf('$eq'),
         resyncModel: () => {},
         syncLocalPreviewToYjs: () => false,

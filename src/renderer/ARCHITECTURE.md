@@ -52,8 +52,28 @@ main, and return a function that stops listening.
 
 A **buffer** is an open file or an untitled patch. `app/bufferState.ts` is the
 reducer that owns the list, and `app/hooks/useEditorBuffers.ts` joins it to
-opening, saving and renaming. A buffer has two names: its path, which a save or
-rename can change, and a stable `id`, which ties it to the patch run from it.
+opening, saving, renaming and moving. A buffer has two names: its path, which a
+save, a rename or a move can change, and a stable `id`, which ties it to the patch
+run from it.
+
+A rename or a move changes the path of every buffer in the entry
+(`app/bufferRename.ts`), and what is keyed by path follows through
+`app/remapPath.ts`: view states, the playing patch and its controls. A Monaco
+model cannot change its path, so the buffer gets a new model that takes over the
+undo history, the anchors and the history restores
+(`components/patchEditor/useMovedModels.ts`). It follows the moves the buffer state
+records, not the ids: in a session a new untitled buffer can have the id of a file
+saved from an earlier one. In a session the host's rename
+message moves the buffers, for the peer that asked as well.
+
+The explorer's workspace tree (`components/fileExplorer/WorkspaceTree.tsx`) is a
+`react-arborist` tree of the listing main sends. Dropping an entry on a folder
+asks main to move it (`src/main/moveEntry.ts`), which never replaces a file and keeps
+relative links pointing where they did. A save asked for during a move is written
+where the file ends up, and moves that touch the same folders run one after the
+other (`src/main/pathMoves.ts`). The
+tree rebuilds every row when a prop changes, so its handlers reach the rows
+through a ref.
 
 Unsaved buffers are kept in local storage, so they survive a restart. When a file
 changes on disk, a buffer without edits takes the new text. One with edits keeps
