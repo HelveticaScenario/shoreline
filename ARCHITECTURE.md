@@ -19,20 +19,24 @@ hold everywhere. Each area has a page of its own, beside its code:
   clock, devices and recording.
 - [Modules](crates/modular_runtime/ARCHITECTURE.md): what a module is, and how
   signals flow between them.
-- [The interface](src/renderer/ARCHITECTURE.md): the editor, the mixer and the
+- [The interface](src/renderer/ARCHITECTURE.md): the editor, the mixers and the
   panels.
 - [The language server](src/lsp/ARCHITECTURE.md): errors, completions, refactors
   and compiling.
 - [Video](src/renderer/video/ARCHITECTURE.md): from a patch to a picture in time
   with the sound.
 - [Sessions](src/main/session/ARCHITECTURE.md): playing one patch together.
+- [Whose edit is whose](src/main/session/changes/ARCHITECTURE.md): why one
+  performer's code never affects another's update, and the proof of it.
+- [History](src/main/history/ARCHITECTURE.md): what each patch played,
+  and going back to it.
 
 ## Processes and threads
 
 ```mermaid
 flowchart LR
     subgraph renderer["Renderer (React, Monaco, WebGPU)"]
-        ui["Editor, mixer, panels, scopes, video"]
+        ui["Editor, mixers, panels, scopes, video"]
     end
     subgraph main["Main process (Node)"]
         app["Files, patch runs, sessions"]
@@ -100,22 +104,26 @@ moved the slider takes the move on when it lands
 
 ### …you mute or solo a track
 
-The mixer sends the click, and the engine decides which tracks are then heard
-(`crates/modular/src/mixer_gates.rs`). The renderer shows the engine's answer
-and writes the click into the track's label.
+The track's mixer sends the click, and the engine decides which tracks are then heard,
+and which video tracks show (`crates/modular/src/mixer_gates.rs`). The renderer
+shows the engine's answer and writes the click into the track's label. The faders
+and blends of the video mixer take the same way, and are written as options of the
+track (`crates/modular/src/video_mixer_edits.rs`).
 
 ### …a scope or a meter moves
 
 The audio thread writes samples and levels into buffers made for them in
 advance. The renderer asks main for them every frame and draws them over the
-editor and in the mixer.
+editor and in the audio mixer.
 
 ### …a patch draws video
 
-The run also gives a shader (`src/shared/video/videoGraph.ts`), which the
-renderer draws with WebGPU (`src/renderer/video/VideoRenderer.ts`). It keeps
-drawing the old one until the engine reports the update applied
-(`src/main/videoBridge.ts`), so picture and sound change together.
+The run also gives a shader for each video track (`src/shared/video/videoGraph.ts`).
+The renderer draws the tracks with WebGPU, places and blends them as their
+options say, and lays them over one another
+(`src/renderer/video/VideoRenderer.ts`). It keeps drawing the old picture until
+the engine reports the update applied (`src/main/videoBridge.ts`), so picture and
+sound change together.
 
 ### …someone joins your session
 
@@ -133,8 +141,9 @@ cross the network, never audio. See
 | `src/main/`         | Main process: windows, files, runs, devices                                     |
 | `src/main/dsl/`     | What patch code calls: `$saw`, `.lpf()`, patterns, the graph they build         |
 | `src/main/session/` | Multiplayer sessions                                                            |
+| `src/main/history/` | What each patch played                                                          |
 | `src/preload/`      | The bridge between renderer and main                                            |
-| `src/renderer/`     | The interface: editor, mixer, panels, docs, video                               |
+| `src/renderer/`     | The interface: editor, mixers, panels, docs, video                              |
 | `src/shared/`       | Types and pure functions more than one process uses                             |
 | `crates/`           | The engine and its modules                                                      |
 | `e2e/`              | Tests that drive the real app                                                   |
@@ -163,7 +172,9 @@ in the editor are all generated from that one definition
 - **An update lands whole or not at all.**
 - **One place knows the syntax.** New syntax goes in `src/lang/`.
 - **The code is the truth.** Panels, faders and sliders edit the patch's text;
-  nothing about a patch is saved anywhere else.
+  nothing it plays from is saved anywhere else.
+- **History watches, and never decides.** Playing and saving do not wait for it
+  or read it.
 
 `AGENTS.md` has the working rules: commands, module lifecycle, conventions and
 releases.

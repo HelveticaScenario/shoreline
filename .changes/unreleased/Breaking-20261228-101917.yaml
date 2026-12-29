@@ -1,0 +1,12 @@
+kind: Breaking
+body: |-
+    `$scopeXY` is gone, and only `$v.scopeXY` remains. It gives a picture that you label to show, as any other:
+
+    ```js
+    // before
+    $scopeXY($stereo($sine('c3'), $sine('g3')))
+
+    // after
+    beam: $v.scopeXY($stereo($sine('c3'), $sine('g3')))
+    ```
+time: 2026-12-28T10:19:17.038038-05:00

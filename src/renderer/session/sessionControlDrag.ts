@@ -24,7 +24,6 @@ export function finishSessionControlDrag({
     bufferPath,
     intent,
     liveEnd,
-    onApplied,
     onRejected,
     previewed,
 }: {
@@ -32,8 +31,6 @@ export function finishSessionControlDrag({
     intent: SemanticControlIntent;
     /** The drag's final live event, telling peers it ended. */
     liveEnd?: SessionControlApplyEvent;
-    /** Called when the Host applies `intent`. */
-    onApplied?: (result: ControlCommitResult) => void;
     /** Called when the Host rejects `intent` for a reason other than `no-change`. */
     onRejected?: (result: ControlCommitResult) => void;
     /** Whether the model may hold a preview of this drag. */
@@ -47,9 +44,7 @@ export function finishSessionControlDrag({
         return;
     }
     void commitSessionControl(intent).then((res) => {
-        if (res.applied) {
-            onApplied?.(res);
-        } else if (res.reason !== 'no-change') {
+        if (!res.applied && res.reason !== 'no-change') {
             if (previewed) {
                 resyncSessionModel(bufferPath);
             }

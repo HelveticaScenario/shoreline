@@ -7,6 +7,8 @@ import {
     registerCommand,
     unregisterCommand,
 } from '../../keybindings/commands';
+import { queryClient } from '../../queries/client';
+import { changeConfig, configQuery } from '../../queries/config';
 import { performanceOutput } from '../../video/PerformanceOutput';
 
 export interface AppCommandHandlers {
@@ -15,6 +17,7 @@ export interface AppCommandHandlers {
     newFile: () => void;
     closeActiveBuffer: () => void;
     save: () => void;
+    star: () => void;
     openWorkspace: () => void;
     openKeybindings: () => void;
     showCommandPalette: () => void;
@@ -28,8 +31,8 @@ const patchMenu = (order: number) => ({
 });
 
 const togglePerformanceCode = () => {
-    void electronAPI.config.read().then((config) =>
-        electronAPI.config.write({
+    void queryClient.ensureQueryData(configQuery).then((config) =>
+        changeConfig({
             performanceCodeVisible: !(config.performanceCodeVisible ?? true),
         }),
     );
@@ -46,6 +49,7 @@ const MENU_COMMANDS = [
     [electronAPI.onMenuOpenWorkspace, 'shoreline.openWorkspace'],
     [electronAPI.onMenuCloseBuffer, 'shoreline.closeBuffer'],
     [electronAPI.onMenuToggleMixer, 'shoreline.toggleMixer'],
+    [electronAPI.onMenuToggleVideoMixer, 'shoreline.toggleVideoMixer'],
     [
         electronAPI.onMenuTogglePerformanceWindow,
         'shoreline.togglePerformanceWindow',
@@ -112,6 +116,11 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
                 'shoreline.save',
                 () => run('save'),
                 { category: 'File', label: 'Save' },
+            ],
+            [
+                'shoreline.star',
+                () => run('star'),
+                { category: 'Patch', label: 'Star Last Update' },
             ],
             [
                 'shoreline.openWorkspace',

@@ -1802,7 +1802,22 @@ impl AudioState {
     pub(crate) fn request_stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.send_command(GraphCommand::Stop);
-        self.patch_edits.lock().patches.clear();
+        self.end_patches(&mut self.patch_edits.lock());
+    }
+
+    /// Let no edit reach the patches sent so far, and keep the mixer of the
+    /// one that played.
+    fn end_patches(&self, state: &mut PatchEditState) {
+        let has_playing = self.prune_patches(state);
+        state.stop(has_playing);
+    }
+
+    /// Take over the mixer the interface still shows from `replaced`, the state
+    /// of the engine that this one's replaces and whose patch ends with it.
+    pub(crate) fn take_stopped_mixer(&self, replaced: &AudioState) {
+        let mut old = replaced.patch_edits.lock();
+        replaced.end_patches(&mut old);
+        self.patch_edits.lock().stopped = old.stopped.take();
     }
 
     /// Request transport start. Does NOT flip the atomic — the audio thread's

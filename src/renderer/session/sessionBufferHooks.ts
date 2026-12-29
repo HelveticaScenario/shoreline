@@ -1,6 +1,6 @@
-/** Always-on buffer CRDT hooks: state export for Host seeding, and `EditGesture` previews and undo grouping. */
+/** Always-on buffer CRDT hooks: state export for Host seeding, `EditGesture` previews and undo grouping, and undo in a buffer the editor does not show. */
 
-import type { TextEdit } from './yjsPreviewRegions';
+import type { SourceEdit } from '@shoreline/lang';
 
 type BufferStateEncoder = (
     bufferId: string,
@@ -31,11 +31,12 @@ interface BufferGestureHook {
     preview(
         uri: BufferUri,
         isContinuation: boolean,
-        edits: readonly TextEdit[],
+        edits: readonly SourceEdit[],
         write: () => void,
     ): void;
     land(uri: BufferUri): void;
-    runInGesture(uri: BufferUri, isContinuation: boolean, fn: () => void): void;
+    formatInGesture(uri: BufferUri, fn: () => void): void;
+    runHistory(bufferId: string, command: 'undo' | 'redo'): void;
     stopUndoCapturing(uri: BufferUri): void;
 }
 
@@ -52,7 +53,7 @@ export function setBufferGestureHook(hook: BufferGestureHook | null): void {
 export function previewBufferGesture(
     uri: BufferUri,
     isContinuation: boolean,
-    edits: readonly TextEdit[],
+    edits: readonly SourceEdit[],
     write: () => void,
 ): void {
     if (bufferGestureHook) {
@@ -67,16 +68,24 @@ export function landBufferGesture(uri: BufferUri): void {
     bufferGestureHook?.land(uri);
 }
 
-export function runBufferGestureEdit(
-    uri: BufferUri,
-    isContinuation: boolean,
-    fn: () => void,
-): void {
+/** Run `fn`, which formats what the last gesture wrote, in its undo step. */
+export function formatInBufferGesture(uri: BufferUri, fn: () => void): void {
     if (bufferGestureHook) {
-        bufferGestureHook.runInGesture(uri, isContinuation, fn);
+        bufferGestureHook.formatInGesture(uri, fn);
     } else {
         fn();
     }
+}
+
+/**
+ * Undo or redo the local user's last edit in the buffer, shown or not. Does
+ * nothing for a closed buffer.
+ */
+export function runBufferHistory(
+    bufferId: string,
+    command: 'undo' | 'redo',
+): void {
+    bufferGestureHook?.runHistory(bufferId, command);
 }
 
 export function stopBufferUndoCapturing(uri: BufferUri): void {

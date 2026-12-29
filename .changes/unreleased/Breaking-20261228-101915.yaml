@@ -1,0 +1,12 @@
+kind: Breaking
+body: |-
+    A label shows a picture, so `.out()` on a picture and `$v.out` are gone. Put a name and a colon in front of the picture:
+
+    ```js
+    // before
+    $v.osc(10).hsv().out()
+
+    // after
+    back: $v.osc(10).hsv()
+    ```
+time: 2026-12-28T10:19:15.929399-05:00

@@ -24,7 +24,7 @@ test('chain modules and .wet type on outputs, collections and named outputs', as
                 `out: $saw('c3').delay(0.25, { feedback: 2 }).wet(2)`,
                 `out: $saw($spread(0, 5, 3)).setLanes(2, { mode: 'average' })`,
                 `out: $saw('c3').addHz(2).mulHz(1.5)`,
-                `$v.osc(8).hsv().kaleid(5).wet(0.5).out()`,
+                `pic: $v.osc(8).hsv().kaleid(5).wet(0.5)`,
             ),
         ),
     ).toEqual([]);
@@ -69,6 +69,24 @@ test('a scale pattern keeps .trans through every pattern method', async () => {
         ),
     ).toEqual([]);
     expect(await errorsIn(`$.s('0', 'c(maj)')`)).toHaveLength(1);
+});
+
+test('pattern methods take patterns', async () => {
+    expect(
+        await errorsIn(
+            patch(
+                `const n = $('1 2').fast(2)`,
+                `const drums = $('bd sd').kit()`,
+                `out: $('c4').fast(n).slow(n).beat(n, n).glide(n)`,
+                `out: $('c4').struct(n).struct(drums).trans(n).trans.mix(n)`,
+                `out: $('c4').shift(n).shift(-1).shift.squeeze('0 1').fast(2).saw()`,
+                `out: $tr909.snare(drums.struct(n).fast(n).slow(n).beat(n, n).k.sd)`,
+            ),
+        ),
+    ).toEqual([]);
+    expect(await errorsIn(`$('c4').struct($sine('c4'))`)).toHaveLength(1);
+    expect(await errorsIn(`$('c4').fast($('bd').kit())`)).toHaveLength(1);
+    expect(await errorsIn(`$('c4').shift($sine('1hz'))`)).toHaveLength(1);
 });
 
 test('a plain pattern takes .trans and still plays', async () => {
@@ -149,6 +167,18 @@ test('a kit types its lanes by symbol', async () => {
                 `out: $tr909.snare(drums.fast(2).struct('x x').k.sd)`,
                 `out: $tr909.kick($cycle(drums).k.bd)`,
                 `out: $tr909.kick(drums.ribbon(0, 2).k.ch)`,
+                `out: $tr909.snare(drums.k.sd.fast(2).struct(drums.k.bd))`,
+                `out: $('c2').struct(drums.k.bd).saw().amp($perc(drums.k.bd))`,
+                `out: $tr909.kick($cycle(drums.k.bd))`,
+                `out: $arrange([1, drums.k.bd], [1, drums.k.bd.fast(2)])`,
+                `const hits = [drums.k.bd]`,
+                `hits.push(drums.k.sd, drums.k.ch.fast(2))`,
+                `let hit = drums.k.bd`,
+                `hit = drums.k.sd`,
+                `hit = hit.struct('x x')`,
+                `const tap = (h = drums.k.bd) => $perc(h)`,
+                `out: tap(drums.k.sd)`,
+                `out: $c(drums.k.bd, drums.k.sd.range(0, 1, 0, 5))`,
                 `out: $tr909.kick($('bd').kit().k.ht)`,
                 `out: $tr909.kick($arrange([1, drums], [1, drums.slow(2)]).k.sd)`,
                 `out: $saw(drums[0]).mul(drums)`,
@@ -162,6 +192,11 @@ test('a kit types its lanes by symbol', async () => {
         `$('bd').kit()[0].k`,
         `$('bd').kit().scale('c(maj)')`,
         `$('bd').kit().trans('1')`,
+        `$('bd').kit().shift(1)`,
+        `$('bd').kit().k.bd.scale('c(maj)')`,
+        `$('bd').kit().k.bd.k.sd`,
+        `$('bd').kit().cycle().k.bd.fast(2)`,
+        `$('bd').kit().cycle().k.bd.range(0, 1)`,
         `$('bd').kit().glide(0.1)`,
         `$('bd').kit().kit()`,
     ]) {

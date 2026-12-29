@@ -1,4 +1,4 @@
-/** Docs of the DSL's mixer types: tracks, buses, groups and sends. */
+/** Docs of the DSL's audio mixer types: tracks, buses, groups and sends. */
 import type { CheckedTypeDocumentation } from './typeDocs';
 
 export const MIXER_TYPE_NAMES = [
@@ -31,7 +31,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
             definition: 'class { active; level; panning }',
             description:
                 "A bus track as its label's name reads: what other tracks' `sends` take. It has no audio of its own, since a bus's audio is processed on its own track, in the function given to its `$bus`. " +
-                "It carries the bus's mixer controls.",
+                "It carries the bus's Audio Mixer controls.",
             examples: [
                 "echo: $bus((mix) => mix.delay(0.3))\nlead: $saw('c3').track({ sends: [[echo, 2]] })",
             ],
@@ -82,7 +82,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
         Track: {
             definition: 'class { scope(config?: ScopeConfig): this }',
             description:
-                "A signal, bus or group with how it mixes into the mixer, from `.track()`, which goes only on a track's whole value. Only `.scope()` chains on it.",
+                "A signal, bus or group with how its track plays into the mix, from `.track()`, which goes only on a track's whole value. Only `.scope()` chains on it.",
             examples: ["lead: $saw('c3').track({ pan: -2 })"],
             name: 'Track',
             seeAlso: ['TrackOptions', 'Track labels', 'TrackTap'],
@@ -91,7 +91,7 @@ export const MIXER_TYPE_DOCS: Record<MixerTypeName, CheckedTypeDocumentation> =
             definition: 'class extends Collection { active; level; panning }',
             description:
                 "A track's final signal, as its label's name reads and as `$trackTap()` returns it: the track's audio after its pan, gain and mute or solo, one lane, stereo for a stereo track. " +
-                "It also carries the track's mixer controls.",
+                "It also carries the track's Audio Mixer controls.",
             examples: [
                 "kick: $tr808.kick($`x ~ x ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))",
             ],

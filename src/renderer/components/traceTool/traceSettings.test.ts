@@ -27,6 +27,12 @@ describe('traceSettings', () => {
         expect(limited.simplify).toBe(1.5);
     });
 
+    it('shows the drawing on a labelled scope', () => {
+        expect(tracedSvgSnippet('bird.trace.svg')).toBe(
+            "const pen = $svg('/bird.trace.svg', $ramp('20hz'))\nbeam: $v.scopeXY(pen)",
+        );
+    });
+
     it('escapes quotes and backslashes in generated snippets', () => {
         expect(tracedSvgSnippet("clips/don't\\stop.trace.svg")).toContain(
             "$svg('/clips/don\\'t\\\\stop.trace.svg',",

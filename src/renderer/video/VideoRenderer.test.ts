@@ -1,24 +1,35 @@
 // @vitest-environment jsdom
+import type { VideoMixState } from '@modular/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
     CompiledVideoShader,
+    VideoCvSample,
     VideoPreviewFrame,
     VideoPull,
     VideoRestart,
 } from '../../shared/video/videoGraph';
+import {
+    DEFAULT_LEVELS,
+    stripState,
+} from '../../shared/video/__tests__/stripState';
+import { VIDEO_MAIN_KEY } from '../../shared/video/videoMix';
 
 const gpu = vi.hoisted(() => ({
     builds: [] as {
         resolve: (program: unknown) => void;
-        reject: (error: Error) => void;
     }[],
     previewFrame: null as
-        ((frame: VideoPreviewFrame, drawnBy: number) => void) | null,
-    delivered: [] as number[],
+        ((frame: VideoPreviewFrame, drawnBy: unknown) => void) | null,
+    /** The program that drew each batch of previews read back. */
+    delivered: [] as unknown[],
     /** What the audio inputs forget on the next reset. */
     forgotten: [] as number[],
     /** Each push of samples into the audio inputs, by tap. */
     pushed: [] as number[][],
+    /** The layers each frame laid over one another. */
+    stacks: [] as number[][],
+    /** The layers drawn into the cells of the strips, by each frame that drew them. */
+    cells: [] as number[][],
     /** Audio input and scope trail clears. */
     clears: 0,
     trailClears: 0,
@@ -28,11 +39,11 @@ const gpu = vi.hoisted(() => ({
     sourceTimes: new Map<number, number>(),
 }));
 
-vi.mock('./ShaderProgram', () => ({
-    ShaderProgram: {
+vi.mock('./VideoProgram', () => ({
+    VideoProgram: {
         build: () =>
-            new Promise((resolve, reject) => {
-                gpu.builds.push({ reject, resolve });
+            new Promise((resolve) => {
+                gpu.builds.push({ resolve });
             }),
     },
 }));
@@ -63,15 +74,49 @@ vi.mock('./ScopeBeams', () => ({
         destroy() {}
     },
 }));
-vi.mock('./FeedbackBuffers', () => ({
-    FeedbackBuffers: class {
-        currentParity = 0;
+vi.mock('./FrameStore', () => ({
+    FrameStore: class {
+        parity = 0;
+        sync() {}
         resize() {}
-        writeView() {
-            return {};
-        }
         flip() {}
         destroy() {}
+    },
+}));
+vi.mock('./LayerTextures', () => ({
+    LayerTextures: class {
+        view: object | null = null;
+        resize(_size: unknown, count: number) {
+            this.view = count > 0 ? {} : null;
+        }
+        layer() {
+            return {};
+        }
+        destroy() {}
+    },
+}));
+vi.mock('./Compositor', () => ({
+    Compositor: class {
+        setMix(looks: { shown: number }[]) {
+            gpu.stacks.push(
+                looks.flatMap(({ shown }, index) => (shown > 0 ? [index] : [])),
+            );
+        }
+        show() {}
+        fill(
+            _encoder: unknown,
+            _view: unknown,
+            _layers: unknown,
+            cells: { layer: number }[],
+        ) {
+            gpu.cells.push(cells.map(({ layer }) => layer));
+        }
+        destroy() {}
+    },
+}));
+vi.mock('./PipelineCache', () => ({
+    PipelineCache: class {
+        keep() {}
     },
 }));
 vi.mock('./AudioInputs', () => ({
@@ -95,17 +140,18 @@ vi.mock('./AudioInputs', () => ({
     },
 }));
 vi.mock('./PreviewCapture', () => ({
+    previewSize: () => ({ height: 1, width: 1 }),
     PreviewCapture: class {
         constructor(
             _device: unknown,
-            onFrame: (frame: VideoPreviewFrame, drawnBy: number) => void,
+            onFrame: (frame: VideoPreviewFrame, drawnBy: unknown) => void,
         ) {
             gpu.previewFrame = onFrame;
         }
         draw() {
             return [0];
         }
-        deliver(indices: number[], drawnBy: number) {
+        deliver(indices: number[], drawnBy: unknown) {
             if (indices.length > 0) gpu.delivered.push(drawnBy);
         }
         resize() {}
@@ -114,27 +160,53 @@ vi.mock('./PreviewCapture', () => ({
 }));
 
 const { VideoRenderer } = await import('./VideoRenderer');
+const { mixerFrames } = await import('./mixerFrames');
+const { stripPictures } = await import('./stripPictures');
 
 /** A built shader that records the controls set on it. */
-function fakeProgram(previewCount = 0) {
+function fakeProgram(previews: { cv?: VideoCvSample }[] = []) {
     return {
-        bindGroups: () => ({ main: [{}, {}], preview: [{}, {}] }),
-        bufferCount: 0,
-        cvSamples: new Map(),
+        delays: null,
         destroy: vi.fn(),
+        drawOrder: [0],
+        draws: true,
+        errors: [] as string[],
+        groupsRead: new Map(),
         hasOutput: true,
         histories: [],
-        pipeline: {},
+        main: null,
+        mainSignal: undefined,
+        mixRead: false,
+        keptFrames: [],
+        namesKept: new Set<string>(),
+        namesRead: new Map(),
+        ownKept: new Set<string>(),
+        picturesRead: new Set<number>(),
+        picturesUsed: new Set([0]),
+        pipelines: [],
         playheads: [] as { id: string; source: number }[],
-        previewCount,
+        previews,
         sampledSourceCount: 0,
-        setControl: vi.fn(),
-        sources: [],
         scopes: [],
+        setControl: vi.fn(),
+        slotValues: new Float32Array(8),
+        sources: [],
         tapSlots: [],
         tapStamps: undefined as number[] | undefined,
-        uniformBuffer: {},
-        uniforms: new Float32Array(8),
+        tracks: [
+            {
+                key: 'pic',
+                pass: {
+                    delays: [] as string[],
+                    draw: vi.fn(),
+                    groupMixes: [] as number[],
+                    reads: [] as string[],
+                },
+                picture: 0,
+                signals: {},
+            },
+        ],
+        writeUniforms: vi.fn(),
     };
 }
 
@@ -142,17 +214,11 @@ function fakeDevice() {
     const listeners = new Map<string, (event: unknown) => void>();
     let lose: (info: { message: string; reason: string }) => void = () =>
         undefined;
-    const pass = {
-        draw() {},
-        end() {},
-        setBindGroup() {},
-        setPipeline() {},
-    };
     const device = {
         addEventListener: (type: string, listener: (event: unknown) => void) =>
             listeners.set(type, listener),
         createCommandEncoder: vi.fn(() => ({
-            beginRenderPass: () => pass,
+            beginRenderPass: () => ({ end() {} }),
             finish: () => ({}),
         })),
         createSampler: () => ({}),
@@ -170,7 +236,12 @@ function fakeDevice() {
     };
 }
 
-const shader = { hasOutput: true } as CompiledVideoShader;
+const shader = {} as CompiledVideoShader;
+/** Update `updateId`'s mix, with its track `pic` muted or not. */
+const mixOf = (updateId: number, muted = false): VideoMixState => ({
+    strips: [stripState('pic', { readable: !muted, shown: !muted })],
+    updateId,
+});
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('VideoRenderer', () => {
@@ -184,6 +255,8 @@ describe('VideoRenderer', () => {
         gpu.delivered = [];
         gpu.forgotten = [];
         gpu.pushed = [];
+        gpu.stacks = [];
+        gpu.cells = [];
         gpu.clears = 0;
         gpu.trailClears = 0;
         gpu.sourceEvents = [];
@@ -195,6 +268,7 @@ describe('VideoRenderer', () => {
             nextFrame = callback;
             return 1;
         });
+        vi.stubGlobal('GPUOutOfMemoryError', class extends Error {});
         vi.stubGlobal('cancelAnimationFrame', () => {
             nextFrame = null;
         });
@@ -239,25 +313,29 @@ describe('VideoRenderer', () => {
         renderer: Awaited<ReturnType<typeof makeRenderer>>,
         program: ReturnType<typeof fakeProgram>,
         updateId: number,
+        mix = mixOf(updateId),
     ) {
-        const built = renderer.setShader({ shader, updateId });
+        const built = renderer.setShader({ mix, shader, updateId });
         gpu.builds.at(-1)?.resolve(program);
         await built;
         engine.applied = updateId;
         await frame();
     }
 
-    it('resolves a build that a newer update superseded quietly, even when it fails', async () => {
+    it('returns no errors for a build that a newer update superseded', async () => {
         const renderer = await makeRenderer();
-        const stale = renderer.setShader({ shader, updateId: 1 });
-        const current = renderer.setShader({ shader, updateId: 2 });
-        gpu.builds[0].reject(new Error('stale error'));
+        const stale = renderer.setShader({ mix: null, shader, updateId: 1 });
+        const current = renderer.setShader({ mix: null, shader, updateId: 2 });
+        gpu.builds[0].resolve({
+            ...fakeProgram(),
+            errors: ['the picture: stale error'],
+        });
         gpu.builds[1].resolve(fakeProgram());
-        await expect(stale).resolves.toBe(false);
-        await expect(current).resolves.toBe(true);
+        await expect(stale).resolves.toEqual({ current: false, errors: [] });
+        await expect(current).resolves.toEqual({ current: true, errors: [] });
     });
 
-    it('keeps the live shader until a failed update applies, then clears the picture', async () => {
+    it('keeps the live shader until an update without a valid picture applies, then clears it', async () => {
         const renderer = await makeRenderer();
         const live = vi.fn();
         renderer.setLiveSink(live);
@@ -265,9 +343,18 @@ describe('VideoRenderer', () => {
         await goLive(renderer, first, 1);
         expect(live).toHaveBeenLastCalledWith(true);
 
-        const failed = renderer.setShader({ shader, updateId: 2 });
-        gpu.builds[1].reject(new Error('bad wgsl'));
-        await expect(failed).rejects.toThrow('bad wgsl');
+        const failed = renderer.setShader({ mix: null, shader, updateId: 2 });
+        gpu.builds[1].resolve({
+            ...fakeProgram(),
+            draws: false,
+            errors: ['the picture: bad wgsl'],
+            hasOutput: false,
+            tracks: [],
+        });
+        await expect(failed).resolves.toEqual({
+            current: true,
+            errors: ['the picture: bad wgsl'],
+        });
         await frame();
         expect(first.destroy).not.toHaveBeenCalled();
 
@@ -282,7 +369,7 @@ describe('VideoRenderer', () => {
         const live = fakeProgram();
         await goLive(renderer, live, 1);
         const waiting = fakeProgram();
-        const built = renderer.setShader({ shader, updateId: 2 });
+        const built = renderer.setShader({ mix: null, shader, updateId: 2 });
         gpu.builds[1].resolve(waiting);
         await built;
 
@@ -295,7 +382,7 @@ describe('VideoRenderer', () => {
         const renderer = await makeRenderer();
         await goLive(renderer, fakeProgram(), 1);
         const next = fakeProgram();
-        const built = renderer.setShader({ shader, updateId: 2 });
+        const built = renderer.setShader({ mix: null, shader, updateId: 2 });
         renderer.setControl('knob', 0.5);
         gpu.builds[1].resolve(next);
         await built;
@@ -308,25 +395,25 @@ describe('VideoRenderer', () => {
         const renderer = await makeRenderer();
         const sink = vi.fn();
         renderer.setPreviewSink(sink);
-        await goLive(renderer, fakeProgram(1), 1);
+        await goLive(renderer, fakeProgram([{}]), 1);
         await frame();
         await frame();
         const drawnByFirst = gpu.delivered.at(-1);
         expect(drawnByFirst).toBeDefined();
 
-        await goLive(renderer, fakeProgram(1), 2);
+        await goLive(renderer, fakeProgram([{}]), 2);
         const preview = {
             data: new Uint8Array(4),
             height: 1,
             index: 0,
             width: 1,
         };
-        gpu.previewFrame?.(preview, drawnByFirst!);
+        gpu.previewFrame?.(preview, drawnByFirst);
         expect(sink).not.toHaveBeenCalled();
 
         await frame();
         await frame();
-        gpu.previewFrame?.(preview, gpu.delivered.at(-1)!);
+        gpu.previewFrame?.(preview, gpu.delivered.at(-1));
         expect(sink).toHaveBeenCalledWith(preview);
     });
 
@@ -334,12 +421,13 @@ describe('VideoRenderer', () => {
         const renderer = await makeRenderer();
         const cv = vi.fn();
         renderer.setCvSink(cv);
-        const live = fakeProgram(1);
-        live.cvSamples.set(0, { id: 'cv', size: 0.5, x: 0.5, y: 0.5 });
+        const live = fakeProgram([
+            { cv: { id: 'cv', size: 0.5, x: 0.5, y: 0.5 } },
+        ]);
         await goLive(renderer, live, 1);
         await frame();
         await frame();
-        const drawnBy = gpu.delivered.at(-1)!;
+        const drawnBy = gpu.delivered.at(-1);
         const region = {
             data: new Uint8Array([255, 255, 255, 255]),
             height: 1,
@@ -353,11 +441,59 @@ describe('VideoRenderer', () => {
             1,
         );
 
-        void renderer.setShader({ shader, updateId: 2 });
+        void renderer.setShader({ mix: null, shader, updateId: 2 });
         engine.applied = 2;
         await frame();
         gpu.previewFrame?.(region, drawnBy);
         expect(cv).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends each preview after a $v.toCV to its own site, and the average to its signal', async () => {
+        const renderer = await makeRenderer();
+        const cv = vi.fn();
+        const sink = vi.fn();
+        renderer.setCvSink(cv);
+        renderer.setPreviewSink(sink);
+        const live = fakeProgram([
+            { cv: { id: 'cv', size: 0.5, x: 0.5, y: 0.5 } },
+            {},
+        ]);
+        await goLive(renderer, live, 1);
+        const pixel = (index: number) => ({
+            data: new Uint8Array([255, 255, 255, 255]),
+            height: 1,
+            index,
+            width: 1,
+        });
+        gpu.previewFrame?.(pixel(0), live);
+        gpu.previewFrame?.(pixel(1), live);
+        expect(sink.mock.calls).toEqual([[pixel(1)]]);
+        expect(cv.mock.calls).toEqual([
+            [[{ id: 'cv', kind: 'cv', value: 1 }], 1],
+        ]);
+    });
+
+    it('keeps the picture up when only a preview was rejected', async () => {
+        const renderer = await makeRenderer();
+        const live = vi.fn();
+        renderer.setLiveSink(live);
+        const program = fakeProgram([{}]);
+        program.errors = ['a preview: bad wgsl'];
+        const built = renderer.setShader({
+            mix: mixOf(1),
+            shader,
+            updateId: 1,
+        });
+        gpu.builds[0].resolve(program);
+        await expect(built).resolves.toEqual({
+            current: true,
+            errors: ['a preview: bad wgsl'],
+        });
+        engine.applied = 1;
+        await frame();
+        await frame();
+        expect(live).toHaveBeenLastCalledWith(true);
+        expect(gpu.stacks.at(-1)).toEqual([0]);
     });
 
     describe('video playheads', () => {
@@ -411,7 +547,7 @@ describe('VideoRenderer', () => {
         it('stops publishing while it waits for the shader of an applied update', async () => {
             const { renderer, cv } = await playheads();
             gpu.sourceTimes.set(0, 3);
-            void renderer.setShader({ shader, updateId: 2 });
+            void renderer.setShader({ mix: null, shader, updateId: 2 });
             engine.applied = 2;
             await frame();
             cv.mockClear();
@@ -444,7 +580,9 @@ describe('VideoRenderer', () => {
         const cv = vi.fn();
         renderer.setCvSink(cv);
         const program = fakeProgram();
+        program.draws = false;
         program.hasOutput = false;
+        program.tracks = [];
         program.playheads = [{ id: '__videoPlayhead_0', source: 0 }];
         gpu.sourceTimes.set(0, 1.25);
         await goLive(renderer, program, 1);
@@ -467,7 +605,7 @@ describe('VideoRenderer', () => {
         await frame();
 
         gpu.sourceEvents = [];
-        const built = renderer.setShader({ shader, updateId: 2 });
+        const built = renderer.setShader({ mix: null, shader, updateId: 2 });
         engine.running = true;
         engine.applied = 2;
         await frame();
@@ -475,6 +613,20 @@ describe('VideoRenderer', () => {
 
         gpu.builds.at(-1)?.resolve(fakeProgram());
         await built;
+        expect(gpu.sourceEvents).toEqual(['sync', 'restart']);
+    });
+
+    it('plays video sources again after resuming into an update without video', async () => {
+        const renderer = await makeRenderer();
+        await goLive(renderer, fakeProgram(), 1);
+        engine.running = false;
+        await frame();
+
+        gpu.sourceEvents = [];
+        await renderer.setShader({ mix: null, shader: null, updateId: 2 });
+        engine.running = true;
+        engine.applied = 2;
+        await frame();
         expect(gpu.sourceEvents).toEqual(['sync', 'restart']);
     });
 
@@ -600,5 +752,273 @@ describe('VideoRenderer', () => {
             error: { message: 'validation failed' },
         });
         expect(errors).toHaveBeenCalledWith('validation failed');
+    });
+
+    describe('when the GPU runs out of memory', () => {
+        const runOut = () => {
+            gpuDevice.emit('uncapturederror', {
+                error: new GPUOutOfMemoryError('allocation of 4 GB failed'),
+            });
+            for (const what of ['Texture', 'TextureView', 'CommandBuffer']) {
+                gpuDevice.emit('uncapturederror', {
+                    error: {
+                        message: `[Invalid ${what}] is invalid due to a previous error.`,
+                    },
+                });
+            }
+        };
+
+        it('says so once, without the errors that follow, and stops drawing', async () => {
+            const renderer = await makeRenderer();
+            const errors = vi.fn();
+            const outOfMemory = vi.fn();
+            renderer.setErrorSink(errors);
+            renderer.setOutOfMemorySink(outOfMemory);
+            await goLive(renderer, fakeProgram(), 1);
+            runOut();
+            expect(errors.mock.calls).toEqual([
+                [
+                    expect.stringMatching(
+                        /more graphics memory.*Use fewer video tracks/,
+                    ),
+                ],
+            ]);
+            expect(outOfMemory.mock.calls).toEqual([[false]]);
+            expect(nextFrame).toBeNull();
+        });
+
+        it('tells of a shader that was to replace the one drawn', async () => {
+            const renderer = await makeRenderer();
+            const outOfMemory = vi.fn();
+            renderer.setOutOfMemorySink(outOfMemory);
+            await goLive(renderer, fakeProgram(), 1);
+            void renderer.setShader({ mix: null, shader, updateId: 2 });
+            runOut();
+            expect(outOfMemory.mock.calls).toEqual([[true]]);
+        });
+    });
+
+    describe('the levels the mixer shows', () => {
+        const withOpacity = (updateId: number, opacity: number) => ({
+            mainOpacity: 1,
+            strips: [
+                stripState('pic', { levels: { ...DEFAULT_LEVELS, opacity } }),
+            ],
+            updateId,
+        });
+        /** The opacity of `pic` on each frame drawn while `during` runs. */
+        const opacities = async (during: () => Promise<void>) => {
+            const seen: (number | undefined)[] = [];
+            const stop = mixerFrames.subscribe(({ values }) => {
+                seen.push(values.get('pic')?.opacity);
+            });
+            await during();
+            stop();
+            return seen;
+        };
+
+        it('come with each frame while the engine runs, with those of Main', async () => {
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1, withOpacity(1, 0.5));
+            const listener = vi.fn();
+            const stop = mixerFrames.subscribe(listener);
+            await frame();
+            expect(listener.mock.calls).toEqual([
+                [
+                    {
+                        values: new Map<string, object>([
+                            ['pic', { ...DEFAULT_LEVELS, opacity: 0.5 }],
+                            [VIDEO_MAIN_KEY, { opacity: 1 }],
+                        ]),
+                    },
+                ],
+            ]);
+            engine.running = false;
+            await frame();
+            listener.mockClear();
+            await frame();
+            expect(listener).not.toHaveBeenCalled();
+            stop();
+        });
+
+        it('come once to a mixer opened while the engine is stopped', async () => {
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1, withOpacity(1, 0.5));
+            await frame();
+            engine.running = false;
+            await frame();
+            const seen = await opacities(async () => {
+                await frame();
+                await frame();
+            });
+            expect(seen).toEqual([0.5]);
+        });
+
+        it("take a remote move's own time to get there", async () => {
+            const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1, withOpacity(1, 0));
+            const seen = await opacities(async () => {
+                await frame();
+                renderer.setMix({
+                    mixes: [withOpacity(1, 0.8)],
+                    rampSeconds: 0.08,
+                });
+                for (const at of [1020, 1040, 1060, 1080]) {
+                    clock.mockReturnValue(at);
+                    await frame();
+                }
+            });
+            clock.mockRestore();
+            [0, 0.2, 0.4, 0.6, 0.8].forEach((value, k) =>
+                expect(seen[k]).toBeCloseTo(value),
+            );
+        });
+    });
+
+    describe('muting a video track', () => {
+        /** What the next frame lays over one another. */
+        const nextStack = async () => {
+            gpu.stacks = [];
+            await frame();
+            return gpu.stacks[0];
+        };
+
+        it('hides and shows it from the next frame, building nothing', async () => {
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1);
+            expect(await nextStack()).toEqual([0]);
+            renderer.setMix({ mixes: [mixOf(1, true)] });
+            expect(await nextStack()).toEqual([]);
+            renderer.setMix({ mixes: [mixOf(1)] });
+            expect(await nextStack()).toEqual([0]);
+            expect(gpu.builds).toHaveLength(1);
+        });
+
+        it('leaves the live picture alone when it is muted in the waiting update', async () => {
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1);
+            const built = renderer.setShader({
+                mix: mixOf(2),
+                shader,
+                updateId: 2,
+            });
+            renderer.setMix({ mixes: [mixOf(1), mixOf(2, true)] });
+            gpu.builds[1].resolve(fakeProgram());
+            await built;
+            expect(await nextStack()).toEqual([0]);
+
+            engine.applied = 2;
+            await frame();
+            expect(await nextStack()).toEqual([]);
+        });
+
+        it('keeps the first patch hidden that starts on a bar with it muted', async () => {
+            engine.running = false;
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 0, mixOf(0));
+            const built = renderer.setShader({
+                mix: mixOf(1, true),
+                shader,
+                updateId: 1,
+            });
+            gpu.builds[1].resolve(fakeProgram());
+            await built;
+            engine.running = true;
+            engine.applied = 1;
+            await frame();
+            expect(await nextStack()).toEqual([]);
+        });
+    });
+
+    describe('the pictures of strips', () => {
+        /** The canvas contexts made for them. */
+        let contexts: { canvas: HTMLCanvasElement; unconfigure: () => void }[];
+        let stops: (() => void)[];
+
+        beforeEach(() => {
+            contexts = [];
+            stops = [];
+            vi.spyOn(
+                HTMLCanvasElement.prototype,
+                'getContext',
+            ).mockImplementation(function (this: HTMLCanvasElement) {
+                const context = {
+                    canvas: this,
+                    configure() {},
+                    getCurrentTexture: () => ({ createView: () => ({}) }),
+                    unconfigure: vi.fn(),
+                };
+                contexts.push(context);
+                return context as never;
+            });
+        });
+        afterEach(() => {
+            stops.forEach((stop) => stop());
+            vi.restoreAllMocks();
+        });
+
+        /** Shows the strip of `key`, and returns what receives its pictures. */
+        const show = (key: string) => {
+            const listener = vi.fn();
+            stops.push(stripPictures.subscribe(key, listener));
+            return listener;
+        };
+
+        it('come with every other frame, for a muted track too, while a strip shows', async () => {
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1, mixOf(1, true));
+            for (let k = 0; k < 4; k++) await frame();
+            expect(contexts).toEqual([]);
+            expect(gpu.cells).toEqual([]);
+
+            const listener = show('pic');
+            for (let k = 0; k < 4; k++) await frame();
+            expect(gpu.cells).toEqual([[0], [0]]);
+            const [{ canvas: image, unconfigure }] = contexts;
+            const cell = { height: 126, width: 224, x: 0, y: 0 };
+            expect(listener.mock.calls).toEqual([
+                [image, cell],
+                [image, cell],
+            ]);
+            expect([image.width, image.height]).toEqual([224, 126]);
+
+            stops.pop()!();
+            for (let k = 0; k < 4; k++) await frame();
+            expect(gpu.cells).toHaveLength(2);
+            expect(unconfigure).toHaveBeenCalledOnce();
+        });
+
+        it('come once to a strip that shows while the engine is stopped', async () => {
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1);
+            await frame();
+            engine.running = false;
+            await frame();
+            const drawn = gpu.stacks.length;
+            const listener = show('pic');
+            for (let k = 0; k < 3; k++) await frame();
+            expect(listener).toHaveBeenCalledOnce();
+            expect(gpu.cells).toEqual([[0]]);
+            expect(gpu.stacks).toHaveLength(drawn);
+        });
+
+        it('are black in a patch that draws nothing', async () => {
+            const renderer = await makeRenderer();
+            await goLive(renderer, fakeProgram(), 1);
+            await frame();
+            const shown = show('pic');
+            const nothing = { ...fakeProgram(), draws: false, tracks: [] };
+            await goLive(renderer, nothing, 2);
+            shown.mockClear();
+            await frame();
+            expect(shown).toHaveBeenCalledOnce();
+            expect(gpu.cells.at(-1)).toEqual([]);
+
+            const late = show('pic');
+            for (let k = 0; k < 3; k++) await frame();
+            expect(late).toHaveBeenCalledOnce();
+            expect(gpu.cells.at(-1)).toEqual([]);
+        });
     });
 });

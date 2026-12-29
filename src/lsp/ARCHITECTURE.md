@@ -64,11 +64,21 @@ There are two ways to ask tsc:
 3. The editor asks for errors after a short pause in typing
    (`src/renderer/components/monaco/languageServer/middleware.ts`).
 4. `diagnostics.ts` gathers the language's own errors, control errors, tsc's
-   errors, and track errors that need types, such as a soloed bus
-   (`trackSemantics.ts`).
+   errors, and track errors that need types, such as a soloed bus or a sound
+   from a list in a group of pictures (`trackSemantics.ts`), or a const of options
+   that the track does not take (`trackOptionChecks.ts`). tsc finds such an option
+   only where it is written in the call. To tsc, the name of a picture whose line does
+   not show its kind is a sound, so a track made from one takes its kind from that
+   picture.
 5. `tscDiagnostics.ts` maps tsc's errors to the patch and drops those that one
    of the patch's own already covers. `tscMessages.ts` takes generated names out
-   and rewords errors about buses and sends.
+   and rewords errors about buses, sends, pictures in a list of sounds, `.track()`
+   options that the track does not take, a file's sound read from a picture
+   track's name, members of `$v` and of pictures in `MISSING_MEMBERS`
+   (`src/lang/videoErrors.ts`), and tracks whose kind does not show.
+   `pictureOptionMessages.ts` words a wrong value of a picture's option, or of
+   `$v.setMainOpacity`, as the run does, and `videoCallMessages.ts` what `$v.src`,
+   `$v.group` and `$v.setEndOfChainCb` cannot take.
 
 If tsc stops during a check, the check starts over. If tsc cannot run, the
 patch's own errors still show.
@@ -91,7 +101,7 @@ such as imports and generated names.
 
 | Answer comes from      | For                                                                                                 |
 | ---------------------- | --------------------------------------------------------------------------------------------------- |
-| The patch's text alone | Syntax errors, formatting                                                                           |
+| The patch's text alone | Syntax errors, formatting, groups and numbers of pictures in labels and `$v.src`                    |
 | What main sent         | Sample paths (`assetCompletions.ts`), MIDI devices (`midiCompletions.ts`)                           |
 | tsc over LSP           | Most hovers and completions, signature help, definitions, references, rename, outline, folding      |
 | tsc's API session      | A `:=` name's type, track kinds, refactors, most control fixes; inlay hints, with the run's choices |
@@ -110,14 +120,17 @@ How much is proven depends on the edit:
 - **Rename** takes its edits from tsc, maps them back, and refuses a name the
   patch does not declare or a new name that cannot be written there.
 - **Quick fixes** (`quickFixes.ts`, `controlFixes/`) fix spelling and pattern
-  quotes, or put a control in place of a value. One that adds a syntax error is
-  not offered; the result is not type-checked.
+  quotes, or put a control in place of a value and back. A slider becomes a `$c`
+  of its value, or the number itself as an option of a picture's `.track()` or in
+  `$v.setMainOpacity`, where a signal would take the place of the mixer's
+  control. One that adds a syntax error is not offered; the result is not
+  type-checked.
 - **Formatting** (`formatting.ts`) runs Prettier and keeps the output only if it
   parses as the same program with the same comments.
 
 ## Compiling a run
 
-Main validates and lowers the patch (`src/main/dsl/slotExecutor.ts`) and sends
+Main validates and lowers the patch (`src/main/dsl/patchExecution.ts`) and sends
 the result to the server, where `runtimeCompiler.ts` has tsc's API write
 JavaScript and a source map. This finds syntax errors, never type errors, so a
 patch with type errors can still run.

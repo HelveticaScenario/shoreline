@@ -1,4 +1,6 @@
+import { MISSING_MEMBERS } from '@shoreline/lang';
 import type { VideoValue } from '../../../shared/video/videoGraph';
+import { refuseMembers } from './refuseMembers';
 
 /** The graph builder's `$v` functions, which chain methods forward to. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -21,8 +23,8 @@ const DRY = new WeakMap<object, VideoOutput>();
  * signal first are its methods, with the signal supplied for you, so
  * `x.rotate(0.1)` is `$v.warp(x, { rotate: 0.1 })`. `.wet(mix)` after one
  * crossfades the signal it was called on against the result (0 is the signal,
- * 1 the result). `.pipe` and `.pipeMix` apply a function of your own. `out`,
- * `preview`, `toCV` and `write` end a chain.
+ * 1 the result). `.pipe` and `.pipeMix` apply a function of your own.
+ * `preview`, `toCV` and `track` end a chain.
  */
 export class VideoOutput {
     constructor(
@@ -166,9 +168,7 @@ const PROCESSING: Record<string, ChainCall> = {
 
 /** Direct methods that end a chain or tap it: they do not make a new signal to chain on. */
 const DIRECT: Record<string, ChainCall> = {
-    ...forward(['range', 'out', 'preview', 'toCV']),
-    write: (_o, s, buffer) =>
-        (buffer as { write(color: VideoOutput): unknown }).write(s),
+    ...forward(['range', 'preview', 'toCV', 'track']),
 };
 
 for (const [name, call] of Object.entries(DIRECT)) {
@@ -192,6 +192,8 @@ for (const [name, call] of Object.entries(PROCESSING)) {
         },
     });
 }
+
+refuseMembers(VideoOutput.prototype, MISSING_MEMBERS.picture);
 
 /** The names of the chain methods, which `.wet()` can follow. */
 export const VIDEO_CHAIN_METHODS: readonly string[] = Object.keys(PROCESSING);

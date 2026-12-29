@@ -5,9 +5,11 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionControlApplyEvent,
+    SessionNeededEdit,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
 } from '../../shared/sessionTypes';
+import type { HistoryMarker } from '../history/historyAccess';
 import { sanitizeCursor } from './clockSync';
 import type { AssetProgressUpdate } from './hostAssetBarrier';
 import type { ConnectedGuest, HostPeerRegistry } from './hostPeers';
@@ -19,6 +21,9 @@ import {
 } from './protocolControlSchemas';
 import {
     RpcCreateUntitledParamSchema,
+    RpcHistorySourceParamSchema,
+    RpcHistoryStarParamSchema,
+    RpcHistoryTagParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
     RpcPromoteUntitledParamSchema,
@@ -37,7 +42,12 @@ export function handleGuestYjsSync(
     if (!docs.has(msg.filePath)) {
         return;
     }
-    const result = docs.handleSyncMessage(msg.filePath, msg.payload, peerId);
+    const result = docs.handleSyncMessage(
+        msg.filePath,
+        msg.payload,
+        peerId,
+        msg.kind,
+    );
     if (result?.reply) {
         guest.channels.sendYjs({
             filePath: msg.filePath,
@@ -69,7 +79,10 @@ export interface HostRpcTarget {
         untitledPath: string,
         filePath: string,
         content: string,
+        senderId: string,
     ) => Promise<{ path: string; savedContent: string }>;
+    /** The host's patch histories, by workspace-relative path; none when it records none. */
+    readonly history: HistoryMarker | undefined;
     createFolder: (relativePath: string) => Promise<{ path: string }>;
     renamePath: (
         oldPath: string,
@@ -83,6 +96,7 @@ export interface HostRpcTarget {
     requestPlaybackRun: (
         bufferPath: string,
         trigger: QueuedTrigger,
+        accepted: readonly SessionNeededEdit[],
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
@@ -109,6 +123,8 @@ export function registerHostRpcResponders(
     guest: ConnectedGuest,
 ): void {
     const { rpc } = guest.channels;
+    // Renaming a guest replaces its `peer`.
+    const guestName = () => guest.peer.name;
 
     rpc.respond('openFile', async (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
@@ -165,6 +181,7 @@ export function registerHostRpcResponders(
             untitledPath,
             filePath,
             content,
+            peerId,
         );
         guest.openFiles.add(res.path);
         const step2 = target.docs.encodeSyncStep2(res.path);
@@ -192,6 +209,45 @@ export function registerHostRpcResponders(
         return res;
     });
 
+    rpc.respond('historyGet', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        return (
+            (await target.history?.view(normalizeRelativePath(rawPath))) ?? null
+        );
+    });
+
+    rpc.respond('historySource', async (params) => {
+        const { id, path: rawPath } = RpcHistorySourceParamSchema.parse(params);
+        return (
+            (await target.history?.source(
+                normalizeRelativePath(rawPath),
+                id,
+            )) ?? null
+        );
+    });
+
+    rpc.respond('historyTag', async (params) => {
+        const { edit, path: rawPath } = RpcHistoryTagParamSchema.parse(params);
+        await target.history?.tag(
+            normalizeRelativePath(rawPath),
+            edit,
+            guestName(),
+        );
+        return { ok: true };
+    });
+
+    rpc.respond('historyStar', async (params) => {
+        const { bufferText, path: rawPath } =
+            RpcHistoryStarParamSchema.parse(params);
+        return (
+            (await target.history?.star(
+                normalizeRelativePath(rawPath),
+                bufferText,
+                guestName(),
+            )) ?? { star: 'none', unplayed: false }
+        );
+    });
+
     rpc.respond('createFolder', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         return target.createFolder(rawPath);
@@ -214,10 +270,12 @@ export function registerHostRpcResponders(
     });
 
     rpc.respond('playbackRun', (params) => {
-        const { bufferPath, trigger } = RpcPlaybackRunParamSchema.parse(params);
+        const { accepted, bufferPath, trigger } =
+            RpcPlaybackRunParamSchema.parse(params);
         return target.requestPlaybackRun(
             bufferPath,
             trigger as QueuedTrigger,
+            accepted,
             peerId,
         );
     });

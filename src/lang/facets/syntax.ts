@@ -1,17 +1,16 @@
 import {
     isIdentifier,
-    outerRange,
     type Expression,
     type ObjectExpression,
     type Property,
     type ShorelineNode,
+    type SourceSpan,
     type Statement,
 } from '../ast';
 import { isPatternTag, stringLiteral } from '../astLiterals';
 import { openNode } from '../nodeBase';
 import { unwrapAssertions, VALUE_WRAPPERS } from '../nodeQueries';
 import { canonical } from '../sameProgram';
-import { formatFacetLabel } from './ids';
 
 const fingerprints = new WeakMap<ShorelineNode, string | null>();
 
@@ -105,49 +104,31 @@ export function skipTrivia(
     return i;
 }
 
-/**
- * Locates the opening `(` of a `CallExpression`'s argument list, skipping any
- * generic `typeArguments`, optional-call `?.`, whitespace, and comments.
- */
-export function callArgsOpenParen(
-    source: string,
-    call: ShorelineNode & {
-        type: 'CallExpression';
-        callee: ShorelineNode;
-        typeArguments?: ShorelineNode | null;
-    },
-): number {
-    const afterHead = call.typeArguments?.end ?? outerRange(call.callee).end;
-    let i = skipTrivia(source, afterHead, call.end);
-    if (source[i] === '?' && source[i + 1] === '.') {
-        i = skipTrivia(source, i + 2, call.end);
-    }
-    return i < call.end && source[i] === '(' ? i : -1;
+/** Whether every entry of an object is a value with a name. */
+export function hasNamedEntries(
+    node: ShorelineNode,
+): node is ObjectExpression & { properties: Property[] } {
+    return (
+        node.type === 'ObjectExpression' &&
+        node.properties.every(
+            (prop) =>
+                prop.type === 'Property' &&
+                !prop.method &&
+                prop.kind === 'init' &&
+                !!propertyKeyName(prop),
+        )
+    );
 }
 
+/** Whether every entry of an object is a value with a name of its own. */
 export function isSimpleObject(
     node: ShorelineNode,
 ): node is ObjectExpression & { properties: Property[] } {
-    if (node.type !== 'ObjectExpression') {
-        return false;
-    }
-    const seen = new Set<string>();
-    for (const prop of node.properties) {
-        if (
-            prop.type !== 'Property' ||
-            prop.computed ||
-            prop.method ||
-            prop.kind !== 'init'
-        ) {
-            return false;
-        }
-        const key = propertyKeyName(prop);
-        if (!key || seen.has(key)) {
-            return false;
-        }
-        seen.add(key);
-    }
-    return true;
+    return (
+        hasNamedEntries(node) &&
+        new Set(node.properties.map(propertyKeyName)).size ===
+            node.properties.length
+    );
 }
 
 export function propertyKeyName(prop: Property): string | null {
@@ -161,21 +142,24 @@ export function propertyKeyName(prop: Property): string | null {
     return lit ?? null;
 }
 
-export function isSimpleArray(node: ShorelineNode): node is ShorelineNode & {
-    type: 'ArrayExpression';
-    elements: (ShorelineNode | null)[];
-} {
-    if (node.type !== 'ArrayExpression') {
-        return false;
-    }
-    const arr = node as ShorelineNode & {
-        type: 'ArrayExpression';
-        elements: (ShorelineNode | null)[];
-    };
-    return arr.elements.every(
-        (el) => el !== null && el.type !== 'SpreadElement',
-    );
+/** Entries in brackets, with null for each that is not there before its comma. */
+export interface EntryList extends SourceSpan {
+    readonly elements: readonly (ShorelineNode | null)[];
 }
+
+export type ListNode = ShorelineNode &
+    EntryList & { readonly type: 'ArrayExpression' };
+
+/** Whether `node` is a list whose entries can be told by where they are. */
+export const isPlainList = (node: ShorelineNode): node is ListNode =>
+    node.type === 'ArrayExpression' &&
+    (node as ListNode).elements.every((el) => el?.type !== 'SpreadElement');
+
+/** Whether `node` is such a list, with every entry there. */
+export const isSimpleArray = (
+    node: ShorelineNode,
+): node is ListNode & { elements: ShorelineNode[] } =>
+    isPlainList(node) && !node.elements.includes(null);
 
 export function hasSpreadArg(args: readonly ShorelineNode[]): boolean {
     return args.some((a) => a.type === 'SpreadElement');
@@ -184,15 +168,17 @@ export function hasSpreadArg(args: readonly ShorelineNode[]): boolean {
 /** Controls whose second argument is the value their label names. */
 const VALUED_CONTROLS: ReadonlySet<string> = new Set(['slider', 'toggleBtn']);
 
-/** The label of an argument's facet: a control's own label for its value. */
+/**
+ * The label of an argument that is there: a control's own label for its value,
+ * and `fallback` for what has no better one.
+ */
 export function labelForArgNode(
     callName: string,
     callArgs: readonly ShorelineNode[],
     argIndex: number,
-    argNode: ShorelineNode,
-    fallbackKey: string,
+    fallback: string,
 ): string {
-    const unwrapped = unwrapAssertions(argNode);
+    const unwrapped = unwrapAssertions(callArgs[argIndex]);
     if (
         unwrapped.type === 'TaggedTemplateExpression' &&
         isPatternTag(unwrapped)
@@ -205,7 +191,7 @@ export function labelForArgNode(
             return controlName;
         }
     }
-    return formatFacetLabel(fallbackKey);
+    return fallback;
 }
 
 export function isBinaryExpression(
@@ -254,7 +240,16 @@ export function statementRootExpressions(
         cStmt.type === 'ExpressionStatement' &&
         lStmt.type === 'ExpressionStatement'
     ) {
-        return { cExpr: cStmt.expression, lExpr: lStmt.expression };
+        const cExpr = cStmt.expression;
+        const lExpr = lStmt.expression;
+        const isSameName =
+            cExpr.type === 'AssignmentExpression' &&
+            lExpr.type === 'AssignmentExpression' &&
+            cExpr.operator === lExpr.operator &&
+            canonicalEqual(cExpr.left, lExpr.left);
+        return isSameName
+            ? { cExpr: cExpr.right, lExpr: lExpr.right }
+            : { cExpr, lExpr };
     }
     return null;
 }

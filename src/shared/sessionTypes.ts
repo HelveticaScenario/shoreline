@@ -5,7 +5,7 @@ import type {
     KeyframesSourceOp,
     ScopeConfigPatch,
 } from '@shoreline/lang';
-import type { QueuedTrigger } from '@modular/core';
+import type { QueuedTrigger, VideoBlend } from '@modular/core';
 import type { AssetKind } from './assetFiles';
 import type { FileTreeEntry } from './ipcTypes';
 import type { SessionAssetSyncState } from './sessionAssetSyncTypes';
@@ -13,6 +13,7 @@ import type {
     SessionControlLocks,
     SessionSlotClaims,
 } from './sessionClaimTypes';
+import type { VideoLevel } from './video/videoMix';
 
 export type {
     SessionAssetSyncState,
@@ -49,6 +50,21 @@ export interface RemoteCursorState {
     selectionStartRelPos?: number[];
     selectionEndRelPos?: number[];
 }
+
+/**
+ * What made an edit: typing, a control that wrote its value in the text, undoing
+ * what was typed, formatting the code, or redoing what was undone. A message has
+ * the index of one.
+ */
+export const EDIT_KINDS = [
+    'typing',
+    'control',
+    'undo',
+    'format',
+    'redo',
+] as const;
+
+export type EditKind = (typeof EDIT_KINDS)[number];
 
 export interface SessionPeer {
     id: string;
@@ -117,17 +133,41 @@ export type SessionPlaybackCommand =
 /**
  * What a run request settles to: the command every peer applies, or
  * `cancelled` when a newer run, a stop or a cancelled asset sync superseded
- * it. A cancelled run is not a failure; a failure rejects.
+ * it. A cancelled run is not a failure; a failure rejects. `needs` is an update
+ * that makes no sense without edits others have not played.
  */
 export type SessionPlaybackRunResult =
-    SessionPlaybackCommand | { kind: 'cancelled' };
+    | SessionPlaybackCommand
+    | { kind: 'cancelled' }
+    | {
+          kind: 'needs';
+          edits: SessionNeededEdit[];
+          /** Whether the code to bring in is still being written. */
+          isUnfinished: boolean;
+      };
+
+/** Someone else's edit, by the statement it is in. */
+export interface SessionNeededEdit {
+    peerId: string;
+    statement: string;
+}
 
 export type MixerControlAction =
     | { type: 'state'; prop: 'mute' | 'solo'; value: boolean }
     | { type: 'gain'; value: number | null; fromTrack?: boolean }
     | { type: 'pan'; value: number | null; fromTrack?: boolean }
     | { type: 'send'; target: string; value: number; fromTrack?: boolean }
-    | { type: 'removeSend'; target: string; fromTrack?: boolean };
+    | { type: 'removeSend'; target: string; fromTrack?: boolean }
+    /** `null` is the level left out of the code. On Main, `opacity` alone, and
+     *  always a number. */
+    | {
+          type: 'video';
+          level: VideoLevel;
+          value: number | null;
+          fromTrack?: boolean;
+      }
+    /** `null` is the blend left out of the code: `'normal'`. */
+    | { type: 'blend'; value: VideoBlend | null; fromTrack?: boolean };
 
 export interface SerializedFieldValue {
     /** Raw literal text (e.g. `'1200'`, `'0.7'`) or unquoted string content when `quoted` is true. */
@@ -182,6 +222,8 @@ export type SemanticControlIntent =
           group: string[];
           label: string;
           pressed: boolean;
+          /** True for code-only edits that do not change live audio. */
+          codeOnly?: boolean;
       }
     | {
           kind: 'groupCollapse';
@@ -240,8 +282,6 @@ export interface ControlCommitResult {
         | 'no-change'
         | 'invalid'
         | 'locked';
-    /** True when a mixer commit removed the track's `.track(...)` call. */
-    dropsTrack?: boolean;
 }
 
 /**

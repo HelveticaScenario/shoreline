@@ -1,7 +1,7 @@
 /** How a patch script runs, and the words and lines it is refused with. */
 
 import { describe, expect, test } from 'vitest';
-import { loadWav, runFailure, runPatch } from './runPatch';
+import { argumentTexts, loadWav, runFailure, runPatch } from './runPatch';
 import { execPatch, findModules, heard, liftedSignals } from './patchQueries';
 
 describe('TypeScript syntax', () => {
@@ -108,6 +108,23 @@ describe('script execution environment', () => {
         );
     }, 15_000);
 
+    test('a run that times out leaves the places of the next one alone', () => {
+        const source = "\nout: $sine('c4')";
+        const places = () => [...runPatch(source).sourceLocationMap];
+        const placesBefore = places();
+        const textsBefore = argumentTexts(source);
+        expect(textsBefore).toContain("'c4'");
+
+        // Reading the track's value spins while its label's place is pinned.
+        const spinning = 'out: new Proxy({}, { get() { while (true) {} } })';
+        expect(runFailure(spinning, { executionTimeoutMs: 200 })).toMatch(
+            /timed out/,
+        );
+
+        expect(places()).toEqual(placesBefore);
+        expect(argumentTexts(source)).toEqual(textsBefore);
+    });
+
     test.each([
         ["var $input = $sine('c')\nout: $input", '$sine'],
         ['var $sine = $saw\nout: $sine("c4")', '$saw'],
@@ -146,12 +163,15 @@ describe('script execution environment', () => {
             }
         };
         expect(() =>
-            runPatch("$scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))", {
-                loadDrawing: (path: string) => {
-                    spinFor(10_000);
-                    return { mtime: 0, path };
+            runPatch(
+                "beam: $v.scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))",
+                {
+                    loadDrawing: (path: string) => {
+                        spinFor(10_000);
+                        return { mtime: 0, path };
+                    },
                 },
-            }),
+            ),
         ).toThrow(/loading SVG drawings — loaded files stay cached/);
     }, 15_000);
 
@@ -159,7 +179,7 @@ describe('script execution environment', () => {
         const calls: Array<{ path: string; blend: boolean | undefined }> = [];
         runPatch(
             [
-                "$scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
+                "beam: $v.scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
                 "$svg('/drawings/b.svg', $ramp('20hz'), { blend: true })",
             ].join('\n'),
             {

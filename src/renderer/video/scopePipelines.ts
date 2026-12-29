@@ -17,6 +17,8 @@ export interface ScopePipelines {
     /** Subtracts a floor from a trace, then `fade` scales it by the blend constant. */
     fadeFloor: GPURenderPipeline;
     fade: GPURenderPipeline;
+    /** Redraws a trace whose frame has changed size. */
+    move: GPURenderPipeline;
     copy: GPURenderPipeline;
     blur: GPURenderPipeline;
     composite: GPURenderPipeline;
@@ -105,6 +107,7 @@ export function createScopePipelines(device: GPUDevice): ScopePipelines {
         alpha: scale,
         color: scale,
     });
+    const move = pipeline(frame, 'quad_vs', 'move_fs', [filterLayout]);
     const copy = pipeline(frame, 'quad_vs', 'copy_fs', [filterLayout]);
     const blur = pipeline(frame, 'quad_vs', 'blur_fs', [filterLayout]);
     const composite = pipeline(frame, 'quad_vs', 'composite_fs', [
@@ -127,6 +130,7 @@ export function createScopePipelines(device: GPUDevice): ScopePipelines {
         fadeFloor,
         filterLayout,
         line,
+        move,
         sampler,
     };
 }

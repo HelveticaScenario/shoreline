@@ -1,9 +1,12 @@
+import { validatePatchGraph } from '@modular/core';
+import schemas from '@modular/core/schemas.json';
 import type { AssetManifestEntry } from '../shared/sessionTypes';
+import {
+    executePatch,
+    type PatchExecution,
+    type PatchTranspiler,
+} from './dsl/patchExecution';
 import { patchRefusal } from './dsl/patchRefusal';
-import type {
-    SlotSubprogramResult,
-    SlotSubprogramTranspiler,
-} from './dsl/slotExecutor';
 import { mapConcurrent } from './session/assetHelpers';
 import { extractPreloadAssetTargets } from './session/preloadAssetTargets';
 import { reportRunActivity } from './runActivity';
@@ -13,28 +16,41 @@ const ASSET_LOAD_TIMEOUT_RE =
     /timed out after \d+(?:\.\d+)?s, .*loading (?:WAV|SVG)/;
 const MAX_DYNAMIC_ASSET_RETRIES = 8;
 
-/** The error a slot run that did not produce a patch throws. */
-export function slotsRunError(
+/** The error that a run of `source` which did not make a patch throws. */
+export function runError(
     source: string,
-    sub: Exclude<SlotSubprogramResult, { status: 'ok' }>,
+    failed: Exclude<PatchExecution, { status: 'ok' }>,
 ): Error {
-    if (sub.status === 'unavailable') {
-        return new Error(`Could not compile this patch. ${sub.reason}`);
+    if (failed.status === 'unavailable') {
+        return new Error(`Could not compile this patch. ${failed.reason}`);
     }
-    if (sub.diagnostics.length > 0) {
-        return patchRefusal(source, sub.diagnostics);
+    if (failed.diagnostics.length > 0) {
+        return patchRefusal(source, failed.diagnostics);
     }
-    return new Error(sub.errors.join('\n') || 'Patch could not run');
+    return new Error(failed.errors.join('\n') || 'Patch could not run');
 }
 
-function isAssetLoadTimeoutResult(sub: SlotSubprogramResult): boolean {
+function isAssetLoadTimeout(result: PatchExecution): boolean {
     return (
-        sub.status === 'refused' &&
-        sub.errors.some((e) => ASSET_LOAD_TIMEOUT_RE.test(e))
+        result.status === 'refused' &&
+        result.errors.some((e) => ASSET_LOAD_TIMEOUT_RE.test(e))
     );
 }
 
-/** Compiling and asset loading shared by every slot run. */
+/** A patch to execute. */
+interface ExecutionRequest {
+    source: string;
+    /** The language server's name for its buffer, if it has a file. */
+    uri: string | undefined;
+    signal: AbortSignal;
+    /** The text in the editor, when it differs from `source`. */
+    editorSource?: string;
+    /** Workspace files it is known to read. */
+    assets?: readonly AssetManifestEntry[];
+    options?: SlotRunExecutionOptions;
+}
+
+/** Compiling and asset loading shared by every run. */
 export function createSlotRunExecution({
     activeWorkspaceRoot,
     buildExecutionOptions,
@@ -61,10 +77,10 @@ export function createSlotRunExecution({
     const cachedAssetCount = () =>
         synth.getWavCacheSnapshot().length + tracedDrawings.size;
 
-    function lspSubprogramTranspiler(
+    function transpilerFor(
         uri: string | undefined,
         signal: AbortSignal,
-    ): SlotSubprogramTranspiler {
+    ): PatchTranspiler {
         return {
             transpile: (loweredCode: string) =>
                 lspSupervisor.compileForRuntime(
@@ -118,26 +134,32 @@ export function createSlotRunExecution({
         });
     }
 
-    /** Runs `runOnce` once the assets of `source` and `accessed` are decoded. */
-    async function executeSlotsWithAssetPreload(
-        source: string,
-        uri: string | undefined,
-        signal: AbortSignal,
-        runOnce: () => Promise<SlotSubprogramResult>,
-        accessed: readonly AssetManifestEntry[] = [],
-    ): Promise<SlotSubprogramResult> {
-        await preloadAssetsForSource(source, signal, accessed);
+    /** Executes a patch once the assets it reads are decoded. */
+    async function execute({
+        assets = [],
+        editorSource,
+        options = executionOptions(),
+        signal,
+        source,
+        uri,
+    }: ExecutionRequest): Promise<PatchExecution> {
+        await preloadAssetsForSource(source, signal, assets);
         if (signal.aborted) {
             throw new Error('Cancelled');
         }
         reportRunActivity({ kind: 'compiling' });
         for (let attempt = 0; ; attempt++) {
             const assetsBefore = cachedAssetCount();
-            const sub = await runOnce();
+            const result = await executePatch(
+                source,
+                schemas,
+                transpilerFor(uri, signal),
+                { ...options, editorSource, validatePatch: validatePatchGraph },
+            );
             if (
                 attempt < MAX_DYNAMIC_ASSET_RETRIES &&
                 !signal.aborted &&
-                isAssetLoadTimeoutResult(sub) &&
+                isAssetLoadTimeout(result) &&
                 cachedAssetCount() > assetsBefore
             ) {
                 // Dynamic asset path finished decoding and is now cached; yield to
@@ -145,15 +167,11 @@ export function createSlotRunExecution({
                 await new Promise<void>((resolve) => setImmediate(resolve));
                 continue;
             }
-            return sub;
+            return result;
         }
     }
 
-    return {
-        executeSlotsWithAssetPreload,
-        executionOptions,
-        lspSubprogramTranspiler,
-    };
+    return { execute, executionOptions };
 }
 
 export type SlotRunExecution = ReturnType<typeof createSlotRunExecution>;

@@ -1,4 +1,11 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import {
+    useEffect,
+    useLayoutEffect,
+    useReducer,
+    useRef,
+    useState,
+} from 'react';
+import electronAPI from '../../electronAPI';
 import { isGuestSession } from '../../session/sessionBridge';
 import type { QuoteStyle } from '../../../shared/ipcTypes';
 import { requote } from '../../../lang/requote';
@@ -8,15 +15,16 @@ import {
     initialBufferState,
     type BufferState,
 } from '../bufferState';
+import { DEFAULT_PATCH } from '../../../shared/defaultPatch';
 import {
-    DEFAULT_PATCH,
+    getBufferId,
     readUnsavedBuffers,
     saveUnsavedBuffers,
 } from '../buffers';
 import { createEditorViewStates } from '../editorViewStates';
 import { useBufferDiskSync } from './useBufferDiskSync';
 import { useBufferSaving } from './useBufferSaving';
-import { useBufferTabs } from './useBufferTabs';
+import { forgetUntitledHistory, useBufferTabs } from './useBufferTabs';
 import { useFileRenameDelete } from './useFileRenameDelete';
 
 interface UseEditorBuffersParams {
@@ -36,16 +44,26 @@ export function useEditorBuffers({
 }: UseEditorBuffersParams) {
     const defaultPatch = requote(DEFAULT_PATCH, quotes);
     const [restoredBuffers] = useState(readUnsavedBuffers);
-    const [{ buffers, activeBufferId }, dispatch] = useReducer(
+    const [{ buffers, activeBufferId, moves }, dispatch] = useReducer(
         bufferReducer,
         restoredBuffers,
         initialBufferState,
     );
 
+    // A layout effect runs before the effects that ask for a history.
+    useLayoutEffect(() => {
+        void electronAPI.history.buffersReopened(
+            restoredBuffers.map((buffer) => ({
+                patch: getBufferId(buffer),
+                text: buffer.content,
+            })),
+        );
+    }, [restoredBuffers]);
+
     const patchCode =
         findBuffer(buffers, activeBufferId)?.content ?? defaultPatch;
 
-    const preGuestStateRef = useRef<BufferState | null>(null);
+    const preGuestStateRef = useRef<Omit<BufferState, 'moves'> | null>(null);
 
     useEffect(() => {
         // Never persist ephemeral Guest session tabs (files or shared untitled buffers) to localStorage.
@@ -137,30 +155,15 @@ export function useEditorBuffers({
             type: 'openRemoteUntitled',
         });
 
-    const closeRemoteBuffer = (bufferId: string) =>
+    const closeRemoteBuffer = (bufferId: string) => {
         dispatch({ bufferId, type: 'close' });
-
-    const applyRemotePathRenamed = (oldPath: string, newPath: string) => {
-        const prefix = `${oldPath}/`;
-        for (const buf of buffers) {
-            if (buf.kind === 'untitled' && buf.id === oldPath) {
-                viewStates.move(oldPath, newPath);
-                continue;
-            }
-            if (buf.kind !== 'file') {
-                continue;
-            }
-            if (buf.filePath === oldPath) {
-                viewStates.move(oldPath, newPath);
-            } else if (buf.filePath.startsWith(prefix)) {
-                viewStates.move(
-                    buf.filePath,
-                    `${newPath}${buf.filePath.slice(oldPath.length)}`,
-                );
-            }
-        }
-        dispatch({ newPath, oldPath, type: 'remotePathRenamed' });
+        forgetUntitledHistory(bufferId);
     };
+
+    // The session has already replaced the shared text of a buffer something
+    // moves onto, so there are no edits of its own left to keep.
+    const applyRemotePathRenamed = (oldPath: string, newPath: string) =>
+        files.applyPathRenamed(oldPath, newPath, false);
 
     const adoptBufferId = (filePath: string, id: string) =>
         dispatch({ filePath, id, type: 'adoptId' });
@@ -182,6 +185,7 @@ export function useEditorBuffers({
         enterGuestSession,
         leaveGuestSession,
         markRemoteFileSaved,
+        moves,
         openRemoteFile,
         openRemoteUntitled,
         patchCode,

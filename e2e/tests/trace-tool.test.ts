@@ -72,6 +72,7 @@ test('a picture traces into an SVG drawing', async ({
     await expect(dialog.locator('pre')).toContainText(
         "$svg('/pictures/ring.trace.svg'",
     );
+    await expect(dialog.locator('pre')).toContainText('beam: $v.scopeXY(pen)');
 
     const svg = fs.readFileSync(
         path.join(workspace, 'pictures', 'ring.trace.svg'),

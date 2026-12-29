@@ -5,14 +5,14 @@ const FIT_CODES: Record<string, number> = { cover: 1, contain: 2, stretch: 0 };
 
 /**
  * A picture or recording from the workspace folder, read at the coordinate
- * being drawn, so warps and feedback move it like any other pattern. `cover`
+ * being drawn, so warps move it like any other pattern. `cover`
  * fills the frame and crops the overflow, `contain` fits the whole picture and
  * leaves transparent bars, and `stretch` ignores the aspect ratio. The alpha
  * is the picture's own.
  */
 export const source: VideoModuleDef = {
     inputs: {},
-    source: true,
+    resource: 'source',
     output: 'rgba',
     params: {
         fit: { values: ['cover', 'contain', 'stretch'], default: 'cover' },
@@ -39,9 +39,9 @@ export const source: VideoModuleDef = {
             return vec4f(0.0);
         }
     }
-    return textureSampleLevel(media, fb_sampler, vec2f(p.x, 1.0 - p.y), 0.0);
+    return textureSampleLevel(media, tex_sampler, vec2f(p.x, 1.0 - p.y), 0.0);
 }`,
     ],
-    emit: (_args, { fit }, indices) =>
-        `video_source(src_${indices.source}, uv, ${FIT_CODES[fit]})`,
+    emit: (_args, { fit }, { texture }) =>
+        `video_source(${texture}, uv, ${FIT_CODES[fit]})`,
 };

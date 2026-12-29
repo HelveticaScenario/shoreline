@@ -13,6 +13,7 @@ const KINDS = new Map<string, TrackKind>([
     ['drums', 'group'],
     ['kick', 'track'],
     ['odd', 'unknown'],
+    ['pic', 'video'],
 ]);
 
 const TRACKS = [...KINDS.keys()].map((name) => `${name}: $saw(1)\n`).join('');
@@ -77,6 +78,8 @@ describe('what is blamed for an error on the option', () => {
         ['(kick)', 'kick'],
         ['[[bus, 2], (kick)]', 'kick'],
         ['2', '2'],
+        ['pic', 'pic'],
+        ['[pic, 2]', 'pic'],
         ['$saw(1)', '$saw(1)'],
         ['$saw(1).amp(2)', '$saw(1).amp(2)'],
         ['[bus, kick]', 'kick level'],

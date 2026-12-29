@@ -16,7 +16,7 @@ export interface TypeFacts {
     union?: readonly TypeFacts[];
     /** An array's or tuple's element types. */
     elements?: readonly TypeFacts[];
-    /** Whether it has a `track` member: an output or collection. */
+    /** Whether it is an output or collection: it has a `track` member and is no picture. */
     output: boolean;
 }
 

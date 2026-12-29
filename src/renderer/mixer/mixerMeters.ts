@@ -41,7 +41,7 @@ function showPeak(readout: HTMLElement, peakDb: number): void {
 }
 
 /**
- * The mixer's canvases, readouts and signal-driven knobs, painted outside
+ * The audio mixer's canvases, readouts and signal-driven knobs, painted outside
  * React: from the engine's meter frames while the clock runs, and on demand
  * for resizes and fader moves while it is stopped.
  */

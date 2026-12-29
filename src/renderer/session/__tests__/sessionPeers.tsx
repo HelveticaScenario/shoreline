@@ -15,6 +15,7 @@ import type {
     SessionControlApplyEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
+    EditKind,
 } from '../../../shared/sessionTypes';
 import { SessionManager } from '../../../main/session/sessionManager';
 import { makeBridge } from '../../../main/session/__tests__/sessionPeerDocs';
@@ -29,6 +30,11 @@ import {
     type RendererModules,
 } from './peerApp';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
+import type { VideoStripDef } from '../../../shared/video/videoMix';
+import {
+    videoMain,
+    videoTrack,
+} from '../../../shared/video/__tests__/stripState';
 import { RunningPatchStub } from './runningPatchStub';
 
 /** The peer whose renderer code is running, for code reading `window.electronAPI` at call time. */
@@ -127,11 +133,15 @@ export class Peer {
             watchOpenFiles: async () => {},
             writeFile: async () => {},
         },
+        history: {
+            buffersReopened: async () => {},
+            untitledClosed: async () => {},
+        },
         languageServer: { patchClosed: async () => {} },
         session: {
-            applyYjsUpdate: (rel: string, update: Uint8Array) =>
+            applyYjsUpdate: (rel: string, update: Uint8Array, kind: EditKind) =>
                 this.invoke(() =>
-                    this.manager.applyLocalYjsUpdate(rel, update),
+                    this.manager.applyLocalYjsUpdate(rel, update, kind),
                 ),
             approveJoin: (id: string) =>
                 this.invoke(() => this.manager.approveJoinRequest(id)),
@@ -176,8 +186,18 @@ export class Peer {
         },
         synthesizer: {
             getModuleParams: async () => ({}),
-            setMixerMuteSolo: this.engine.setMixerMuteSolo,
-            setModuleParam: this.engine.setModuleParam,
+            setMixerMuteSolo: (
+                _sourceId: string | null,
+                ...click: Parameters<RunningPatchStub['setMixerMuteSolo']>
+            ) => this.engine.setMixerMuteSolo(...click),
+            setModuleParam: (
+                _sourceId: string | null,
+                ...edit: Parameters<RunningPatchStub['setModuleParam']>
+            ) => this.engine.setModuleParam(...edit),
+            setVideoStrip: (
+                _sourceId: string | null,
+                ...edit: Parameters<RunningPatchStub['setVideoStrip']>
+            ) => this.engine.setVideoStrip(...edit),
             stop: async () => {},
         },
     };
@@ -207,8 +227,9 @@ export class Peer {
         this.modules = await this.run(loadRendererModules);
         vi.doUnmock('../../electronAPI');
         this.mixer = new this.modules.MixerController({
-            setMixerMuteSolo: this.api.synthesizer.setMixerMuteSolo,
-            setModuleParam: this.api.synthesizer.setModuleParam,
+            setMixerMuteSolo: this.engine.setMixerMuteSolo,
+            setModuleParam: this.engine.setModuleParam,
+            setVideoStrip: this.engine.setVideoStrip,
         });
         this.mixer.edits.attachEditor(this.surface.editor);
         window.localStorage.clear();
@@ -280,14 +301,34 @@ export class Peer {
             sends: [],
             solo: false,
         } as unknown as VuMeterDef;
-        this.mixer.edits.setCodeStyle(CODE_STYLE);
-        this.mixer.commit(
-            [track],
-            null,
-            `${this.name}-source`,
-            null,
-            this.absPath(rel),
+        this.showStrips(rel, [track], []);
+    }
+
+    /** Show the video track `key` of the patch in session path `rel`, and the
+     *  Main of its video. */
+    showVideoTrack(rel: string, key: string, picture = 0): void {
+        const sourceLocation = { column: 1, line: 1, offset: 0 };
+        this.showStrips(
+            rel,
+            [],
+            [videoTrack(key, { picture, sourceLocation }), videoMain(1)],
         );
+    }
+
+    /** Show these strips for the patch in session path `rel`. */
+    showStrips(
+        rel: string,
+        outputs: VuMeterDef[],
+        videoStrips: VideoStripDef[],
+    ): void {
+        this.mixer.edits.setCodeStyle(CODE_STYLE);
+        this.mixer.commit({
+            anchors: null,
+            bufferPath: this.absPath(rel),
+            outputs,
+            sourceId: `${this.name}-source`,
+            videoStrips,
+        });
     }
 
     async dispose(): Promise<void> {

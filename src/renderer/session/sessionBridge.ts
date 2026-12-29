@@ -1,5 +1,7 @@
 import {
     fromSessionRelativePath,
+    isSessionUntitledPath,
+    normalizeSessionRelPath,
     toSessionRelativePath,
 } from '../../shared/sessionPaths';
 import type {
@@ -78,6 +80,28 @@ export function isInMultiplayerSession(): boolean {
     );
 }
 
+/**
+ * While this window's hosted session is being created, resolves once it is up
+ * or has failed; otherwise null. The session shares the tabs that were open as
+ * that began, and closes any other when it is up.
+ */
+export function hostedSessionReady(): Promise<void> | null {
+    const isCreating = () =>
+        state.snapshot.role === 'host' &&
+        state.snapshot.status === 'connecting';
+    if (!isCreating()) {
+        return null;
+    }
+    return new Promise((resolve) => {
+        const unsubscribe = subscribeSessionBridge(() => {
+            if (!isCreating()) {
+                unsubscribe();
+                resolve();
+            }
+        });
+    });
+}
+
 export function isGuestSession(): boolean {
     return (
         state.snapshot.status === 'connected' && state.snapshot.role === 'guest'
@@ -137,6 +161,21 @@ export function toSessionBufferPath(
     filePath: string | null | undefined,
 ): string | null {
     return toSessionRelativePath(state.snapshot.workspaceRoot, filePath);
+}
+
+/** Whether the session this window is in shares `filePath`, so that the
+ *  session renames and moves it. */
+export function isSharedFile(filePath: string): boolean {
+    const relative = activeSessionBufferPath(filePath);
+    if (relative === null || isSessionUntitledPath(relative)) {
+        return false;
+    }
+    try {
+        normalizeSessionRelPath(relative);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 export function modelUriToSessionBufferPath(

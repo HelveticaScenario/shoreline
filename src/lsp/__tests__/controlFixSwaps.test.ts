@@ -151,6 +151,16 @@ describe('a slider back to $c', () => {
         expect(unwrapFix(fixes)!.title).toBe(`Replace $slider with $c('a3')`);
     });
 
+    test.each([
+        ['pic: $v.osc(4).track({ zoom: ', ' });'],
+        ['pic: $v.osc(4);\n$v.setMainOpacity(', ');'],
+    ])('leaves the number alone in %j', async (before, after) => {
+        const { fixes } = await fixesAt(
+            `${before}$slider('level', 0.5, 0, |1)${after}`,
+        );
+        expect(await apply(unwrapFix(fixes)!)).toBe(`${before}0.5${after}`);
+    });
+
     test('swaps plainly, leaving any .range call as written', async () => {
         const { fixes } = await fixesAt(
             `out: $sine($slider('f', 2, 0, |5).range(100, 200));`,

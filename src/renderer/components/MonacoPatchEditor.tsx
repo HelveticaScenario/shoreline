@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
 import { codeStyleFromPrettier } from '@shoreline/lang';
-import { useSettings } from '../settings/SettingsContext';
+import { useSettings } from '../settings/useSettings';
 import { useCustomMonaco } from '../hooks/useCustomMonaco';
 import { formatPath } from './monaco/monacoHelpers';
 import { MONACO_THEME_ID } from './monaco/theme';
@@ -21,8 +21,10 @@ import { useEditorContextKeys } from './patchEditor/useEditorContextKeys';
 import { useEditorInstance } from './patchEditor/useEditorInstance';
 import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
+import type { BufferMove } from '../app/bufferState';
+import { useMovedModels } from './patchEditor/useMovedModels';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
-import { PATCH_LANGUAGE } from './monaco/patchLanguage';
+import { bufferLanguage } from './monaco/patchLanguage';
 import { useSessionEditorSync } from '../session/useSessionEditorSync';
 
 export interface PatchEditorProps {
@@ -32,6 +34,8 @@ export interface PatchEditorProps {
     viewStates: EditorViewStates;
     /** Ids of every open buffer; models of buffers not listed are disposed. */
     openFiles: string[];
+    /** `BufferState.moves`. */
+    bufferMoves: readonly BufferMove[];
     onChange: (value: string) => void;
     /** Called with the editor as it mounts and with null as it goes away (the
      *  last buffer closed), from inside Monaco's own callbacks, so what it
@@ -63,6 +67,7 @@ export function MonacoPatchEditor({
     currentFile,
     viewStates,
     openFiles,
+    bufferMoves,
     onChange,
     onEditorChange,
     scopeViews = NO_SCOPE_VIEWS,
@@ -82,8 +87,14 @@ export function MonacoPatchEditor({
     const monaco = useCustomMonaco();
     const { editor, handleMount } = useEditorInstance(onEditorChange);
 
-    const { cursorStyle, font, fontLigatures, fontSize, prettierConfig } =
-        useSettings();
+    const {
+        cursorStyle,
+        font,
+        fontLigatures,
+        fontSize,
+        prettierConfig,
+        showPlayingCode,
+    } = useSettings();
     const codeStyle = codeStyleFromPrettier(
         resolvePrettierOptions(prettierConfig),
     );
@@ -123,7 +134,8 @@ export function MonacoPatchEditor({
         onRemoteBufferContent,
         openFiles,
     });
-    useSlotDiffHighlights({ editor, monaco });
+    useMovedModels({ monaco, moves: bufferMoves, openFiles });
+    useSlotDiffHighlights({ editor, monaco, showPlayingCode });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);
     useEditorMouseGestures({
@@ -147,9 +159,7 @@ export function MonacoPatchEditor({
                 <Editor
                     height="100%"
                     path={formatPath(currentFile)}
-                    language={
-                        currentFile.endsWith('.json') ? 'json' : PATCH_LANGUAGE
-                    }
+                    language={bufferLanguage(currentFile)}
                     theme={MONACO_THEME_ID}
                     defaultValue={value}
                     onChange={handleEditorChange}

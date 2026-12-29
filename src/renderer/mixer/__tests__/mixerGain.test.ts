@@ -161,9 +161,7 @@ describe('reset', () => {
 
     test('of a track written as .track() lets a later drag write it again', () => {
         const source = "lead: $sine('c4').track({ gain: 3 })\n";
-        const { mixer, text } = mixerOn(source, [
-            track('lead', { fromTrack: true }),
-        ]);
+        const { mixer, text } = mixerOn(source, [track('lead')]);
         mixer.gain.reset('lead');
         expect(text()).toBe(SOURCE);
         mixer.gain.change('lead', -6, false);

@@ -68,7 +68,7 @@
     position: relative;
 }
 
-/* The patch's $v.out, drawn behind the code. */
+/* The patch's picture, drawn behind the code. */
 .video-backdrop {
     position: absolute;
     inset: 0;

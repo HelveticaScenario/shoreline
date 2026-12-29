@@ -8,7 +8,7 @@ describe('$v inputs from the audio graph', () => {
         it('binds a slider to a uniform slot carrying its current value', () => {
             const { video } = exec(`
                 const freq = $slider('Freq', 4, 1, 10);
-                const v = $v.out($v.solid($v.osc(freq), 0, 0));
+                v: $v.solid($v.osc(freq), 0, 0);
             `);
             expect(video!.uniforms).toEqual([
                 {
@@ -18,14 +18,14 @@ describe('$v inputs from the audio graph', () => {
                     value: 4,
                 },
             ]);
-            expect(video!.wgsl).toContain('u.slots[0][0]');
+            expect(video!.tracks[0].pass.wgsl).toContain('u.slots[0][0]');
         });
 
         it('shares one slot between every use of a control', () => {
             const { video } = exec(`
                 const amt = $slider('Amt', 0.5, 0, 1);
                 const a = $v.osc(3, amt);
-                const v = $v.out($v.solid(a, amt, $slider('Other', 1, 0, 2)));
+                v: $v.solid(a, amt, $slider('Other', 1, 0, 2));
             `);
             expect(
                 video!.uniforms.map((u) =>
@@ -36,7 +36,7 @@ describe('$v inputs from the audio graph', () => {
 
         it('binds a button as 0 until pressed', () => {
             const { video } = exec(`
-                const v = $v.out($v.solid($btn('Flash'), 0, 0));
+                v: $v.solid($btn('Flash'), 0, 0);
             `);
             expect(video!.uniforms).toEqual([
                 {
@@ -57,12 +57,14 @@ describe('$v inputs from the audio graph', () => {
 
         it('publishes an audio signal through a tap bound to a uniform slot', () => {
             const result = exec(`
-                const v = $v.out($v.solid($sine('1hz').range(0, 1), 0, 0));
+                v: $v.solid($sine('1hz').range(0, 1), 0, 0);
             `);
             expect(result.video!.uniforms).toEqual([
                 { kind: 'tap', slot: 0, tap: 0, value: 0 },
             ]);
-            expect(result.video!.wgsl).toContain('u.slots[0][0]');
+            expect(result.video!.tracks[0].pass.wgsl).toContain(
+                'u.slots[0][0]',
+            );
             const [tap] = result.patch.modules.filter(
                 (m) => m.moduleType === '_videoTap',
             );
@@ -72,7 +74,7 @@ describe('$v inputs from the audio graph', () => {
         it('shares one tap between every use of a signal', () => {
             const found = taps(`
                 const lfo = $sine('1hz').range(0, 1);
-                const v = $v.out($v.solid(lfo, $v.osc(lfo), 0));
+                v: $v.solid(lfo, $v.osc(lfo), 0);
             `);
             expect(found).toHaveLength(1);
         });
@@ -81,7 +83,7 @@ describe('$v inputs from the audio graph', () => {
             const { video } = exec(`
                 const a = $sine('1hz').range(0, 1);
                 const b = $saw('2hz').range(0, 1);
-                const v = $v.out($v.solid(a, b, 0));
+                v: $v.solid(a, b, 0);
             `);
             expect(
                 video!.uniforms.map((u) => u.kind === 'tap' && u.tap),
@@ -90,16 +92,14 @@ describe('$v inputs from the audio graph', () => {
 
         it('uses a control directly rather than through a tap', () => {
             expect(
-                taps(
-                    `const v = $v.out($v.solid($slider('Level', 1, 0, 1), 0, 0));`,
-                ),
+                taps(`v: $v.solid($slider('Level', 1, 0, 1), 0, 0);`),
             ).toHaveLength(0);
         });
 
         it('sums a signal of several channels through one tap', () => {
             const found = taps(`
                 const pair = $c($sine('1hz'), $sine('2hz'));
-                const v = $v.out($v.solid(pair, $v.osc(pair), 0));
+                v: $v.solid(pair, $v.osc(pair), 0);
             `);
             expect(found).toHaveLength(1);
             expect(found[0].params.input).toHaveLength(2);
@@ -108,7 +108,7 @@ describe('$v inputs from the audio graph', () => {
         it('shares a tap between a one-channel collection and its output', () => {
             const found = taps(`
                 const lfo = $sine('1hz');
-                const v = $v.out($v.solid(lfo, $c(lfo), 0));
+                v: $v.solid(lfo, $c(lfo), 0);
             `);
             expect(found).toHaveLength(1);
         });
@@ -119,9 +119,7 @@ describe('$v inputs from the audio graph', () => {
                 (_, i) => `$v.osc($sine(${i + 1}))`,
             ).join(', ');
             expect(() =>
-                exec(
-                    `const f = [${reads}]; const v = $v.out($v.solid(f[0], 0, 0));`,
-                ),
+                exec(`const f = [${reads}]; v: $v.solid(f[0], 0, 0);`),
             ).toThrow(/at most 64 audio signals/);
         });
 
@@ -141,16 +139,14 @@ describe('$v inputs from the audio graph', () => {
 
     describe('patterns', () => {
         it('takes a pattern as an audio signal', () => {
-            const { video } = exec(
-                `const v = $v.out($v.hsv($('0 1.25 2.5'), 5, 5));`,
-            );
+            const { video } = exec(`v: $v.hsv($('0 1.25 2.5'), 5, 5);`);
             expect(video!.uniforms.map((u) => u.kind)).toEqual(['tap']);
         });
 
         it.each([
-            `const v = $v.out($v.hsv($v.fromAudio($('0 1'))));`,
-            `const v = $scopeXY($stereo($('c3 e3'), $sine('c4')))`,
-            `const v = $v.scopeXY($stereo($sine('c4'), $sine('g4')), { persistence: $('0.2 0.9') }).out()`,
+            `v: $v.hsv($v.fromAudio($('0 1')));`,
+            `v: $v.scopeXY($stereo($('c3 e3'), $sine('c4')))`,
+            `v: $v.scopeXY($stereo($sine('c4'), $sine('g4')), { persistence: $('0.2 0.9') })`,
         ])('plays a pattern through its $cycle: %s', (source) => {
             const { patch } = exec(source);
             expect(
@@ -162,12 +158,14 @@ describe('$v inputs from the audio graph', () => {
     describe('fromAudio', () => {
         it('reads a window of an audio signal along the horizontal ramp', () => {
             const { video, patch } = exec(`
-                const v = $v.out($v.solid($v.fromAudio($sine('110hz'), $v.ramp(), { samples: 256 }), 0, 0));
+                v: $v.solid($v.fromAudio($sine('110hz'), $v.ramp(), { samples: 256 }), 0, 0);
             `);
             expect(video!.histories).toEqual([
                 { samples: 256, tap: 0, trigger: true },
             ]);
-            expect(video!.wgsl).toContain('history_sample(0, ');
+            expect(video!.tracks[0].pass.wgsl).toContain(
+                'history_sample(tex_0, 0, ',
+            );
             expect(
                 patch.modules.filter((m) => m.moduleType === '_videoTap'),
             ).toHaveLength(1);
@@ -175,13 +173,13 @@ describe('$v inputs from the audio graph', () => {
 
         it('defaults to the horizontal ramp and 512 samples', () => {
             const { video } = exec(
-                `const v = $v.out($v.solid($v.fromAudio($saw('55hz')), 0, 0));`,
+                `v: $v.solid($v.fromAudio($saw('55hz')), 0, 0);`,
             );
             expect(video!.histories[0]).toMatchObject({
                 samples: 512,
                 trigger: true,
             });
-            expect(video!.wgsl).toContain(
+            expect(video!.tracks[0].pass.wgsl).toContain(
                 'let v0: vec4f = vec4f(vec3f(uv.x), 1.0);',
             );
         });
@@ -191,7 +189,7 @@ describe('$v inputs from the audio graph', () => {
                 const lfo = $sine('2hz');
                 const a = $v.fromAudio(lfo);
                 const b = $v.fromAudio(lfo, $v.ramp('vertical'));
-                const v = $v.out($v.solid(a, b, lfo));
+                v: $v.solid(a, b, lfo);
             `);
             expect(video!.histories).toHaveLength(1);
             expect(
@@ -203,7 +201,7 @@ describe('$v inputs from the audio graph', () => {
         it('gives a different window length its own row', () => {
             const { video } = exec(`
                 const lfo = $sine('2hz');
-                const v = $v.out($v.solid($v.fromAudio(lfo, 0.5, { samples: 64 }), $v.fromAudio(lfo, 0.5, { samples: 128 }), 0));
+                v: $v.solid($v.fromAudio(lfo, 0.5, { samples: 64 }), $v.fromAudio(lfo, 0.5, { samples: 128 }), 0);
             `);
             expect(video!.histories.map((h) => h.samples)).toEqual([64, 128]);
         });
@@ -231,7 +229,7 @@ describe('$v inputs from the audio graph', () => {
 
         it('shows the sum of a signal of several channels', () => {
             const { patch, video } = exec(
-                `const v = $v.out($v.fromAudio($c($sine('1hz'), $sine('2hz'))));`,
+                `v: $v.fromAudio($c($sine('1hz'), $sine('2hz')));`,
             );
             expect(video!.histories).toHaveLength(1);
             const [tap] = patch.modules.filter(
@@ -246,10 +244,10 @@ describe('$v inputs from the audio graph', () => {
             const result = exec(`
                 const level = $v.toCV($v.ramp(), { x: 0.25, y: 0.75, size: 0.1 });
                 out: $sine(level.range(100, 200));
-                const v = $v.out($v.hsv(0.5));
+                v: $v.hsv(0.5);
             `);
-            expect(result.video!.cvSamples).toEqual([
-                { id: '__videoCV_0', index: 0, size: 0.1, x: 0.25, y: 0.75 },
+            expect(result.video!.previews.map((p) => p.cv)).toEqual([
+                { id: '__videoCV_0', size: 0.1, x: 0.25, y: 0.75 },
             ]);
             const cv = result.patch.modules.find((m) => m.id === '__videoCV_0');
             expect(cv?.moduleType).toBe('$signal');
@@ -258,9 +256,9 @@ describe('$v inputs from the audio graph', () => {
         it('defaults to the whole frame', () => {
             const { video } = exec(`
                 const cv = $v.toCV($v.ramp());
-                const v = $v.out($v.hsv(0.5));
+                v: $v.hsv(0.5);
             `);
-            expect(video!.cvSamples[0]).toMatchObject({
+            expect(video!.previews[0].cv).toMatchObject({
                 size: 0.5,
                 x: 0.5,
                 y: 0.5,
@@ -271,20 +269,25 @@ describe('$v inputs from the audio graph', () => {
             const { video, videoPreviews } = exec(`
                 const p = $v.preview($v.ramp());
                 const cv = $v.toCV($v.ramp('vertical'));
-                const v = $v.out($v.preview($v.hsv(0.5), { view: 'vectorscope' }));
+                v: $v.preview($v.hsv(0.5), { view: 'vectorscope' });
             `);
             expect(videoPreviews.map((p) => p.index)).toEqual([0, 2]);
-            expect(video!.cvSamples.map((c) => c.index)).toEqual([1]);
-            expect(video!.previewCount).toBe(3);
+            expect(video!.previews.map((p) => p.cv?.id)).toEqual([
+                undefined,
+                '__videoCV_0',
+                undefined,
+            ]);
         });
 
         it('closes the loop: video drives audio drives video', () => {
             const { video } = exec(`
                 const level = $v.toCV($v.ramp(), { x: 0.9, size: 0.02 });
-                const v = $v.out($v.solid(level, level, level));
+                v: $v.solid(level, level, level);
             `);
             expect(video!.uniforms.map((u) => u.kind)).toEqual(['tap']);
-            expect(video!.cvSamples).toHaveLength(1);
+            expect(video!.previews.map((p) => p.cv !== undefined)).toEqual([
+                true,
+            ]);
         });
 
         it('rejects a region that is empty or not finite', () => {

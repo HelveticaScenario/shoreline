@@ -28,7 +28,7 @@ Everyone works in the host's workspace folder, on the same open tabs:
 | Action                                    | What happens                                                                |
 | ----------------------------------------- | --------------------------------------------------------------------------- |
 | Opening a tab, even an untitled one       | It opens for everyone                                                       |
-| Typing in a file                          | Everyone sees it as you type, with your cursor and selection in your color  |
+| Typing in a file                          | Everyone sees it as you type, with your name, cursor and selection          |
 | Undo and redo                             | Only your own edits are undone, never someone else's                        |
 | Saving (<Key command="shoreline.save" />) | The file is saved on the host's computer, with everyone's edits             |
 | Renaming, moving or deleting a file       | It changes on the host's computer and for every guest                       |
@@ -47,12 +47,15 @@ you leave.
 
 ## Moving controls
 
-Everyone hears you move a slider, button, mixer fader, EQ band or keyframe:
+Everyone hears you move a slider, button, audio mixer fader, EQ band or keyframe, and
+sees you move a fader or knob of the video mixer:
 
-- **While you drag**, everyone hears it move and sees the value change in the
-  code.
+- **While you drag**, everyone hears or sees it move, and sees the value change in
+  the code.
 - **When you let go**, the last value is written to the code, and one undo takes
-  the whole drag back. A `$toggleBtn`, mute or solo is written as you click it.
+  the whole drag back. A `$toggleBtn`, mute, solo or blend is written as you
+  click it. Undo leaves it as it is: click again to change it back, or pick the
+  earlier blend.
 - **A `$btn`** plays for everyone for as long as you hold it.
 - **Scope settings** (height, range, timebase and trigger) are written to the
   code when you let go, and take effect with the next update.
@@ -66,9 +69,38 @@ each other up:
 - **Your update plays your edits.** Edits the others haven't played yet stay as
   they are, and their half-typed code never stops your update. A mistake in your
   own edits does stop it, and only you see the error.
-- **An edit belongs to whoever changed it last**, until it plays or is put back
-  to what is playing. The editor outlines your edits in one color and everyone
-  else's in another.
-- **When someone leaves**, their edits stay in the code in a third color, and
+- **If your edits need someone else's**, such as a `const` or a track they
+  haven't played yet, Shoreline shows you theirs and asks before it plays them
+  along with yours.
+- **An edit belongs to whoever touched it last**, until it plays or is put back
+  to what is playing. Typing, pasting, moving and renaming all count. What you
+  move is yours, with whatever someone else had changed in it.
+- **A new track or module is one piece until it first plays.** Whoever touched
+  any of it last has all of it, so agree on who updates it. Spacing it out takes
+  nothing.
+- **In code that is playing, each option, value and list entry is its own
+  piece.** If someone gives a playing module `{ fm: 1 }` and you add `sync: 2` to
+  it, either of you can update first. The braces, commas and spacing are nobody's
+  and follow by themselves.
+- **Moving a control or formatting never changes whose code it is.**
+- **When someone leaves**, their edits stay in the code in mauve, and
   nobody else's update plays them. They get them back when they rejoin, unless
   someone else has changed them since.
+
+Your edits are blue, like your cursor and selection, and everyone else's are
+orange. If one of yours turns orange, someone else has changed it and it is theirs.
+The others' names and cursors have colors of their own, never either of those.
+
+## Undoing together
+
+- **Undo takes back only what you did.** What others have written since stays, with
+  the braces and commas it needs. If you undo adding options while someone else's
+  are among them, theirs stay.
+- **Undo gives back what you took.** Undoing a change to someone's edit makes it
+  theirs again. If someone else has changed it since, it stays with them.
+- **What someone else deleted stays deleted.** Undo skips a change of yours that
+  they deleted, and takes back the edit you made before it, which can be in another
+  track. Redo brings that one back.
+- **Whoever deleted your code can bring it back.** When they undo deleting it, it is
+  as you wrote it, and yours again.
+- **Redo makes your edit again**, so what it changes is yours.

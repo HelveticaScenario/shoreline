@@ -54,8 +54,6 @@ export interface MixerSessionHost {
         main: boolean | undefined,
         bufferPath?: string,
     ): void;
-    /** The Host applied an action that takes the value out of track `key`'s code. */
-    dropTrack(key: string): void;
 }
 
 /** Record a mixer action on track `trackKey` as the committed control intent of `bufferId`. */
@@ -76,8 +74,7 @@ export function syncMixerIntent(
 
 /**
  * Preview `action` on track `trackKey` in `target`'s model, finding the track
- * by name; returns whether the model shows it and whether it takes the value
- * out of the track's code.
+ * by name; returns whether the model shows it.
  */
 export function previewMixerAction(
     target: string,
@@ -85,7 +82,7 @@ export function previewMixerAction(
     action: MixerControlAction,
     main: boolean | undefined,
     style: CodeStyle,
-): { previewed: boolean; dropsTrack: boolean } {
+): boolean {
     const source = getSessionModelText(target);
     const computed =
         source === null
@@ -95,15 +92,12 @@ export function previewMixerAction(
                   { action, bufferPath: target, kind: 'mixer', main, trackKey },
                   { style },
               );
-    const previewed =
+    return (
         computed !== null &&
         computed.result.applied &&
         computed.edits !== undefined &&
-        applySessionCodePreview(target, computed.edits);
-    return {
-        dropsTrack: previewed && computed?.result.dropsTrack === true,
-        previewed,
-    };
+        applySessionCodePreview(target, computed.edits)
+    );
 }
 
 /** End a session mixer drag at `action`, landing its preview or committing through the Host. */
@@ -112,7 +106,6 @@ function finishMixerDrag({
     bufferPath,
     liveAudioChanged,
     main,
-    onDropsTrack,
     previewed,
     trackKey,
 }: {
@@ -120,7 +113,6 @@ function finishMixerDrag({
     bufferPath: string;
     liveAudioChanged: boolean;
     main: boolean | undefined;
-    onDropsTrack: () => void;
     previewed: boolean;
     trackKey: string;
 }): void {
@@ -144,11 +136,6 @@ function finishMixerDrag({
                   trackKey,
               }
             : undefined,
-        onApplied: (res) => {
-            if (res.dropsTrack) {
-                onDropsTrack();
-            }
-        },
         previewed,
     });
 }
@@ -263,7 +250,6 @@ export class MixerSessionDrags {
                 bufferPath,
                 liveAudioChanged,
                 main,
-                onDropsTrack: () => this.host.dropTrack(key),
                 previewed,
                 trackKey: key,
             });

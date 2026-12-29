@@ -1,6 +1,6 @@
 /**
- * The ways `.trans` lines its two patterns up, after Strudel. They mirror the
- * Rust `SpAlignmentMode` enum; bare `.trans(...)` is `in`.
+ * The ways `.trans` and `.shift` line two patterns up, after Strudel. They
+ * mirror the Rust `SpAlignmentMode` enum; called bare, each method is `in`.
  */
 export const ALIGNMENT_MODES = [
     'in',

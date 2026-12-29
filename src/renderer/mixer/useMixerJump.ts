@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { getBufferId } from '../app/buffers';
+import { findBuffer } from '../app/bufferList';
 import type { EditorBuffer } from '../types/editor';
 import type { MixerController } from './MixerController';
 
@@ -17,7 +17,7 @@ export function useMixerJump({
 }: {
     mixer: MixerController;
     buffers: EditorBuffer[];
-    /** Stable id of the buffer the editor shows. */
+    /** Path identity of the buffer the editor shows. */
     visibleBufferId: string | undefined;
     /** Show the buffer with this path identity in the editor. */
     showBuffer: (bufferId: string) => void;
@@ -33,9 +33,12 @@ export function useMixerJump({
     useEffect(() => {
         mixer.edits.setVisibleBuffer(visibleBufferId);
         const key = pendingRef.current;
-        const offset = key === null ? null : mixer.edits.labelOffset(key);
+        if (key === null || !mixer.edits.showsTracks()) {
+            return;
+        }
+        pendingRef.current = null;
+        const offset = mixer.edits.labelOffset(key);
         if (offset !== null) {
-            pendingRef.current = null;
             jumpTo(offset);
         }
     }, [visibleBufferId, mixer, jumpTo]);
@@ -46,10 +49,14 @@ export function useMixerJump({
             jumpTo(offset);
             return;
         }
-        const source = buffers.find((b) => b.id === mixer.edits.sourceId);
-        if (source) {
+        const { path } = mixer.edits.buffer;
+        if (
+            path !== null &&
+            findBuffer(buffers, path) &&
+            !mixer.edits.showsTracks()
+        ) {
             pendingRef.current = key;
-            showBuffer(getBufferId(source));
+            showBuffer(path);
         }
     };
 }

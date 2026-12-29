@@ -4,7 +4,7 @@ import type { SemanticControlIntent } from '../../shared/sessionTypes';
 import { unformatPath } from '../components/monaco/monacoHelpers';
 import { fromSessionBufferPath } from './sessionBridge';
 import type { PreviewOptions } from './yjsPreviewOps';
-import type { TextEdit } from './yjsPreviewRegions';
+import type { SourceEdit } from '@shoreline/lang';
 
 /** The slash `formatPath` puts before an untitled buffer or a Windows path. */
 const ADDED_SLASH = /^\/(?=untitled[-:]|[a-zA-Z]:[\\/]|\\)/;
@@ -25,11 +25,12 @@ export function modelUriToBufferId(
  * session-relative path or a buffer id and resolves it here.
  */
 export interface SessionEditorBinding {
+    rename(oldBufferId: string, newBufferId: string): void;
     resyncModel(bufferId: string): void;
     syncLocalPreviewToYjs(bufferId: string): boolean;
     applyCodePreviewEdits(
         bufferId: string,
-        edits: readonly TextEdit[],
+        edits: readonly SourceEdit[],
         options?: PreviewOptions,
     ): boolean;
     getModelText(bufferId: string): string | null;
@@ -52,6 +53,14 @@ function bufferIdOf(pathOrBufferId: string): string {
     return fromSessionBufferPath(pathOrBufferId) ?? pathOrBufferId;
 }
 
+/** Keep the doc and undo history of a buffer whose id changed. */
+export function renameSessionDoc(
+    oldBufferId: string,
+    newBufferId: string,
+): void {
+    editorBinding?.rename(oldBufferId, newBufferId);
+}
+
 /** Reconcile a local Monaco model back to its authoritative `Y.Doc` text. */
 export function resyncSessionModel(bufferPath: string): void {
     editorBinding?.resyncModel(bufferIdOf(bufferPath));
@@ -71,7 +80,7 @@ export function syncLocalPreviewToYjs(bufferPath: string): boolean {
  */
 export function applySessionCodePreview(
     pathOrBufferId: string,
-    edits: readonly TextEdit[],
+    edits: readonly SourceEdit[],
     owner?: string,
 ): boolean {
     return (

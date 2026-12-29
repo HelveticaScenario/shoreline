@@ -14,22 +14,28 @@ export interface TrackLabel {
     prefixLength: number;
     /** The name as the mixer shows it: underscores read as spaces. */
     displayName: string;
-    /** Stereo base channel, or the mono channel. */
+    /** Stereo base channel, or the mono channel. On a picture, its number. */
     channel: number;
     mono: boolean;
     /** The group track this track plays into instead of output channels. */
     group: string | null;
 }
 
+/** The picture that a picture labelled `label` plays into, or null for one in a group. */
+export const pictureNumberOf = ({
+    channel,
+    group,
+}: TrackLabel): number | null => (group === null ? channel : null);
+
 const MAX_STEREO_CHANNEL = 62;
 const MAX_MONO_CHANNEL = 63;
 
 const FORMAT_HINT =
-    "Track labels are name, _name (muted), S_name (soloed) or S__name (both), optionally followed by $channel, $channelm for a mono track, or $group for a group track's name, e.g. bass$2 or kick$drums";
+    "Track labels are name, _name (muted), S_name (soloed) or S__name (both), optionally followed by $channel, $channelm for a mono track, or $group for a group track's name, e.g. bass$2 or kick$drums. After a picture's name, the number is the picture it plays into";
 
 /** The message for the label `name` on a statement that is no value. */
 export function labelTargetMessage(name: string): string {
-    return `\`${name}\`: a track label goes before a signal or a $bus`;
+    return `\`${name}\`: a track label goes before a signal, a picture or a $bus`;
 }
 
 /** Prefix length and state of `text`'s mute/solo prefix (`_`, `s_`/`S_`, `S__`/`_S_`). */

@@ -1,0 +1,3 @@
+kind: New
+body: 'End a picture''s label in `$` and a number from 1 to 15 to draw it off the screen, and read its last frame in any track with `$v.src(1)`. Tracks of one number share its picture, so several can leave one trail: `trail$1: $v.src(1).scale(1.03).mult(0.95)` and `dot$1: $v.hsv(0.6).mask($v.shape(0.1))`, shown by `show: $v.src(1)`. The trail fades out to nothing, so the pictures on the lines above `show` come through. `$v.src(0)` reads the last frame of the screen.'
+time: 2026-12-28T09:06:58.569233-05:00

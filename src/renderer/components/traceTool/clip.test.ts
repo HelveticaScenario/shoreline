@@ -25,4 +25,10 @@ describe('clip', () => {
             "$ramp('3hz').range(0, 0.3333)",
         );
     });
+
+    it('shows the clip on a labelled scope', () => {
+        expect(tracedClipSnippet('a.trace.svg', 8)).toMatch(
+            /\nbeam: \$v\.scopeXY\(pen\)$/,
+        );
+    });
 });

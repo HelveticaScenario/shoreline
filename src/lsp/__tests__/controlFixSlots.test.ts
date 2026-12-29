@@ -126,7 +126,7 @@ describe('required API params', () => {
         for (const call of [
             `$v.layer(|)`,
             `$v.invert(|)`,
-            `$scopeXY(|)`,
+            `$v.scopeXY(|)`,
             `$sine('c4').range(|)`,
             `$v.osc(1).scale(|)`,
         ]) {

@@ -1,5 +1,5 @@
 const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/y;
-const COMMENT = /\/\/.*|\/\*[^]*?(?:\*\/|$)/y;
+const COMMENT = /\/\/.*|\/\*(?:[^]*?\*\/|.*)/y;
 const STRING = /(["'])(?:\\(?:\r\n|[^])|(?!\1)[^\\\n\r])*\1?/y;
 const REGEX = /\/(?:\\.|\[(?:\\.|[^\\\]\n\r])*\]|[^\\/[\n\r])+\//y;
 const REST_OF_LINE = /.*/y;
@@ -89,7 +89,7 @@ export function textEnd(source: string, at: number): number | null {
 }
 
 /** Where the text, template or character at `at`, in `templates` templates, ends. */
-function pieceEnd(source: string, at: number, templates: number): number {
+export function pieceEnd(source: string, at: number, templates = 0): number {
     return (
         textEnd(source, at) ??
         (source[at] === '`'
@@ -103,7 +103,7 @@ function pieceEnd(source: string, at: number, templates: number): number {
 /**
  * Where each line after `start` starts, except those in a comment or a
  * template. The text need not be valid: a string ends with its line, and so
- * does a template that nothing closes.
+ * does a comment or a template that nothing closes.
  */
 export function* codeLineStarts(
     source: string,
@@ -111,7 +111,7 @@ export function* codeLineStarts(
 ): Generator<number> {
     let at = start;
     while (at < source.length) {
-        const end = pieceEnd(source, at, 0);
+        const end = pieceEnd(source, at);
         if (matchEnd(LINE_BREAK, source, at) !== null) {
             yield end;
         }

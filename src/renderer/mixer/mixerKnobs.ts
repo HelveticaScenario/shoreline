@@ -111,7 +111,7 @@ function applyGesture(
     return true;
 }
 
-/** The pan knobs and send dials of the mixer's tracks. */
+/** The pan knobs and send dials of the audio mixer's tracks. */
 export class MixerKnobs {
     constructor(private readonly parts: MixerParts) {}
 

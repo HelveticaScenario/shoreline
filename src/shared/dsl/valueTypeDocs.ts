@@ -226,8 +226,8 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
         ScopeSignal: {
             definition: 'Signal | Signal[]',
             description:
-                'What `$scopeXY` draws: signals and collections, or an array mixing them. Every lane is its own trace, its left side x and its right side y.',
-            examples: ["$scopeXY($stereo($sine('c3'), $sine('g3')))"],
+                'What `$v.scopeXY` draws: signals and collections, or an array mixing them. Every lane is its own trace, its left side x and its right side y.',
+            examples: ["beam: $v.scopeXY($stereo($sine('c3'), $sine('g3')))"],
             name: 'ScopeSignal',
             seeAlso: ['Signal'],
         },

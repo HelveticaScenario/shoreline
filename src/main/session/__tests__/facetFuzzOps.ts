@@ -11,13 +11,18 @@ import {
     brokenBy,
     commitRun,
     dirtyUnits,
+    edits,
     hasPendingAdd,
     hasPendingRemove,
+    holding,
     isReordered,
     settleFixedTrack,
     unitValue,
     locate,
     touch,
+    touchByControl,
+    touchByTyping,
+    typedValue,
     unitKey,
     type Model,
     type TrackModel,
@@ -32,7 +37,13 @@ const TRIGGERS: QueuedTrigger[] = ['Immediate', 'NextBar', 'NextBeat'];
  * with nothing to pick is skipped.
  */
 export type Op =
-    | { k: 'value'; peer: number; pick: number; val: number; retype: boolean }
+    | {
+          k: 'value';
+          peer: number;
+          pick: number;
+          val: number;
+          how: 'edits' | 'retypes' | 'turns';
+      }
     | { k: 'state'; peer: number; track: number; solo: boolean; ui: boolean }
     | {
           k: 'add';
@@ -63,10 +74,14 @@ const peer = fc.nat({ max: PEERS.length - 1 });
 export const opArbitrary: fc.Arbitrary<Op> = fc.oneof(
     {
         arbitrary: fc.record({
+            how: fc.constantFrom(
+                'edits' as const,
+                'retypes' as const,
+                'turns' as const,
+            ),
             k: fc.constant('value' as const),
             peer,
             pick: n,
-            retype: fc.boolean(),
             val: n,
         }),
         weight: 6,
@@ -152,14 +167,29 @@ export const opArbitrary: fc.Arbitrary<Op> = fc.oneof(
 );
 
 type UndoEntry =
-    | { kind: 'value'; key: string; version: number; restore: () => void }
+    | {
+          kind: 'value';
+          key: string;
+          version: number;
+          restore: () => void;
+          /** Who held it before, and what of it played. */
+          before: ReturnType<typeof holding>;
+          /** How many updates had played. */
+          updates: number;
+      }
     | { kind: 'opaque' };
+
+/** A value that only a control writes: `'c25'` for `'c2'`. */
+const turnedTo = (value: string) => value.replace(/(?=['`]?$)/, '5');
 
 /** Drives a `SessionSim` and its model in lockstep. */
 export class FuzzDriver {
     private readonly undoStacks = new Map<string, UndoEntry[]>(
         PEERS.map((p) => [p, []]),
     );
+    /** Who has typed each value of each unit. */
+    private readonly writers = new Map<string, Set<string>>();
+    private updates = 0;
     readonly trace: string[] = [];
 
     constructor(
@@ -188,7 +218,13 @@ export class FuzzDriver {
     }
 
     private edit(peerId: string, start: number, del: number, text: string) {
+        edits(this.model, peerId);
         this.sim.editAt(peerId, start, del, text);
+    }
+
+    private turn(peerId: string, start: number, del: number, text: string) {
+        edits(this.model, peerId);
+        this.sim.hostControlEdit(peerId, start, start + del, text);
     }
 
     private endLocalOp(peerId: string, entry: UndoEntry) {
@@ -242,15 +278,43 @@ export class FuzzDriver {
                 const key = `${t.spec.name}:prefix`;
                 const [start, len] = locate(m, key);
                 const before = t.prefix.live;
-                if (op.ui) {
-                    this.sim.hostControlEdit(p, start, start + len, next);
-                } else {
-                    this.edit(p, start, len, next);
+                if (before === '') {
+                    t.bareBy = null;
                 }
-                t.prefix.live = next;
-                touch(m, unitKey.state(t), p);
-                if (!op.ui) {
-                    this.pushValueUndo(p, unitKey.state(t), () => {
+                if (op.ui) {
+                    this.turn(p, start, len, next);
+                    touchByControl(
+                        m,
+                        unitKey.state(t),
+                        p,
+                        () => t.prefix.live,
+                        () => {
+                            t.prefix.live = next;
+                        },
+                    );
+                } else {
+                    const was = holding(m, unitKey.state(t));
+                    this.edit(p, start, len, next);
+                    touchByTyping(
+                        m,
+                        unitKey.state(t),
+                        p,
+                        () => t.prefix.live,
+                        () => {
+                            t.prefix.live = next;
+                        },
+                    );
+                    // Whoever types what plays is done with the edit.
+                    const isPlayed = next === t.prefix.committed;
+                    if (before === '' && !isPlayed && was.holder !== p) {
+                        t.bareBy = was.holder;
+                    }
+                    // Deleting what was added to an edit gives it back.
+                    const isBack = next === '' && t.prefix.committed !== '';
+                    if (isBack && t.bareBy) {
+                        m.owners.set(unitKey.state(t), t.bareBy);
+                    }
+                    this.pushValueUndo(p, unitKey.state(t), was, () => {
                         t.prefix.live = before;
                     });
                 }
@@ -334,12 +398,13 @@ export class FuzzDriver {
                     text(b) + text(a),
                 );
                 t.liveOrder.splice(i, 2, b, a);
+                t.swapped = [a, b];
                 // Both modules are retyped, so neither earlier edit can be undone.
                 for (const x of [a, b]) {
                     const key = unitKey.mod(t, x);
                     m.versions.set(key, (m.versions.get(key) ?? 0) + 1);
                 }
-                touch(m, unitKey.body(t), p);
+                touch(m, unitKey.order(t), p);
                 this.endLocalOp(p, { kind: 'opaque' });
                 return `${p} swaps .${a} and .${b} in ${t.spec.name}`;
             }
@@ -357,6 +422,11 @@ export class FuzzDriver {
                     return null;
                 }
                 const name = choices[op.pick % choices.length];
+                // Whoever types a break again that they took out has only put
+                // back the one that was there.
+                if (t.fixed?.mod === name && t.fixed.by === p) {
+                    return null;
+                }
                 const live = t.mods.get(name)!.live!;
                 const [start] = locate(m, `${t.spec.name}:m:${name}:val`);
                 if (op.unclosed) {
@@ -364,13 +434,29 @@ export class FuzzDriver {
                 } else {
                     this.edit(p, start + live.length, 0, ' +');
                 }
-                t.broken = {
+                const broken: TrackModel['broken'] = {
                     before: new Map(
                         dirtyUnits(m)
                             .filter((u) => u.track === t)
+                            // Whoever fixes what one performer typed and broke
+                            // takes it over, as does whoever types some of a
+                            // module that never played again.
+                            .filter(
+                                ({ key }) =>
+                                    key !== unitKey.mod(t, name) ||
+                                    (m.owners.get(key) !== p &&
+                                        (t.mods.get(name)!.committed !== null ||
+                                            !op.unclosed)),
+                            )
                             .map((u) => [
                                 u.key,
                                 {
+                                    isDeleted:
+                                        op.unclosed &&
+                                        u.key === unitKey.mod(t, name),
+                                    isTaken:
+                                        u.key === unitKey.mod(t, name) &&
+                                        t.mods.get(name)!.committed === null,
                                     owner: m.owners.get(u.key)!,
                                     value: unitValue(t, u.key),
                                 },
@@ -380,9 +466,17 @@ export class FuzzDriver {
                     mod: name,
                     style: op.unclosed ? 'unclosed' : 'dangling',
                 };
-                touch(m, unitKey.mod(t, name), p);
+                touchByTyping(
+                    m,
+                    unitKey.mod(t, name),
+                    p,
+                    () => typedValue(t, name),
+                    () => {
+                        t.broken = broken;
+                    },
+                );
                 this.endLocalOp(p, { kind: 'opaque' });
-                return `${p} breaks .${name} in ${t.spec.name} (${t.broken.style})`;
+                return `${p} breaks .${name} in ${t.spec.name} (${broken.style})`;
             }
             case 'fix': {
                 const brokenTracks = m.tracks.filter((x) => x.broken);
@@ -411,21 +505,31 @@ export class FuzzDriver {
         p: string,
         trigger: QueuedTrigger = 'Immediate',
     ): Promise<string> {
-        const hasClaims = Object.values(this.sim.claimOwners()).includes(p);
         const ownError = brokenBy(this.model, p);
         if (ownError) {
             await expect(this.sim.run(p, trigger)).rejects.toThrow(
-                /DSL execution error/,
+                /not finished/,
             );
             return `${p} commits (${trigger}), refused by its own syntax error`;
         }
         await this.sim.run(p, trigger);
-        commitRun(this.model, p, hasClaims);
-        return `${p} commits (${trigger}${hasClaims ? '' : ', unscoped'})`;
+        this.updates++;
+        commitRun(this.model, p);
+        return `${p} commits (${trigger})`;
     }
 
-    fix(t: TrackModel, p: string, val: string): string {
+    fix(t: TrackModel, p: string, wanted: string): string {
         const broken = t.broken!;
+        // The end of a module that is gone from right behind it, typed there,
+        // reads as that end and not as new.
+        const isGone = (each: string) =>
+            [...t.mods.values()].some(
+                ({ committed, live }) => live === null && committed === each,
+            );
+        const val =
+            broken.style === 'unclosed' && isGone(wanted)
+                ? (PARAM_POOL.find((each) => !isGone(each)) ?? wanted)
+                : wanted;
         const mod = t.mods.get(broken.mod)!;
         const [start] = locate(
             this.model,
@@ -433,12 +537,24 @@ export class FuzzDriver {
         );
         if (broken.style === 'unclosed') {
             this.edit(p, start, 0, `${val})`);
+        } else if (mod.live === val) {
+            this.edit(p, start + val.length, 2, '');
         } else {
             this.edit(p, start, mod.live!.length + 2, val);
         }
-        mod.live = val;
-        touch(this.model, unitKey.mod(t, broken.mod), p);
-        settleFixedTrack(this.model, t);
+        const key = unitKey.mod(t, broken.mod);
+        t.fixed = { by: p, mod: broken.mod };
+        touchByTyping(
+            this.model,
+            key,
+            p,
+            () => typedValue(t, broken.mod),
+            () => {
+                mod.live = val;
+                t.broken = null;
+            },
+        );
+        settleFixedTrack(this.model, t, broken);
         this.endLocalOp(p, { kind: 'opaque' });
         return `${p} fixes .${broken.mod}(${val}) in ${t.spec.name}`;
     }
@@ -498,26 +614,53 @@ export class FuzzDriver {
         }
         const target = editable[op.pick % editable.length];
         const before = target.get();
-        const options = target.pool.filter((v) => v !== before);
+        // What somebody typed before is theirs again once an undo is back at it,
+        // so controls write values that nobody types.
+        const pool =
+            op.how === 'turns' ? target.pool.map(turnedTo) : target.pool;
+        const options = pool.filter((v) => v !== before);
         const next = options[op.val % options.length];
         const [start, len] = locate(m, target.seg);
-        if (op.retype) {
+        const did = `${p} ${op.how} ${target.seg} ${before} -> ${next}`;
+        if (op.how === 'turns') {
+            this.turn(p, start, len, next);
+            touchByControl(m, target.key, p, target.get, () =>
+                target.set(next),
+            );
+            this.wrote(p, target.key);
+            return did;
+        }
+        const was = holding(m, target.key);
+        if (op.how === 'retypes') {
             this.edit(p, start, len, '');
             this.edit(p, start, 0, next);
         } else {
             this.edit(p, start, len, next);
         }
-        target.set(next);
-        touch(m, target.key, p);
-        this.pushValueUndo(p, target.key, () => target.set(before));
-        return `${p} ${op.retype ? 'retypes' : 'edits'} ${target.seg} ${before} -> ${next}`;
+        touchByTyping(m, target.key, p, target.get, () => target.set(next));
+        this.pushValueUndo(p, target.key, was, () => target.set(before));
+        return did;
     }
 
-    private pushValueUndo(p: string, key: string, restore: () => void) {
+    /** Records that `p` wrote what a unit has now. */
+    private wrote(p: string, key: string) {
+        const what = JSON.stringify([key, holding(this.model, key).value]);
+        this.writers.set(what, (this.writers.get(what) ?? new Set()).add(p));
+    }
+
+    private pushValueUndo(
+        p: string,
+        key: string,
+        before: ReturnType<typeof holding>,
+        restore: () => void,
+    ) {
+        this.wrote(p, key);
         this.endLocalOp(p, {
+            before,
             key,
             kind: 'value',
             restore,
+            updates: this.updates,
             version: this.model.versions.get(key)!,
         });
     }
@@ -544,11 +687,33 @@ export class FuzzDriver {
         if (!this.editable(top.key)) {
             return null;
         }
+        // What someone else wrote too can be theirs once anything has played.
+        const { holder, played, typed, value } = top.before;
+        const writers = this.writers.get(JSON.stringify([top.key, value]));
+        if (
+            top.updates < this.updates &&
+            [...(writers ?? [])].some((writer) => writer !== holder)
+        ) {
+            return null;
+        }
+        const now = holding(this.model, top.key).holder;
+        if (typed?.isTurned && now !== null && now !== p) {
+            // It gave them theirs back, so without it `p` changes that anew.
+            return null;
+        }
         stack.pop();
-        this.sim.peer(p).undo.undo();
+        edits(this.model, p);
+        this.sim.peer(p).undoStep();
         this.sim.peer(p).undo.stopCapturing();
         top.restore();
         touch(this.model, top.key, p);
+        // What was typed before goes on as if the step never was.
+        if (typed) {
+            this.model.typed.set(top.key, typed);
+        }
+        if (holder && holding(this.model, top.key).played === played) {
+            this.model.owners.set(top.key, holder);
+        }
         return `${p} undoes ${top.key}`;
     }
 }

@@ -4,8 +4,6 @@ import type {
     SemanticControlIntent,
 } from '../../shared/sessionTypes';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
-import { isLiveAppliedControlIntent } from '../../shared/liveControlSlotSync';
-import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
@@ -16,59 +14,21 @@ export interface HostControlQueueDeps {
         normalizedPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     getCodeStyle: () => CodeStyle;
-    /** Called right before a live-applied control edit mutates Yjs so committed baselines stay in sync. */
-    onBeforeApplyLiveControl?: (
-        intent: SemanticControlIntent,
-        style: CodeStyle,
-        fromTrackOverride?: boolean,
-    ) => void;
+    /** Writes a control in what plays, before the text changes. */
+    playControl: (intent: SemanticControlIntent) => void;
 }
 
 /**
  * Strict FIFO serialization queue for Host semantic control commits.
- * Resolves Yjs RelativePositions against the freshest doc state and tracks
- * `.track(...)` removals across sequential mixer intents before the next run.
+ * Resolves Yjs RelativePositions against the freshest doc state.
  */
 export class HostControlCommitQueue {
     private queue: Promise<unknown> = Promise.resolve();
-    private readonly droppedTracks = new Set<string>();
 
     constructor(private readonly deps: HostControlQueueDeps) {}
 
     drain(): Promise<unknown> {
         return this.queue;
-    }
-
-    clearBuffer(normalizedPath: string): void {
-        const prefix = `${normalizedPath}\0`;
-        for (const key of [...this.droppedTracks]) {
-            if (key.startsWith(prefix)) {
-                this.droppedTracks.delete(key);
-            }
-        }
-    }
-
-    remapPaths(oldNorm: string, newNorm: string): void {
-        for (const key of [...this.droppedTracks]) {
-            const sep = key.indexOf('\0');
-            if (sep !== -1) {
-                const buf = key.slice(0, sep);
-                const remapped = remapPath(buf, oldNorm, newNorm);
-                if (remapped !== buf) {
-                    this.droppedTracks.delete(key);
-                    this.droppedTracks.add(`${remapped}${key.slice(sep)}`);
-                }
-            }
-        }
-    }
-
-    deletePaths(normalized: string): void {
-        for (const key of [...this.droppedTracks]) {
-            const sep = key.indexOf('\0');
-            if (sep !== -1 && matchesOrUnder(key.slice(0, sep), normalized)) {
-                this.droppedTracks.delete(key);
-            }
-        }
     }
 
     enqueue(
@@ -112,55 +72,26 @@ export class HostControlCommitQueue {
                 }
             }
 
-            let fromTrackOverride: boolean | undefined;
-            let trackKeyForDrop: string | undefined;
-            if (normalized.kind === 'mixer' && !normalized.main) {
-                trackKeyForDrop = `${normalized.bufferPath}\0${normalized.trackKey}`;
-                if (this.droppedTracks.has(trackKeyForDrop)) {
-                    fromTrackOverride = false;
-                }
-            }
-
-            const style = this.deps.getCodeStyle();
-            const computed = computeSemanticControlCommit(
+            const { edits, result } = computeSemanticControlCommit(
                 currentSource,
                 normalized,
                 {
-                    fromTrackOverride,
                     resolvedAnchor,
-                    style,
+                    style: this.deps.getCodeStyle(),
                 },
             );
-            if (
-                computed.result.applied &&
-                computed.edits &&
-                computed.edits.length > 0
-            ) {
-                if (isLiveAppliedControlIntent(normalized)) {
-                    this.deps.onBeforeApplyLiveControl?.(
-                        normalized,
-                        style,
-                        fromTrackOverride,
-                    );
-                }
+            // What plays can differ from a text that has the value already.
+            if (result.applied || result.reason === 'no-change') {
+                this.deps.playControl(normalized);
+            }
+            if (result.applied && edits && edits.length > 0) {
                 this.deps.docs.applyHostAtomicEdits(
                     normalized.bufferPath,
-                    computed.edits,
+                    edits,
                     authorPeerId,
                 );
-                if (
-                    trackKeyForDrop &&
-                    normalized.kind === 'mixer' &&
-                    normalized.action.type !== 'state'
-                ) {
-                    if (computed.result.dropsTrack) {
-                        this.droppedTracks.add(trackKeyForDrop);
-                    } else {
-                        this.droppedTracks.delete(trackKeyForDrop);
-                    }
-                }
             }
-            return computed.result;
+            return result;
         });
         this.queue = task.catch(() => {});
         return task;

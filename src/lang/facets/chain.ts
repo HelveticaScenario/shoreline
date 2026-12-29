@@ -1,47 +1,33 @@
 import {
     isIdentifier,
     outerRange,
+    type CallExpression,
     type ShorelineNode,
     type SourceSpan,
 } from '../ast';
 import { isPatternTag } from '../astLiterals';
+import { namePath } from '../moduleNames';
 import { dotMember, unwrapAssertions } from '../nodeQueries';
+import { givesVideo } from '../videoNames';
+import {
+    MODULE_GROUPS,
+    type FacetParamResolver,
+    type ParamNames,
+} from './params';
 import { canonicalEqual } from './syntax';
 
 /**
- * One link of a fluent chain, keyed by name and by repeats of that name. A
- * head's `outer` is its text with any cast or parentheses the steps after it
- * apply to.
+ * What a chain starts from. Its `outer` is its text with any cast or
+ * parentheses the steps after it apply to.
  */
-export type ChainStep =
+export type ChainHead =
     | {
           kind: 'call';
           name: string;
           key: string;
-          node: ShorelineNode & {
-              type: 'CallExpression';
-              arguments: ShorelineNode[];
-          };
+          params: ParamNames;
+          node: CallExpression;
           outer: SourceSpan;
-      }
-    | {
-          kind: 'method';
-          name: string;
-          key: string;
-          node: ShorelineNode & {
-              type: 'CallExpression';
-              arguments: ShorelineNode[];
-          };
-          object: ShorelineNode;
-          dotStart: number;
-      }
-    | {
-          kind: 'member';
-          name: string;
-          key: string;
-          node: ShorelineNode;
-          object: ShorelineNode;
-          dotStart: number;
       }
     | {
           kind: 'base';
@@ -51,142 +37,250 @@ export type ChainStep =
           outer: SourceSpan;
       };
 
-/** Extracts a dotted `$namespace.fn` base callee name (e.g. `$tr808.kick` -> `tr808.kick`), or null. */
-function namespaceCalleeName(callee: ShorelineNode): string | null {
-    const parts: string[] = [];
-    let cur: ShorelineNode = unwrapAssertions(callee);
-    while (cur.type === 'MemberExpression') {
-        const member = dotMember(cur);
-        if (!member) {
-            return null;
-        }
-        parts.push(member.name);
-        cur = unwrapAssertions(member.object);
-    }
-    if (isIdentifier(cur) && cur.name.startsWith('$')) {
-        parts.push(cur.name.slice(1) || '$');
-        return parts.reverse().join('.');
-    }
-    return null;
+/** A link of a chain after its head. What it applies to ends at `dotStart`. */
+export type TailStep =
+    | {
+          kind: 'method';
+          name: string;
+          key: string;
+          params: ParamNames;
+          node: CallExpression;
+          dotStart: number;
+      }
+    | {
+          kind: 'member';
+          name: string;
+          key: string;
+          node: ShorelineNode;
+          dotStart: number;
+      };
+
+export type CallStep = Extract<ChainHead | TailStep, { node: CallExpression }>;
+
+/** A fluent chain, each step keyed by its name and by repeats of that name. */
+export interface Chain {
+    readonly head: ChainHead;
+    readonly tail: readonly TailStep[];
 }
 
-type RawChainStep =
-    | Omit<Extract<ChainStep, { kind: 'call' }>, 'key'>
-    | Omit<Extract<ChainStep, { kind: 'method' }>, 'key'>
-    | Omit<Extract<ChainStep, { kind: 'member' }>, 'key'>
-    | Omit<Extract<ChainStep, { kind: 'base' }>, 'key'>;
+type Without<Step, Key extends PropertyKey> = Step extends unknown
+    ? Omit<Step, Key>
+    : never;
 
-function assignChainKeys(rawSteps: RawChainStep[]): ChainStep[] {
+/** A step before what is around it tells its key and parameters. */
+type Link = Without<TailStep, 'key' | 'params'>;
+
+/** A function that a call names, or a method and the object it is of. */
+interface Called {
+    readonly name: string;
+    readonly object: ShorelineNode | null;
+}
+
+/** What starts a path of names that is a signal's, and no function's. */
+const SIGNAL_PATH = /^\$(clock|input|inputMono|v\.time)\./;
+
+/**
+ * What `callee` calls, a function without its `$`. A path of names that is no
+ * known function ends in a known method, as `$clock._barTrigger.clockDivider`
+ * and `osc.mi.chorus` do. One that ends in no known name, as while it is typed,
+ * is a function in the group its `$` name starts, or else a method.
+ */
+function calledBy(
+    callee: ShorelineNode,
+    paramsOf: FacetParamResolver,
+): Called | null {
+    const { methods, path, root } = namePath(callee);
+    const full = isIdentifier(root) ? [root.name, path].join(path && '.') : '';
+    const isFunction =
+        !path || (full.startsWith('$') && !SIGNAL_PATH.test(full));
+    const direct =
+        full && isFunction
+            ? { name: full.replace(/^\$(?=.)/, ''), object: null }
+            : null;
+    if (direct && (!path || paramsOf(direct.name, 'none'))) {
+        return direct;
+    }
+    const known = methods.findLast(
+        ({ name }) => paramsOf(name, 'signal') ?? paramsOf(name, 'video'),
+    );
+    const grouped = methods.find(({ name }) =>
+        MODULE_GROUPS.has(name.split('.', 1)[0]),
+    );
+    return known ?? direct ?? grouped ?? methods.at(0) ?? null;
+}
+
+function headOf(
+    node: ShorelineNode,
+    outer: SourceSpan,
+    called: Called | null,
+    paramsOf: FacetParamResolver,
+): Without<ChainHead, 'key'> {
+    if (node.type === 'CallExpression' && called) {
+        const { name } = called;
+        // A patch's own function may have the name of one of the DSL's.
+        const { root } = namePath(node.callee);
+        const isDsl = isIdentifier(root) && root.name.startsWith('$');
+        const params = (isDsl && paramsOf(name, 'none')) || [];
+        return { kind: 'call', name, node, outer, params };
+    }
+    const isPattern =
+        node.type === 'TaggedTemplateExpression' && isPatternTag(node);
+    const name = isPattern ? 'pattern' : node.type;
+    return { kind: 'base', name, node, outer };
+}
+
+/** Names the steps of a chain in order: `lpf`, and `lpf@2` for its next `lpf`. */
+function stepKeys(): (name: string) => string {
     const counts = new Map<string, number>();
-    return rawSteps.map((step) => {
-        const prev = counts.get(step.name) ?? 0;
-        const next = prev + 1;
-        counts.set(step.name, next);
-        const key = next === 1 ? step.name : `${step.name}@${next}`;
-        return { ...step, key } as ChainStep;
-    });
+    return (name) => {
+        const count = (counts.get(name) ?? 0) + 1;
+        counts.set(name, count);
+        return count === 1 ? name : `${name}@${count}`;
+    };
 }
 
-export function unwindChain(expr: ShorelineNode): ChainStep[] {
-    const raw: RawChainStep[] = [];
-    let cur: ShorelineNode = unwrapAssertions(expr);
-    let outer: SourceSpan = cur;
+/** Whether the member `name` of a video signal is an audio signal. */
+const isAudioOfVideo = (name: string) =>
+    name === 'toCV' || name === 'audio' || name.startsWith('_');
+
+/** What a method is called on: a signal of either kind, or plain JavaScript. */
+type Receiver = 'signal' | 'video' | 'either' | 'script';
+
+/** Values that are never signals. */
+const SCRIPT_VALUES: ReadonlySet<string> = new Set([
+    'ArrayExpression',
+    'ArrowFunctionExpression',
+    'Literal',
+    'NewExpression',
+    'ObjectExpression',
+    'TemplateLiteral',
+]);
+
+/** Whether a string or a list has a method `name` of its own. */
+const isScriptMethod = (name: string) =>
+    name in String.prototype || name in Array.prototype;
+
+/** What a chain starts from, as far as its start tells. */
+function startOf({ kind, name, node }: Without<ChainHead, 'key'>): Receiver {
+    const root = kind === 'call' ? namePath(node.callee).root : node;
+    const start = isIdentifier(root) ? root.name : '';
+    if (start === 'Math' || SCRIPT_VALUES.has(node.type)) {
+        return 'script';
+    }
+    if (name === 'pattern') {
+        return 'signal';
+    }
+    if (!start.startsWith('$')) {
+        return 'either';
+    }
+    const isVideo = kind === 'call' ? givesVideo(name) : start === '$v';
+    return isVideo ? 'video' : 'signal';
+}
+
+/** The names that two lists of parameters have in common, by place. */
+const commonNames = (some: ParamNames, others: ParamNames): ParamNames =>
+    some.map((name, i) => (name === others[i] ? name : ''));
+
+/**
+ * Tells the parameters of each method of a chain in order. Signals and video
+ * signals have methods of one name, `scale`, that take different ones. Which of
+ * them a name of the patch's is shows in the first method that only one has.
+ */
+function methodParams(
+    head: Without<ChainHead, 'key'>,
+    links: readonly Link[],
+    paramsOf: FacetParamResolver,
+): (step: Link) => ParamNames {
+    const namesOf = ({ kind, name }: Link) => {
+        const isMethod = kind === 'method';
+        const signal = isMethod ? paramsOf(name, 'signal') : undefined;
+        const video = isMethod ? paramsOf(name, 'video') : undefined;
+        const only: Receiver | null =
+            signal && !video ? 'signal' : video && !signal ? 'video' : null;
+        return { only, signal, video };
+    };
+    let on = startOf(head);
+    if (on === 'either') {
+        // An output is an audio signal, whatever it is of.
+        const output = links.findIndex(({ name }) => name.startsWith('_'));
+        on =
+            links
+                .slice(0, output === -1 ? undefined : output)
+                .filter(({ name }) => !isScriptMethod(name))
+                .map((link) => namesOf(link).only)
+                .find((only) => only !== null) ?? on;
+    }
+    return (link) => {
+        const { name } = link;
+        if (on === 'script' || (on === 'either' && isScriptMethod(name))) {
+            return [];
+        }
+        const { only, signal = [], video = [] } = namesOf(link);
+        on = only ?? on;
+        const params =
+            on === 'either'
+                ? commonNames(signal, video)
+                : on === 'video'
+                  ? video
+                  : signal;
+        if (isAudioOfVideo(name)) {
+            on = 'signal';
+        }
+        return params;
+    };
+}
+
+/** Takes a fluent chain apart. */
+export function unwindChain(
+    expr: ShorelineNode,
+    paramsOf: FacetParamResolver,
+): Chain {
+    const links: Link[] = [];
+    let node = unwrapAssertions(expr);
+    let outer: SourceSpan = node;
+    let called: Called | null;
     while (true) {
-        if (cur.type === 'CallExpression') {
-            const call = cur as ShorelineNode & {
-                type: 'CallExpression';
-                callee: ShorelineNode;
-                arguments: ShorelineNode[];
-            };
-            const ns = namespaceCalleeName(call.callee);
-            if (ns !== null) {
-                raw.push({ kind: 'call', name: ns, node: call, outer });
-                break;
-            }
-            const member = dotMember(call.callee);
-            if (member) {
-                raw.push({
-                    dotStart: outerRange(member.object).end,
-                    kind: 'method',
-                    name: member.name,
-                    node: call,
-                    object: member.object,
-                });
-                outer = outerRange(member.object);
-                cur = unwrapAssertions(member.object);
-                continue;
-            }
-            if (isIdentifier(call.callee)) {
-                raw.push({
-                    kind: 'call',
-                    name: call.callee.name.replace(/^\$/, '') || '$',
-                    node: call,
-                    outer,
-                });
-                break;
-            }
-            raw.push({ kind: 'base', name: call.type, node: call, outer });
+        const call = node.type === 'CallExpression' ? node : null;
+        called = call ? calledBy(call.callee, paramsOf) : dotMember(node);
+        if (!called?.object) {
             break;
         }
-        const member = dotMember(cur);
-        if (member) {
-            raw.push({
-                dotStart: outerRange(member.object).end,
-                kind: 'member',
-                name: member.name,
-                node: cur,
-                object: member.object,
-            });
-            outer = outerRange(member.object);
-            cur = unwrapAssertions(member.object);
-            continue;
-        }
-        if (cur.type === 'TaggedTemplateExpression' && isPatternTag(cur)) {
-            raw.push({ kind: 'base', name: 'pattern', node: cur, outer });
-            break;
-        }
-        raw.push({ kind: 'base', name: cur.type, node: cur, outer });
-        break;
+        const { name, object } = called;
+        const objectRange = outerRange(object);
+        const dotStart = objectRange.end;
+        links.push(
+            call
+                ? { dotStart, kind: 'method', name, node: call }
+                : { dotStart, kind: 'member', name, node },
+        );
+        outer = objectRange;
+        node = unwrapAssertions(object);
     }
-    raw.reverse();
-    return assignChainKeys(raw);
+    const head = headOf(node, outer, called, paramsOf);
+    const keyOf = stepKeys();
+    const tail = links.reverse();
+    const paramsAt = methodParams(head, tail, paramsOf);
+    return {
+        head: { ...head, key: keyOf(head.name) },
+        tail: tail.map((link) => ({
+            ...link,
+            key: keyOf(link.name),
+            params: paramsAt(link),
+        })),
+    };
 }
 
-export type TailStep = Extract<ChainStep, { kind: 'method' | 'member' }>;
-
-export function isTailStep(step: ChainStep): step is TailStep {
-    return step.kind === 'method' || step.kind === 'member';
-}
-
-export function tailStepsEqualOwn(cStep: TailStep, lStep: TailStep): boolean {
-    if (cStep.kind !== lStep.kind || cStep.name !== lStep.name) {
-        return false;
-    }
-    if (cStep.kind === 'member') {
+/** Whether two steps of one kind and name have the same arguments. */
+function haveSameArguments(cStep: TailStep, lStep: TailStep): boolean {
+    if (cStep.kind !== 'method' || lStep.kind !== 'method') {
         return true;
     }
     const cArgs = cStep.node.arguments;
-    const lArgs = (lStep as Extract<ChainStep, { kind: 'method' }>).node
-        .arguments;
-    if (cArgs.length !== lArgs.length) {
-        return false;
-    }
-    for (let i = 0; i < cArgs.length; i++) {
-        if (!canonicalEqual(cArgs[i], lArgs[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
-export function headsAlign(c0: ChainStep, l0: ChainStep): boolean {
-    if (c0.kind !== l0.kind || c0.name !== l0.name) {
-        return false;
-    }
-    if (c0.kind === 'base' && c0.node.type !== l0.node.type) {
-        return false;
-    }
-    return true;
+    const lArgs = lStep.node.arguments;
+    return (
+        cArgs.length === lArgs.length &&
+        cArgs.every((cArg, i) => canonicalEqual(cArg, lArgs[i]))
+    );
 }
 
 /**
@@ -199,33 +293,17 @@ export function pairChainTails(
     cTail: readonly TailStep[],
     lTail: readonly TailStep[],
 ): Array<{ ci: number; li: number }> {
-    const cGroups = new Map<string, number[]>();
-    const lGroups = new Map<string, number[]>();
-    for (let ci = 0; ci < cTail.length; ci++) {
-        const gKey = `${cTail[ci].kind}:${cTail[ci].name}`;
-        let arr = cGroups.get(gKey);
-        if (!arr) {
-            arr = [];
-            cGroups.set(gKey, arr);
-        }
-        arr.push(ci);
-    }
-    for (let li = 0; li < lTail.length; li++) {
-        const gKey = `${lTail[li].kind}:${lTail[li].name}`;
-        let arr = lGroups.get(gKey);
-        if (!arr) {
-            arr = [];
-            lGroups.set(gKey, arr);
-        }
-        arr.push(li);
-    }
+    const groupsOf = (tail: readonly TailStep[]) =>
+        Map.groupBy(tail.keys(), (i) => `${tail[i].kind}:${tail[i].name}`);
+    const cGroups = groupsOf(cTail);
+    const lGroups = groupsOf(lTail);
 
     const cScale = Math.max(1, cTail.length - 1);
     const lScale = Math.max(1, lTail.length - 1);
     const pairs: Array<{ ci: number; li: number }> = [];
     for (const [gKey, cIdxs] of cGroups) {
         const lIdxs = lGroups.get(gKey);
-        if (!lIdxs || lIdxs.length === 0) {
+        if (!lIdxs) {
             continue;
         }
         if (cIdxs.length === 1 && lIdxs.length === 1) {
@@ -252,7 +330,7 @@ export function pairChainTails(
                 const pairScore =
                     dp[i + 1][j + 1] +
                     PAIR_BONUS +
-                    (tailStepsEqualOwn(cTail[ci], lTail[li])
+                    (haveSameArguments(cTail[ci], lTail[li])
                         ? EXACT_BONUS
                         : 0) -
                     Math.abs(ci / cScale - li / lScale);

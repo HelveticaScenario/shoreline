@@ -80,18 +80,45 @@ export interface ModModel {
 export interface TrackModel {
     spec: TrackSpec;
     prefix: Pair<string>;
+    /** Whose edit it was to have no prefix, before someone else typed one. */
+    bareBy: string | null;
     src: Pair<string>;
     mods: Map<string, ModModel>;
     committedOrder: string[];
     liveOrder: string[];
+    /** The modules last retyped in another order, which are one edit. */
+    swapped: readonly string[];
+    /** The last module that was broken, and who fixed it, until something plays. */
+    fixed: { by: string; mod: string } | null;
     broken: {
         mod: string;
         style: 'unclosed' | 'dangling';
         /** The peer whose edit broke the track. */
         breaker: string;
         /** Dirty units when the track broke, with their values and owners. */
-        before: Map<string, { value: string | null; owner: string }>;
+        before: Map<
+            string,
+            {
+                value: string | null;
+                owner: string;
+                /** Whether the break deleted it, until it is typed back. */
+                isDeleted: boolean;
+                /** Whether it is the breaker's until the break is taken out. */
+                isTaken: boolean;
+            }
+        >;
     } | null;
+}
+
+/** What somebody typed in a unit since anyone else did, as one edit. */
+interface Typed {
+    by: string;
+    /** Values that it had before, and who held those. */
+    from: { holder: string | null; value: string | null }[];
+    /** Whether they turned it too, so that only all as it was gives it back. */
+    isTurned: boolean;
+    /** What somebody else had typed there until then. */
+    before?: Typed;
 }
 
 export interface Model {
@@ -99,6 +126,12 @@ export interface Model {
     tracks: TrackModel[];
     /** The last editor of each dirty unit, who may have left. */
     owners: Map<string, string>;
+    /** What the last to type in each unit goes on from, until something plays. */
+    typed: Map<string, Typed>;
+    /** Who was the last to edit anything, and how often that has changed. */
+    editor: { peer: string | null; turns: number };
+    /** Who held each unit before each edit, by the text, until something plays. */
+    moments: Map<string, Map<string, string | null>>;
     connected: Set<string>;
     /** Bumped on every live change of a unit, so an undo only reverts its own edit. */
     versions: Map<string, number>;
@@ -107,6 +140,8 @@ export interface Model {
 export function createModel(): Model {
     return {
         connected: new Set(PEERS),
+        editor: { peer: null, turns: 0 },
+        moments: new Map(),
         constVal: { committed: CONST_POOL[0], live: CONST_POOL[0] },
         owners: new Map(),
         tracks: TRACK_SPECS.map((spec) => ({
@@ -119,18 +154,22 @@ export function createModel(): Model {
                     { committed: v, fixed: v === 'cutoff', live: v },
                 ]),
             ),
+            bareBy: null,
+            fixed: null,
             prefix: { committed: '', live: '' },
             spec,
             src: { committed: spec.srcPool[0], live: spec.srcPool[0] },
+            swapped: [],
         })),
+        typed: new Map(),
         versions: new Map(),
     };
 }
 
 export const unitKey = {
-    body: (t: TrackModel) => `${t.spec.name}:body`,
     const: 'const',
     mod: (t: TrackModel, name: string) => `${t.spec.name}:mod:${name}`,
+    order: (t: TrackModel) => `${t.spec.name}:order`,
     src: (t: TrackModel) => `${t.spec.name}:src`,
     state: (t: TrackModel) => `${t.spec.name}:state`,
 };
@@ -144,6 +183,10 @@ export function isReordered(t: TrackModel): boolean {
         });
     return common(t.committedOrder).join(',') !== common(t.liveOrder).join(',');
 }
+
+/** Whether a module is one that changed places. */
+const isSwapped = (t: TrackModel, name: string) =>
+    isReordered(t) && t.swapped.includes(name);
 
 export function hasPendingAdd(t: TrackModel): boolean {
     return [...t.mods.values()].some(
@@ -180,11 +223,10 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
         }
         if (isReordered(t)) {
             out.push({
-                facetId: `${slot}::body`,
-                key: unitKey.body(t),
+                facetId: `${slot}::order`,
+                key: unitKey.order(t),
                 track: t,
             });
-            continue;
         }
         if (t.src.committed !== t.src.live) {
             out.push({
@@ -199,9 +241,11 @@ export function dirtyUnits(model: Model): DirtyUnit[] {
             }
             const both = m.committed !== null && m.live !== null;
             out.push({
-                facetId: both
-                    ? `${slot}::${name}.${MOD_PARAM[name]}`
-                    : `${slot}::${name}`,
+                facetId: isSwapped(t, name)
+                    ? `${slot}::order`
+                    : both
+                      ? `${slot}::${name}.${MOD_PARAM[name]}`
+                      : `${slot}::${name}`,
                 key: unitKey.mod(t, name),
                 track: t,
             });
@@ -256,33 +300,67 @@ export function coveringClaim(
     return covering[0] ?? null;
 }
 
-/** The live value of a track unit. */
-export function unitValue(t: TrackModel, key: string): string | null {
+/** The value of a track unit, as it is or as it plays. */
+export function unitValue(
+    t: TrackModel,
+    key: string,
+    side: 'committed' | 'live' = 'live',
+): string | null {
     if (key === unitKey.state(t)) {
-        return t.prefix.live;
+        return t.prefix[side];
     }
     if (key === unitKey.src(t)) {
-        return t.src.live;
+        return t.src[side];
     }
     const name = key.slice(`${t.spec.name}:mod:`.length);
-    return t.mods.get(name)?.live ?? null;
+    return t.mods.get(name)?.[side] ?? null;
+}
+
+/** What of a unit plays, and who holds an edit of its own to it. */
+export function holding(model: Model, key: string) {
+    const unit = dirtyUnits(model).find((each) => each.key === key);
+    const t = model.tracks.find((each) => key.startsWith(`${each.spec.name}:`));
+    const isOwnEdit = unit && !unit.facetId.endsWith('::order');
+    return {
+        holder: isOwnEdit ? (model.owners.get(key) ?? null) : null,
+        played: t ? unitValue(t, key, 'committed') : model.constVal.committed,
+        typed: model.typed.get(key),
+        value: t ? unitValue(t, key) : model.constVal.live,
+    };
 }
 
 /**
  * Settles ownership once a broken track parses again: a unit left as it was
- * when the track broke keeps its owner from then; the rest go to whoever
- * edited them last.
+ * when the track broke keeps its owner from then; the rest, and one typed
+ * again, go to whoever edited them last.
  */
-export function settleFixedTrack(model: Model, t: TrackModel): void {
-    const before = t.broken!.before;
-    t.broken = null;
+export function settleFixedTrack(
+    model: Model,
+    t: TrackModel,
+    { before }: NonNullable<TrackModel['broken']>,
+): void {
     for (const u of dirtyUnits(model)) {
         const then = before.get(u.key);
-        if (u.track === t && then && then.value === unitValue(t, u.key)) {
+        if (
+            u.track === t &&
+            then &&
+            !then.isDeleted &&
+            then.value === unitValue(t, u.key)
+        ) {
             model.owners.set(u.key, then.owner);
+        }
+        // So is one that whoever fixed it goes on typing until it is that.
+        if (then && !then.isDeleted) {
+            model.typed
+                .get(u.key)
+                ?.from.push({ holder: then.owner, value: then.value });
         }
     }
 }
+
+/** What a module's value reads as, with what is broken in it. */
+export const typedValue = (t: TrackModel, name: string) =>
+    `${t.mods.get(name)!.live}${t.broken?.mod === name ? ` ${t.broken.style}` : ''}`;
 
 /** The track whose syntax error `peer`'s own edit made, if any. */
 export function brokenBy(model: Model, peer: string): TrackModel | null {
@@ -311,39 +389,152 @@ export function brokenTrackNames(model: Model): Set<string> {
     );
 }
 
-/** Sets the live value of a unit, recording `peer` as its editor. */
+/** A unit, and all that it is one edit with. */
+function together(model: Model, key: string): string[] {
+    const orders = model.tracks
+        .filter(isReordered)
+        .map((t) => [
+            unitKey.order(t),
+            ...t.swapped.map((name) => unitKey.mod(t, name)),
+        ]);
+    return orders.find((order) => order.includes(key)) ?? [key];
+}
+
+/** Records `peer` as the editor of a unit, and of all it is one edit with. */
 export function touch(model: Model, key: string, peer: string): void {
     model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
-    const t = model.tracks.find((x) => key.startsWith(`${x.spec.name}:`));
-    if (t && isReordered(t) && key !== unitKey.state(t)) {
-        model.owners.set(unitKey.body(t), peer);
+    model.typed.delete(key);
+    for (const each of together(model, key)) {
+        model.owners.set(each, peer);
+    }
+}
+
+/** What `peer` typed in a unit since anyone else did, or starts to type there. */
+function typedBy(
+    model: Model,
+    key: string,
+    peer: string,
+    value: () => string | null,
+): Typed {
+    const units = [...model.owners.keys()];
+    const holders = new Map(units.map((each) => [each, holderOf(model, each)]));
+    model.moments.set(allOf(model, peer), holders);
+    const last = model.typed.get(key);
+    if (last?.by === peer) {
+        return last;
+    }
+    const from = [{ holder: holderOf(model, key), value: value() }];
+    return { before: last, by: peer, from, isTurned: false };
+}
+
+/** Who holds an edit to a unit, or null if there is none. */
+function holderOf(model: Model, key: string): string | null {
+    const isHeld =
+        together(model, key).length > 1 ||
+        dirtyUnits(model).some((unit) => unit.key === key);
+    return isHeld ? (model.owners.get(key) ?? null) : null;
+}
+
+/** The whole text, and how often others than `peer` had begun to edit it. */
+function allOf(model: Model, peer: string): string {
+    const { editor } = model;
+    const turns = editor.turns + (editor.peer === peer ? 0 : 1);
+    return `${turns} ${print(model, 'live')}`;
+}
+
+/** Records that `peer` edits something. */
+export function edits(model: Model, peer: string): void {
+    const { editor } = model;
+    editor.turns += editor.peer === peer ? 0 : 1;
+    editor.peer = peer;
+}
+
+/**
+ * Records that `peer` typed in a unit, which `write` does. What they go on
+ * typing there is one edit, so once it has the value that it had before they
+ * began, whoever held that holds it still.
+ */
+export function touchByTyping(
+    model: Model,
+    key: string,
+    peer: string,
+    value: () => string | null,
+    write: () => void,
+): void {
+    const typed = typedBy(model, key, peer, value);
+    write();
+    touch(model, key, peer);
+    model.typed.set(key, typed);
+    const holder = typed.isTurned
+        ? model.moments.get(allOf(model, peer))?.get(key)
+        : typed.from.find(({ value: was }) => was === value())?.holder;
+    if (holder) {
+        for (const each of together(model, key)) {
+            model.owners.set(each, holder);
+        }
+    }
+    const { before, from, isTurned } = typed;
+    if (before && !isTurned && from[0].value === value()) {
+        // They typed nothing, so whoever did before them goes on from that.
+        model.typed.set(key, before);
+    }
+}
+
+/**
+ * Records that a control `peer` moved wrote a unit, which `write` does. It stays
+ * with whoever holds it, also once `peer` has all as it was before, unless it
+ * was what plays meanwhile. It is an edit of `peer`'s only where nobody does.
+ */
+export function touchByControl(
+    model: Model,
+    key: string,
+    peer: string,
+    value: () => string | null,
+    write: () => void,
+): void {
+    const isHeld =
+        dirtyUnits(model).some((unit) => unit.key === key) ||
+        model.tracks.some((t) =>
+            [...t.mods.keys()].some(
+                (name) => isSwapped(t, name) && unitKey.mod(t, name) === key,
+            ),
+        );
+    const typed = typedBy(model, key, peer, value);
+    write();
+    if (isHeld) {
+        model.versions.set(key, (model.versions.get(key) ?? 0) + 1);
+        model.typed.set(key, { ...typed, isTurned: true });
+        if (holderOf(model, key) === null) {
+            // Nobody holds what plays, so nobody is given it back.
+            for (const holders of model.moments.values()) {
+                holders.set(key, null);
+            }
+        }
     } else {
-        model.owners.set(key, peer);
+        touch(model, key, peer);
     }
 }
 
 function commitTrackUnit(t: TrackModel, key: string): void {
     if (key === unitKey.state(t)) {
         t.prefix.committed = t.prefix.live;
+        t.bareBy = null;
         return;
     }
     if (key === unitKey.src(t)) {
         t.src.committed = t.src.live;
         return;
     }
-    const body = key === unitKey.body(t);
-    if (body) {
-        t.src.committed = t.src.live;
-    }
+    const isInLiveOrder = key === unitKey.order(t) || !isReordered(t);
     for (const [name, m] of t.mods) {
-        if (body || key === unitKey.mod(t, name)) {
+        if (key === unitKey.mod(t, name)) {
             m.committed = m.live;
         }
     }
-    const keepsRemoved = hasPendingRemove(t);
-    t.committedOrder = (
-        body || !keepsRemoved ? t.liveOrder : t.committedOrder
-    ).filter((n) => t.mods.get(n)!.committed !== null);
+    const keepsLive = isInLiveOrder && !hasPendingRemove(t);
+    t.committedOrder = (keepsLive ? t.liveOrder : t.committedOrder).filter(
+        (n) => t.mods.get(n)!.committed !== null,
+    );
     for (const [name, m] of [...t.mods]) {
         if (m.committed === null && m.live === null) {
             t.mods.delete(name);
@@ -352,31 +543,25 @@ function commitTrackUnit(t: TrackModel, key: string): void {
 }
 
 /**
- * Applies a run by `peer`, which never has a syntax error of its own: with
- * claims it commits the units that peer owns, without any it commits the
- * units nobody owns, each at its value in the peer's view.
+ * Applies a run by `peer`, which never has a syntax error of its own: it
+ * commits the units that peer owns, each at its value in the peer's view.
  */
-export function commitRun(
-    model: Model,
-    peer: string,
-    peerHasClaims: boolean,
-): void {
+export function commitRun(model: Model, peer: string): void {
     // A unit's claim is its owner's while the patch parses; a broken track's
     // claims stay as they were when it broke.
     const claimOwner = new Map<string, string | null>();
     for (const u of dirtyUnits(model)) {
         const before = u.track?.broken?.before;
-        claimOwner.set(
-            u.key,
-            before
-                ? (before.get(u.key)?.owner ?? null)
-                : (model.owners.get(u.key) ?? null),
-        );
+        const then = before?.get(u.key);
+        const owner = before
+            ? !then?.isDeleted && !then?.isTaken && then?.owner
+            : model.owners.get(u.key);
+        claimOwner.set(u.key, owner || null);
     }
     const leave = enterView(model);
     const selected = dirtyUnits(model).filter((u) => {
         const owner = claimOwner.get(u.key) ?? null;
-        return owner === (peerHasClaims ? peer : null);
+        return owner === peer;
     });
     for (const u of selected) {
         if (u.track === null) {
@@ -386,6 +571,13 @@ export function commitRun(
         }
     }
     leave();
+    if (selected.length > 0) {
+        model.moments.clear();
+        model.typed.clear();
+    }
+    for (const t of model.tracks) {
+        t.fixed = null;
+    }
 }
 
 export interface Segment {

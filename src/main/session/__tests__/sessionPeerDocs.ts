@@ -1,6 +1,10 @@
+import type { EditKind } from '../../../shared/sessionTypes';
 import { randomUUID } from 'node:crypto';
 import { vi } from 'vitest';
 import * as Y from 'yjs';
+import { rememberOthers } from '../../../renderer/session/yjsUndoMemory';
+import { takeStep } from '../../../renderer/session/yjsUndoSteps';
+import { replaceInText } from '../../../shared/yText';
 import type { DocTextMutation } from '../docTextMutation';
 import type { SessionHostBridge } from '../sessionTypesInternal';
 import { WorkspaceDocStore } from '../workspaceDoc';
@@ -52,6 +56,9 @@ export interface SimPeer {
     readonly doc: Y.Doc;
     readonly text: Y.Text;
     readonly undo: Y.UndoManager;
+    /** Undoes their last step, as their editor does. */
+    readonly undoStep: () => void;
+    readonly redoStep: () => void;
 }
 
 /**
@@ -66,8 +73,6 @@ export function createPeerDocs(options: {
     hostPeerId: string;
     guestPeerIds: readonly string[];
     onTextMutated: (mutation: DocTextMutation) => void;
-    /** Whether `text` parses whole, as `HostSession` decides it. */
-    parsesWhole?: (filePath: string, text: string) => boolean;
     /** Milliseconds within which a peer's edits merge into one undo step. */
     undoCaptureTimeout?: number;
 }) {
@@ -75,8 +80,11 @@ export function createPeerDocs(options: {
     const peers = new Map<string, SimPeer>();
     const disconnected = new Set<string>();
 
+    /** What makes the edit that is being made, but for an undo or a redo. */
+    let making: EditKind = 'typing';
+
     const docs = new WorkspaceDocStore({
-        onNetworkUpdate: (_path, update, excludePeerId) => {
+        onNetworkUpdate: (_path, update, { excludePeerId }) => {
             for (const [peerId, peer] of peers) {
                 if (
                     peerId === hostPeerId ||
@@ -96,7 +104,6 @@ export function createPeerDocs(options: {
         },
         localPeerId: () => hostPeerId,
         onTextMutated: options.onTextMutated,
-        parsesWhole: options.parsesWhole,
     });
 
     docs.ensureDoc(filePath, options.initialSource);
@@ -108,6 +115,7 @@ export function createPeerDocs(options: {
             captureTimeout: options.undoCaptureTimeout ?? 0,
             trackedOrigins: new Set(['local']),
         });
+        rememberOthers(undo, text);
         doc.on('update', (update: Uint8Array, origin: unknown) => {
             if (origin !== 'local' && origin !== undo) {
                 return;
@@ -115,13 +123,23 @@ export function createPeerDocs(options: {
             if (disconnected.has(peerId)) {
                 return;
             }
+            const way = undo.redoing ? 'redo' : 'undo';
+            const kind = origin === undo ? way : making;
             if (peerId === hostPeerId) {
-                docs.applyLocalRendererUpdate(filePath, update);
+                docs.applyLocalRendererUpdate(filePath, update, kind);
             } else {
-                docs.applyRemoteUpdate(filePath, update, false, peerId);
+                const message = docs.encodeUpdateWire(update);
+                docs.handleSyncMessage(filePath, message, peerId, kind);
             }
         });
-        const peer = { doc, id: peerId, text, undo };
+        const peer = {
+            doc,
+            id: peerId,
+            text,
+            undo,
+            redoStep: () => takeStep(undo, text, 'redo'),
+            undoStep: () => takeStep(undo, text, 'undo'),
+        };
         peers.set(peerId, peer);
         return peer;
     };
@@ -145,16 +163,14 @@ export function createPeerDocs(options: {
         index: number,
         deleteCount: number,
         insert: string,
+        kind: EditKind = 'typing',
     ) => {
         const p = peer(peerId);
+        making = kind;
         p.doc.transact(() => {
-            if (deleteCount > 0) {
-                p.text.delete(index, deleteCount);
-            }
-            if (insert.length > 0) {
-                p.text.insert(index, insert);
-            }
+            replaceInText(p.text, index, deleteCount, insert);
         }, 'local');
+        making = 'typing';
     };
 
     /** Replaces the first occurrence of `search` in the peer's own doc. */

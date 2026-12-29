@@ -6,7 +6,7 @@ import {
 } from '../../../../shared/dsl/videoDocs';
 import type {
     VideoGraph,
-    VideoNode,
+    VideoResource,
 } from '../../../../shared/video/videoGraph';
 import { VIDEO_MODULES } from '../modules';
 import { compileVideoGraph } from '../wgslCompiler';
@@ -27,61 +27,91 @@ function paramCombinations(
     );
 }
 
+/** One of each resource a node can read. */
+const RESOURCES: Record<VideoResource['kind'], VideoResource> = {
+    delay: { key: 'd', kind: 'delay' },
+    group: { index: 0, kind: 'group' },
+    history: { kind: 'history', row: 0 },
+    mix: { kind: 'mix' },
+    picture: { kind: 'picture', number: 1 },
+    scope: { index: 0, kind: 'scope' },
+    source: { index: 0, kind: 'source' },
+    last: { key: 't', kind: 'last' },
+    own: { key: 't', kind: 'own' },
+    track: { key: 't', kind: 'track' },
+};
+
 /**
  * A graph of one node of `kind` with `params`, its warped inputs reading a
- * ramp and the rest constant, bound to one of each resource it uses. A
- * feedback read is written back, since every buffer read needs a write.
+ * ramp and the rest constant, that shows the node and stores it in a delay.
  */
 function moduleGraph(kind: string, params: Record<string, string>): VideoGraph {
     const def = VIDEO_MODULES[kind];
-    const node: VideoNode = {
-        id: 'm',
-        kind,
-        params,
-        inputs: Object.fromEntries(
-            Object.keys(def.inputs).map((name) => [
-                name,
-                def.warped?.includes(name)
-                    ? { kind: 'node', id: 'x' }
-                    : { kind: 'const', value: 0.5 },
-            ]),
-        ),
-        ...(def.buffer && { buffer: 0 }),
-        ...(def.history && { history: 0 }),
-        ...(def.source && { source: 0 }),
-        ...(def.scope && { scope: 0 }),
-    };
-    const write: VideoNode = {
-        id: 'w',
-        kind: 'feedbackWrite',
-        inputs: { input: { kind: 'node', id: 'm' } },
-        buffer: 0,
-    };
+    const setting = { kind: 'const', value: 0.5 } as const;
+    const shown = { kind: 'node', id: 'm' } as const;
     return {
-        hasOutput: true,
-        nodes: [
-            { id: 'x', kind: 'ramp', inputs: rampInputs },
-            node,
-            ...(def.buffer === 'read' ? [write] : []),
+        tracks: [
+            {
+                key: kind,
+                pass: {
+                    delays: [{ key: 'd', input: shown }],
+                    label: kind,
+                    nodes: [
+                        { id: 'x', kind: 'ramp', inputs: rampInputs },
+                        {
+                            id: 'm',
+                            kind,
+                            params,
+                            inputs: Object.fromEntries(
+                                Object.keys(def.inputs).map((name) => [
+                                    name,
+                                    def.warped?.includes(name)
+                                        ? { kind: 'node', id: 'x' }
+                                        : setting,
+                                ]),
+                            ),
+                            ...(def.resource && {
+                                resource: RESOURCES[def.resource],
+                            }),
+                        },
+                    ],
+                    output: shown,
+                },
+                picture: 0,
+                signals: {},
+            },
         ],
-        output: def.buffer === 'read' ? 'w' : 'm',
+        drawOrder: [0],
+        main: { pass: null },
+        delays: null,
         uniforms: [],
         previews: [],
         histories: [{ samples: 512, tap: 0, trigger: true }],
         playheads: [],
+        sampledSourceCount: 1,
         sources: [{ kind: 'image', path: 'picture.png' }],
-        scopes: [],
+        scopes: [
+            {
+                fit: 'cover',
+                intensity: setting,
+                key: 's',
+                lineWidth: setting,
+                persistence: setting,
+                samples: 512,
+                traces: [{ x: 0, y: 0 }],
+                upsample: false,
+                xRange: [-5, 5],
+                yRange: [-5, 5],
+            },
+        ],
     };
 }
 
-/** XY scopes need a scope table; the examples cover them. */
-const MODULE_CASES = Object.entries(VIDEO_MODULES)
-    .filter(([, def]) => !def.scope)
-    .flatMap(([kind, def]) =>
-        paramCombinations(def.params).map(
-            (params) => [kind, JSON.stringify(params), params] as const,
-        ),
-    );
+const MODULE_CASES = Object.entries(VIDEO_MODULES).flatMap(([kind, def]) =>
+    paramCombinations(def.params).map(
+        (params) => [kind, JSON.stringify(params), params] as const,
+    ),
+);
 
 const EXAMPLES = [
     ...VIDEO_INTRO.examples,
@@ -107,7 +137,7 @@ describe('WGSL the GPU accepts', () => {
             `const p = $v.video('/clips/loop.mp4')._playhead.scope()`,
         );
         expect(video).not.toBeNull();
-        expect(video!.hasOutput).toBe(false);
+        expect(video!.tracks).toEqual([]);
         expect(await shaderErrors(video!)).toEqual([]);
     });
 });

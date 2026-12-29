@@ -7,7 +7,7 @@ describe('extractPreloadAssetTargets', () => {
             "a: $sampler('/wavs/long.wav', 5)",
             "b: $sampler('/wavs/long.wav', 5)",
             "c: $sampler('builtin/breaks/amen.wav', 5)",
-            "d: $scopeXY($svg('/drawings/logo.svg', $ramp('10hz')))",
+            "d: $v.scopeXY($svg('/drawings/logo.svg', $ramp('10hz')))",
             "e: $v.video('/clips/film.mp4').audio",
             "const bad = '/../escape.wav'",
             "const note = 'c4'",

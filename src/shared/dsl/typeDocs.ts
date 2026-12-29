@@ -247,7 +247,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
             'Every such use of one pattern shares one sequencer, whichever tracks read it. ' +
-            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by whole semitones otherwise. To change how a pattern plays, use methods like `.groove(...)` and `.ribbon(...)`. To give it a sequencer of its own, pass it to `$cycle` or call `.cycle(...)`.',
+            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by whole semitones otherwise, and `.shift` adds volts. To change how a pattern plays, use methods like `.groove(...)` and `.ribbon(...)`. To give it a sequencer of its own, pass it to `$cycle` or call `.cycle(...)`.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
@@ -259,20 +259,21 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 description: 'Speed the pattern up by a factor',
                 example: '$`c e g`.fast(2)',
                 name: 'fast',
-                signature: 'fast(factor: number | string): Pattern',
+                signature: 'fast(factor: number | string | Pattern): Pattern',
             },
             {
                 description: 'Slow the pattern down by a factor',
                 example: '$`c e g`.slow(2)',
                 name: 'slow',
-                signature: 'slow(factor: number | string): Pattern',
+                signature: 'slow(factor: number | string | Pattern): Pattern',
             },
             {
                 description:
-                    'Take the rhythm from a boolean pattern, sampling this pattern at each onset',
+                    "Take the rhythm from a boolean pattern, or from another pattern's notes or a kit's hits, sampling this pattern at each onset. Steps that start together play one note",
                 example: "$`c e`.struct('x ~ x x')",
                 name: 'struct',
-                signature: 'struct(boolPattern: string): Pattern',
+                signature:
+                    'struct(boolPattern: string | Pattern | KitPattern): Pattern',
             },
             {
                 description:
@@ -280,14 +281,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 example: "$`c2`.beat('0,7,10', 16)",
                 name: 'beat',
                 signature:
-                    'beat(t: number | string, div: number | string): Pattern',
+                    'beat(t: number | string | Pattern, div: number | string | Pattern): Pattern',
             },
             {
                 description: 'Glide into each note over a length in cycles',
                 example: '$`c e g`.glide(0.1)',
                 name: 'glide',
                 signature:
-                    'glide(g: number | string, curve?: GlideCurve, mode?: GlideMode): Pattern',
+                    'glide(g: number | string | Pattern, curve?: GlideCurve, mode?: GlideMode): Pattern',
             },
             {
                 description:
@@ -301,7 +302,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                     'Transpose a pattern by scale degrees (with `.scale`) or by integer semitones in V/Oct (bare `.trans` aligns as `.trans.in`; `.out`, `.mix`, `.squeeze`, `.squeezeout`, `.reset` and `.restart` also apply)',
                 example: "$`c4 e4 g4`.trans('0 7')",
                 name: 'trans',
-                signature: 'trans(rhs: string): Pattern',
+                signature: 'trans(rhs: string | Pattern): Pattern',
+            },
+            {
+                description:
+                    'Add volts to each note, where `1` is an octave up and `-1` an octave down. It aligns as `.trans` does, with the same `.shift.squeeze` and other modes',
+                example: "$`c4 e4 g4`.shift('0 1')",
+                name: 'shift',
+                signature: 'shift(volts: number | string | Pattern): Pattern',
             },
             {
                 description:
@@ -348,7 +356,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
-                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. A kit has no `.glide`, `.scale` or `.trans`",
+                    "Play this pattern's words as the hits of a drum kit, each read by name on `.k` (`.k.bd`, `.k.sd`, etc.). With no symbols the kit is `bd sd ch oh cp rs lt ht`; name your own by passing an array. Each is also a pattern of its own, as in `$`c2`.struct(drums.k.bd)`. A kit has no `.glide`, `.scale`, `.trans` or `.shift`",
                 example: "$`kick ~ snare ~`.kit(['kick', 'snare']).k.kick",
                 name: 'kit',
                 signature: 'kit(symbols?: string[]): KitPattern',
@@ -430,14 +438,16 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     },
 
     'Track labels': {
-        definition: '[_ | S_ | S__]name[$channel | $channelm | $group]: signal',
+        definition:
+            '[_ | S_ | S__]name[$channel | $channelm | $group | $picture]: signal',
         description:
-            'A label in front of a top-level statement sends its signal to the mixer as a track. ' +
-            "The name is the track's name in the mixer, with underscores shown as spaces, and reads as the track's final signal in the rest of the patch " +
-            "(and, for a track whose value is `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mixer's mute and solo buttons rewrite this prefix. " +
+            'A label in front of a top-level statement makes its value a track of a mixer: a sound in the Audio Mixer, a picture in the Video Mixer. ' +
+            "The name is the track's name in its mixer, with underscores shown as spaces, and reads as the track's final signal in the rest of the patch " +
+            '(and, for a track whose value is `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mute and solo buttons of both mixers rewrite this prefix. ' +
             'Because of the prefix, a name cannot start with `_`, `s_` or `S_`. Format Document writes every prefix as `_`, `S_` or `S__`. ' +
             '`name$2` plays the track in stereo on channels 2 and 3, and `name$2m` in mono on channel 2; without a suffix a track plays in stereo on channels 0 and 1. ' +
             '`name$drums` plays the track into the group track `drums` instead of the output: a group is a track whose value is `$group()`, and it alone reaches the output, through its own suffix. ' +
+            'A label on a picture, such as `back: $v.osc(10)`, shows it on the screen: each covers the pictures labelled above it, except where it is transparent. `_`, `S_` and `S__` hide and solo pictures, apart from the sounds. `name$1` to `name$15` play a picture into the picture of that number, which is not on the screen but can be read with `$v.src(1)`, and is transparent where none of its tracks covers it; a solo there hides only the tracks of that number. A picture plays into a group whose value is `$v.group()`, and has no mono. Its `.track()` sets its opacity, blend, place and colors. Its name reads as its picture, empty while the track is muted, and in its own line as its picture one frame ago. ' +
             'Names are unique, and any other label is an error. An unlabelled statement is not heard.',
         examples: [
             "lead: $saw('c3')                 // Stereo on channels 0 and 1",
@@ -445,16 +455,27 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'S_click$4m: $noise()             // Soloed, mono on channel 4',
             'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp())  // Both drums through one compressor',
             "kick: $tr808.kick($`x ~ x ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))  // Ducks under the kick",
+            'back: $v.osc(10, $v.time).hsv()\nshape: $v.hsv(0.6).mask($v.polygon(5))  // Over the stripes',
+            'back: $v.osc(10, $v.time).hsv()\nglow: back.blur().mask($v.shape(0.3, 0.2))  // Blurs the track back in a circle',
+            'loop$1: $v.src(1).scale(1.03).mult(0.95).add($v.shape(0.1))  // Picture 1, which builds on its last frame\nshow: $v.src(1).hsv()',
+            'back: $v.osc(10, $v.time).hsv()\nring$shapes: $v.hsv(0.1).mask($v.polygon(6, 0.3))\ndot$shapes: $v.hsv(0.6).mask($v.shape(0.1)).track({ x: 0.2 })\nshapes: $v.group((mix) => mix.bloom()).track({ opacity: 0.8 })  // Both shapes glow and fade as one picture',
         ],
         name: 'Track labels',
-        seeAlso: ['TrackOptions', 'Collection'],
+        seeAlso: [
+            'TrackOptions',
+            'Collection',
+            'VideoSignal',
+            'VideoTrackOptions',
+            'VideoTrackTap',
+            'VideoGroup',
+        ],
     },
 
     TrackOptions: {
         definition: optionsDefinition(TRACK_OPTIONS),
         description:
-            'Options of `.track()`: how a track mixes into the mixer. Its name, mute, solo and channels come from its label. ' +
-            "The mixer's gain and pan controls rewrite these options.",
+            'Options of `.track()`: how the track of a sound plays into the mix. Its name, mute, solo and channels come from its label. ' +
+            "The Audio Mixer's gain and pan controls rewrite these options.",
         examples: [
             "tone: $sine('c').track({ gain: 2.5 })           // 50% gain",
             "tone: $sine('c').track({ pan: -2.5 })           // Pan left",
@@ -481,9 +502,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
 };
 
 /** Where the docs of a name lie in another entry: a type's helper or
- *  variant, a helper namespace a type documents, or a video name's alias. */
+ *  variant, or a helper namespace a type documents. */
 export interface DocsAlias {
-    symbolType: 'type' | 'module' | 'namespace' | 'global' | 'video';
+    symbolType: 'type' | 'module' | 'namespace' | 'global';
     name: string;
 }
 
@@ -492,7 +513,6 @@ const type = (name: DslTypeName): DocsAlias => ({ name, symbolType: 'type' });
 /** Lib names documented under another entry. */
 export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     $phase: type('PhaseWarp'),
-    $scopeXY: { name: '$v.scopeXY', symbolType: 'video' },
     '$enosc.scale': type('EnoscScale'),
     Accidental: type('Note'),
     AlignmentMode: type('Pattern'),
@@ -502,6 +522,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     DefaultKit: type('Pattern'),
     ElementsOf: { name: '$cartesian', symbolType: 'global' },
     GlideMode: type('GlideCurve'),
+    KitHits: type('Pattern'),
     KitLanes: type('Pattern'),
     KitOutputs: type('Pattern'),
     KitPattern: type('Pattern'),
@@ -515,6 +536,7 @@ export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     Poly: type('Poly<Signal>'),
     RangedCollection: type('CollectionWithRange'),
     SendLevel: type('Send'),
+    Shift: type('Pattern'),
     Transpose: type('Pattern'),
 };
 

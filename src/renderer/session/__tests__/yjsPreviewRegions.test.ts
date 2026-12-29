@@ -26,11 +26,11 @@ describe('preview regions', () => {
 
     it('move with doc edits beside them and give way to edits meeting them', () => {
         const inserted = regionsAfterDocEdits(REGIONS, [
-            { endOffset: 6, startOffset: 6, text: 'x\n' },
+            { end: 6, start: 6, text: 'x\n' },
         ]);
         expect(inserted.map((r) => r?.docStart)).toEqual([4, 18]);
         const committed = regionsAfterDocEdits(REGIONS, [
-            { endOffset: 5, startOffset: 4, text: '8' },
+            { end: 5, start: 4, text: '8' },
         ]);
         expect(committed).toEqual([null, REGIONS[1]]);
     });

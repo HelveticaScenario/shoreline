@@ -77,7 +77,7 @@ function setLiveGain(
     store.setGhostProp(output.key, 'gain', undefined);
 }
 
-/** The gain faders of the mixer's meters. */
+/** The gain faders of the audio mixer's meters. */
 export class MixerGain {
     constructor(private readonly parts: MixerParts) {}
 

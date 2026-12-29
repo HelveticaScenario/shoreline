@@ -21,6 +21,8 @@
  * - Closing a dirty untitled buffer via the Save choice closes the tab under
  *   the buffer's post-save id; cancelling the save dialog keeps the tab open.
  * - Deleting the file shown in the editor shows the tab closing it would.
+ * - Moving or renaming a file or folder carries the open buffers of every
+ *   file inside it, and a closed file keeps its view state.
  */
 
 import { act, createElement, useEffect } from 'react';
@@ -30,6 +32,7 @@ import { mount } from '../../../__tests__/mount';
 const api = vi.hoisted(() => ({
     filesystem: {
         deleteFile: vi.fn(),
+        moveFile: vi.fn(),
         readFile: vi.fn(),
         renameFile: vi.fn(),
         onFileChanged: vi.fn(),
@@ -37,6 +40,7 @@ const api = vi.hoisted(() => ({
         watchOpenFiles: vi.fn(),
         writeFile: vi.fn(),
     },
+    history: { buffersReopened: vi.fn(), untitledClosed: vi.fn() },
     showUnsavedChangesDialog: vi.fn(),
 }));
 
@@ -48,12 +52,12 @@ type Hook = ReturnType<typeof useEditorBuffers>;
 
 const WORKSPACE = '/workspace';
 
-function renderBuffersHook() {
+function renderBuffersHook(refreshFileTree = async () => {}) {
     const hookRef = { current: null as unknown as Hook };
     function Probe() {
         const hook = useEditorBuffers({
             quotes: 'single',
-            refreshFileTree: async () => {},
+            refreshFileTree,
             workspaceRoot: WORKSPACE,
         });
         // act() flushes effects, so hookRef is fresh after every act block.
@@ -111,6 +115,8 @@ describe('buffer identity is the absolute file path', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/newfile.mjs`,
             expect.any(String),
+            undefined,
+            expect.stringMatching(/^untitled-/),
         );
     });
 
@@ -190,6 +196,111 @@ describe('deleting the file shown in the editor', () => {
             hookRef.current.buffers.map((b) => b.kind === 'file' && b.filePath),
         ).toEqual([`${WORKSPACE}/a.mjs`, `${WORKSPACE}/c.mjs`]);
         expect(hookRef.current.activeBufferId).toBe(`${WORKSPACE}/c.mjs`);
+    });
+});
+
+describe('moving and renaming carry buffers along', () => {
+    const filePaths = (hook: Hook) =>
+        hook.buffers.map((b) => (b.kind === 'file' ? b.filePath : b.id));
+
+    test('moving a folder carries the buffers of the files inside it', async () => {
+        api.filesystem.readFile.mockResolvedValue('content');
+        api.filesystem.moveFile.mockResolvedValue({ success: true });
+        const hookRef = renderBuffersHook();
+        for (const name of ['songs/intro.js', 'songs/a/b.js', 'songs.js']) {
+            await act(async () => {
+                await hookRef.current.openFile(name, { preview: false });
+            });
+        }
+
+        await act(async () => {
+            await hookRef.current.moveEntry('songs', 'lib/songs');
+        });
+
+        expect(api.filesystem.moveFile).toHaveBeenCalledWith(
+            `${WORKSPACE}/songs`,
+            `${WORKSPACE}/lib/songs`,
+        );
+        expect(filePaths(hookRef.current)).toEqual([
+            `${WORKSPACE}/lib/songs/intro.js`,
+            `${WORKSPACE}/lib/songs/a/b.js`,
+            `${WORKSPACE}/songs.js`,
+        ]);
+    });
+
+    test('a refused move leaves the buffers where they were', async () => {
+        api.filesystem.readFile.mockResolvedValue('content');
+        api.filesystem.moveFile.mockResolvedValue({
+            error: 'A file with that name already exists.',
+            success: false,
+        });
+        const hookRef = renderBuffersHook();
+        await act(async () => {
+            await hookRef.current.openFile('a.js', { preview: false });
+        });
+
+        await act(async () => {
+            await expect(
+                hookRef.current.moveEntry('a.js', 'lib/a.js'),
+            ).rejects.toThrow('already exists');
+        });
+
+        expect(filePaths(hookRef.current)).toEqual([`${WORKSPACE}/a.js`]);
+    });
+
+    test('renaming a closed file keeps its view state', async () => {
+        api.filesystem.readFile.mockResolvedValue('content');
+        api.filesystem.renameFile.mockResolvedValue({ success: true });
+        const hookRef = renderBuffersHook();
+        const state = { scrollTop: 40 };
+        const editor = {
+            restoreViewState: vi.fn(),
+            saveViewState: vi.fn(() => state),
+        } as unknown as Parameters<Hook['viewStates']['beforeShow']>[0];
+        const { viewStates } = hookRef.current;
+        viewStates.beforeShow(editor, `${WORKSPACE}/a.js`);
+        viewStates.beforeShow(editor, `${WORKSPACE}/b.js`);
+
+        await act(async () => {
+            await hookRef.current.handleRenameCommit(
+                `${WORKSPACE}/a.js`,
+                'c.js',
+            );
+        });
+        viewStates.beforeShow(editor, `${WORKSPACE}/c.js`);
+        viewStates.afterShow();
+
+        expect(editor!.restoreViewState).toHaveBeenCalledWith(state);
+    });
+
+    test('a renamed entry is told until the file tree has it, or the rename fails', async () => {
+        let listed = () => {};
+        const hookRef = renderBuffersHook(
+            () => new Promise<void>((resolve) => (listed = resolve)),
+        );
+        const entry = {
+            newPath: `${WORKSPACE}/b.js`,
+            path: `${WORKSPACE}/a.js`,
+        };
+        const commit = () =>
+            hookRef.current.handleRenameCommit(entry.path, 'b.js');
+
+        api.filesystem.renameFile.mockResolvedValue({ success: true });
+        let done = Promise.resolve();
+        act(() => void (done = commit()));
+        expect(hookRef.current.renamed).toEqual(entry);
+        await flush();
+        expect(hookRef.current.renamed).toEqual(entry);
+        listed();
+        await act(() => done);
+        expect(hookRef.current.renamed).toBeNull();
+
+        api.filesystem.renameFile.mockResolvedValue({
+            error: 'already exists',
+            success: false,
+        });
+        await act(() => expect(commit()).rejects.toThrow('already exists'));
+        expect(hookRef.current.renamed).toBeNull();
     });
 });
 
@@ -276,6 +387,8 @@ describe('dirty tracking across an in-flight save', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/u.mjs`,
             'saved snapshot',
+            undefined,
+            expect.stringMatching(/^untitled-/),
         );
         const buffer = hookRef.current.buffers[0];
         expect(buffer.kind).toBe('file');
@@ -593,6 +706,55 @@ describe('external changes to open files', () => {
     });
 });
 
+describe('the buffers that come back unsaved', () => {
+    test('are named once, with their text, so their histories go on from it', () => {
+        window.localStorage.setItem(
+            'modular_unsaved_buffers',
+            JSON.stringify([
+                {
+                    content: 'mine',
+                    filePath: `${WORKSPACE}/a.sl`,
+                    id: `${WORKSPACE}/a.sl`,
+                    kind: 'file',
+                    savedContent: 'disk',
+                },
+                { content: 'new', id: 'untitled-2', kind: 'untitled' },
+            ]),
+        );
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        expect(api.history.buffersReopened.mock.calls).toEqual([
+            [
+                [
+                    { patch: `${WORKSPACE}/a.sl`, text: 'mine' },
+                    { patch: 'untitled-2', text: 'new' },
+                ],
+            ],
+        ]);
+    });
+});
+
+describe('the history of an untitled buffer', () => {
+    test('goes when the buffer closes, here or on another player’s computer', async () => {
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        await act(() => hookRef.current.closeBuffer('untitled-1'));
+        expect(api.history.untitledClosed.mock.calls).toEqual([['untitled-1']]);
+        act(() => hookRef.current.createUntitledFile());
+        act(() => hookRef.current.closeRemoteBuffer('untitled-1'));
+        expect(api.history.untitledClosed).toHaveBeenCalledTimes(2);
+    });
+
+    test('stays while a session sets the buffer aside', () => {
+        const hookRef = renderBuffersHook();
+        act(() => hookRef.current.createUntitledFile());
+        act(() => hookRef.current.enterGuestSession());
+        act(() => hookRef.current.leaveGuestSession());
+        expect(hookRef.current.buffers).toHaveLength(1);
+        expect(api.history.untitledClosed).not.toHaveBeenCalled();
+    });
+});
+
 describe('closing a dirty untitled buffer with Save', () => {
     test('closes the tab under the buffer id assigned by the save', async () => {
         api.showUnsavedChangesDialog.mockResolvedValue(0);
@@ -611,6 +773,8 @@ describe('closing a dirty untitled buffer with Save', () => {
         expect(api.filesystem.writeFile).toHaveBeenCalledWith(
             `${WORKSPACE}/kept.mjs`,
             'some content',
+            undefined,
+            'untitled-1',
         );
         expect(hookRef.current.buffers).toHaveLength(0);
         expect(hookRef.current.activeBufferId).toBeUndefined();

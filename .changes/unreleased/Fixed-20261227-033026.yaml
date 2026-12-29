@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`$cycle` plays every note of a pattern whose speed or section changes while a note is held. `` $`c4 e4 g4`.fast(''1 2'') `` lost a note; the overlapping notes get a voice each.'
+time: 2026-12-27T03:30:26.260476-06:00

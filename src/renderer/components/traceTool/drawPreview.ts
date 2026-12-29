@@ -1,7 +1,7 @@
 /**
  * Draws a traced drawing, `points` holding x then y fitted to ±1, as a scope
  * would: each segment's light spread along its length, so a long jump between
- * strokes is as faint as it looks on `$scopeXY`.
+ * strokes is as faint as it looks on `$v.scopeXY`.
  *
  * `toCanvas` maps a ±1 point to canvas pixels.
  */

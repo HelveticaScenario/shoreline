@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ControlBinding } from '../../app/controlBinding';
+import './controlChrome.css';
 
 const JUMP_HINT = '⌃/⌘-click: go to code';
 

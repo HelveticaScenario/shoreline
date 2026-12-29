@@ -18,7 +18,7 @@
  * - Tabs peers open at once stay open through the snapshots racing them.
  * - Undo takes back only the peer's own edits.
  * - A mixer drag commits once on release as one undo step of the dragging
- *   peer.
+ *   peer, whichever file that peer's editor shows.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -438,5 +438,36 @@ describe('two renderers in one session', () => {
                 guest.text('main.sl') === MAIN,
             'one undo takes back the mixer drag',
         );
+    });
+
+    it('undoes a mixer drag in a patch that landed while the guest showed another file', async () => {
+        const { host, guest } = await inSession();
+        await guest.run(() => guest.ui.files.openFile('other.sl'));
+        await waitFor(
+            () => guest.surface.shown?.text() === OTHER,
+            'the guest shows other.sl',
+        );
+        guest.showMixerTrack('main.sl', 'bass');
+        const bothRead = (source: string) =>
+            host.manager.getDocContent('main.sl') === source &&
+            guest.text('main.sl') === source;
+        guest.run(() => {
+            guest.mixer.gain.change('bass', 4, false);
+            guest.mixer.gain.commit('bass', false);
+        });
+        await waitFor(
+            () =>
+                guest.text('main.sl') !== MAIN &&
+                bothRead(guest.text('main.sl')!),
+            'the gain reaches the doc',
+        );
+        const moved = guest.text('main.sl')!;
+        expect(moved).toMatch(/\.track\(\{ gain: [\d.]+ \}\)/);
+
+        guest.run(() => guest.mixer.edits.runHistoryUnseen('undo'));
+        await waitFor(() => bothRead(MAIN), 'undo takes the gain back');
+        guest.run(() => guest.mixer.edits.runHistoryUnseen('redo'));
+        await waitFor(() => bothRead(moved), 'redo sets the gain again');
+        expect(guest.surface.shown?.text()).toBe(OTHER);
     });
 });

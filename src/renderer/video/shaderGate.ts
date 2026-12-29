@@ -20,8 +20,8 @@ export function gateVerdict(
 /**
  * Holds a newly built shader back until the engine applies the patch update
  * it belongs to, as {@link gateVerdict} decides. `P` is the built shader; null
- * stands for a patch without video, or one whose shader failed to build, so
- * no shader ever reads the signals of a patch it was not compiled with.
+ * stands for a patch without video. No shader ever reads the signals of a
+ * patch it was not compiled with.
  */
 export class ShaderGate<P extends { destroy(): void }> {
     /** Counts requests, so a build that finishes after a newer request is dropped. */

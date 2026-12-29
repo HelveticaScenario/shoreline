@@ -5,7 +5,6 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-    computeSetMainGainEdit,
     computeTrackSendEdit,
     groupCollapseEdit,
     parseShoreline,
@@ -171,36 +170,6 @@ describe('sends beside parenthesised sends', () => {
         ['[a /* , */, b]', 'a', null, '.track({ sends: [b] })'],
     ])('%s: %s at %s', (list, bus, level, expected) => {
         expect(sends(list, bus, level)).toBe(expected);
-    });
-});
-
-describe('the main gain', () => {
-    const master = (source: string, value = 4) =>
-        applied(source, computeSetMainGainEdit(source, value));
-
-    test.each([
-        ['$setMainGain?.(1)', '$setMainGain?.(4)'],
-        ['$setMainGain((1))', '$setMainGain((4))'],
-        ['($setMainGain(1))', '($setMainGain(4))'],
-        ['$setMainGain(1)!', '$setMainGain(4)!'],
-    ])('%s is rewritten', (source, expected) => {
-        expect(master(source)).toBe(expected);
-    });
-
-    test.each([
-        'on && $setMainGain(1)',
-        '$setMainGain(1 as any)',
-        '$setMainGain(1',
-        '$setMainGain(1) foo',
-        'lead: $saw("c2")\n/* unfinished',
-        'lead:',
-        'lead: a +',
-        'lead: await',
-        'const x =',
-        'if (on)',
-        'await',
-    ])('%s is left alone', (source) => {
-        expect(master(source)).toBeNull();
     });
 });
 

@@ -1,24 +1,48 @@
 import { useSyncExternalStore } from 'react';
 import type { VuMeterDef, VuMeterGhost } from '../../shared/dsl/vuMeterTypes';
+import type { VideoBlend } from '@modular/core';
+import type { VideoLevel, VideoStripDef } from '../../shared/video/videoMix';
 
-export interface MixerSnapshot {
-    /** The running patch's meters, in the order the patch declares them. */
+/** The strips of one patch's mixers. No two share a key. */
+export interface PatchStrips {
+    /** The audio mixer's, in the order the patch declares them. */
     outputs: VuMeterDef[];
-    /** Code-side control values diverging from the running audio after
-     *  code-only (Ctrl/Cmd) edits, keyed by meter key. */
-    ghosts: ReadonlyMap<string, VuMeterGhost>;
+    /** The video mixer's, in line order, then its Main. */
+    videoStrips: VideoStripDef[];
+}
+
+export type MixerStrip = VuMeterDef | VideoStripDef;
+
+/** Every strip of a patch, in the order the anchors on their labels follow. */
+export const allStrips = ({
+    outputs,
+    videoStrips,
+}: PatchStrips): MixerStrip[] => [...outputs, ...videoStrips];
+
+/** The code-side values of a strip's controls that differ from what plays. */
+export interface MixerGhost
+    extends VuMeterGhost, Partial<Record<VideoLevel, number>> {
+    blend?: VideoBlend;
+}
+
+/** The strips of the running patch, and what the mixers show of them. */
+export interface MixerSnapshot extends PatchStrips {
+    /** Code-side control values diverging from the running patch after
+     *  code-only (Ctrl/Cmd) edits, by strip key. */
+    ghosts: ReadonlyMap<string, MixerGhost>;
     /** The groups whose members are hidden, by key. They outlive the panel,
      *  which unmounts with its tab, and every patch update. */
     folded: ReadonlySet<string>;
-    /** Whether each track is heard, by key, as the engine gates it from every
-     *  track's mute and solo. A track it has not reported is heard. */
+    /** Whether each track is heard or shown, by key, as the engine decides
+     *  from every track's mute and solo. One it has not reported on is
+     *  taken to be. */
     gates: ReadonlyMap<string, boolean>;
 }
 
 /**
- * The mixer's state. Gesture handlers and the meter loop read it
- * synchronously, so a change is visible to a redraw or a second gesture in
- * the same tick; React subscribes through {@link useMixerSnapshot}.
+ * The state of the sound and the video mixer. Gesture handlers and the meter
+ * loop read it synchronously, so a change is visible to a redraw or a second
+ * gesture in the same tick; React subscribes through {@link useMixerSnapshot}.
  */
 export class MixerStore {
     private snapshot: MixerSnapshot = {
@@ -26,12 +50,13 @@ export class MixerStore {
         gates: new Map(),
         ghosts: new Map(),
         outputs: [],
+        videoStrips: [],
     };
     /** Counts the commits, so gates the engine reported for an earlier
      *  patch are dropped. */
     private commits = 0;
     private readonly listeners = new Set<() => void>();
-    /** Counts the plain mute and solo clicks, which change the audio at once. */
+    /** Counts the plain mute and solo clicks, which change what plays at once. */
     private trackClicks = 0;
     /** The value of `trackClicks` at each track control's latest plain mute or
      *  solo click, keyed `<trackKey>:<prop>`. */
@@ -52,7 +77,20 @@ export class MixerStore {
         return this.snapshot.outputs.find((o) => o.key === key);
     }
 
-    ghost(key: string): VuMeterGhost | undefined {
+    videoStrip(key: string): VideoStripDef | undefined {
+        return this.snapshot.videoStrips.find((s) => s.key === key);
+    }
+
+    get strips(): MixerStrip[] {
+        return allStrips(this.snapshot);
+    }
+
+    /** The strip of the track named `key`, of sound or of picture. */
+    strip(key: string): MixerStrip | undefined {
+        return this.strips.find((strip) => strip.key === key);
+    }
+
+    ghost(key: string): MixerGhost | undefined {
         return this.snapshot.ghosts.get(key);
     }
 
@@ -66,18 +104,42 @@ export class MixerStore {
         key: string,
         update: (output: VuMeterDef) => VuMeterDef,
     ): void {
-        let changed = false;
-        const outputs = this.snapshot.outputs.map((o) => {
-            if (o.key !== key) {
-                return o;
-            }
-            const next = update(o);
-            changed ||= next !== o;
-            return next;
-        });
-        if (changed) {
-            this.setOutputs(outputs);
+        const output = this.output(key);
+        const next = output && update(output);
+        if (next && next !== output) {
+            this.setOutputs(
+                this.outputs.map((each) => (each === output ? next : each)),
+            );
         }
+    }
+
+    /** `updateOutput` for the strip named `key` of the video mixer. */
+    updateVideoStrip(
+        key: string,
+        update: (strip: VideoStripDef) => VideoStripDef,
+    ): void {
+        const strip = this.videoStrip(key);
+        const next = strip && update(strip);
+        if (next && next !== strip) {
+            this.set({
+                ...this.snapshot,
+                videoStrips: this.snapshot.videoStrips.map((each) =>
+                    each === strip ? next : each,
+                ),
+            });
+        }
+    }
+
+    /** Show the mute or solo of the track named `key`, of either mixer, as
+     *  `value`. */
+    setTrackState(key: string, prop: 'mute' | 'solo', value: boolean): void {
+        const withState = <S extends MixerStrip>(strip: S): S =>
+            strip.key === key ? { ...strip, [prop]: value } : strip;
+        this.set({
+            ...this.snapshot,
+            outputs: this.snapshot.outputs.map(withState),
+            videoStrips: this.snapshot.videoStrips.map(withState),
+        });
     }
 
     /** The number of commits so far, to pass to `setGates`. */
@@ -109,14 +171,14 @@ export class MixerStore {
     }
 
     /**
-     * Show an applied patch's meters. The patch was compiled from the source,
-     * so audio and code agree and every ghost drops. Each track's mute or solo
-     * clicked after `clickMark` keeps the value it shows: the patch was
-     * compiled before the click. `gates` are the engine's for the patch.
-     * Returns whether any track kept a clicked mute or solo.
+     * Show an applied patch's strips. The patch was compiled from the source,
+     * so what plays and the code agree and every ghost drops. Each track's
+     * mute or solo clicked after `clickMark` keeps the value it shows: the
+     * patch was compiled before the click. `gates` are the engine's for the
+     * patch. Returns whether any track kept a clicked mute or solo.
      */
     commit(
-        outputs: VuMeterDef[],
+        { outputs, videoStrips }: PatchStrips,
         clickMark: number | null = null,
         gates: Readonly<Record<string, boolean>> = {},
     ): boolean {
@@ -125,6 +187,21 @@ export class MixerStore {
             clickMark !== null &&
             (this.lastTrackClick.get(`${key}:${prop}`) ?? 0) > clickMark;
         let kept = false;
+        const withClicks = <S extends MixerStrip>(strip: S): S => {
+            const keepMute = clickedSince(strip.key, 'mute');
+            const keepSolo = clickedSince(strip.key, 'solo');
+            const shown =
+                keepMute || keepSolo ? this.strip(strip.key) : undefined;
+            if (!shown) {
+                return strip;
+            }
+            kept = true;
+            return {
+                ...strip,
+                mute: keepMute ? shown.mute : strip.mute,
+                solo: keepSolo ? shown.solo : strip.solo,
+            };
+        };
         this.set({
             ...this.snapshot,
             gates: new Map(Object.entries(gates)),
@@ -132,23 +209,8 @@ export class MixerStore {
                 this.snapshot.ghosts.size === 0
                     ? this.snapshot.ghosts
                     : new Map(),
-            outputs: outputs.map((o) => {
-                const keepMute = clickedSince(o.key, 'mute');
-                const keepSolo = clickedSince(o.key, 'solo');
-                if (!keepMute && !keepSolo) {
-                    return o;
-                }
-                const shown = this.output(o.key);
-                if (!shown) {
-                    return o;
-                }
-                kept = true;
-                return {
-                    ...o,
-                    mute: keepMute ? shown.mute : o.mute,
-                    solo: keepSolo ? shown.solo : o.solo,
-                };
-            }),
+            outputs: outputs.map(withClicks),
+            videoStrips: videoStrips.map(withClicks),
         });
         return kept;
     }
@@ -162,17 +224,17 @@ export class MixerStore {
         this.set({ ...this.snapshot, folded });
     }
 
-    /** Set or clear (`value` undefined) one ghost property of a meter. */
-    setGhostProp<P extends keyof VuMeterGhost>(
+    /** Set or clear (`value` undefined) one ghost property of a strip. */
+    setGhostProp<P extends keyof MixerGhost>(
         key: string,
         prop: P,
-        value: VuMeterGhost[P] | undefined,
+        value: MixerGhost[P] | undefined,
     ): void {
         const prev = this.snapshot.ghosts;
         if (value === undefined && prev.get(key)?.[prop] === undefined) {
             return;
         }
-        const entry: VuMeterGhost = { ...prev.get(key) };
+        const entry: MixerGhost = { ...prev.get(key) };
         if (value === undefined) {
             delete entry[prop];
         } else {

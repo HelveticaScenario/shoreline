@@ -14,7 +14,6 @@ $setMainGain(2)
 `;
 const outputs = () => [
     track('lead', {
-        fromTrack: true,
         sends: [
             { bus: 'fx', locked: false, moduleId: 'send-lead-fx', value: 2 },
         ],

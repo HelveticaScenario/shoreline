@@ -1,0 +1,12 @@
+kind: Breaking
+body: |-
+    `.fast`, `.slow`, `.beat` and `.glide` read only numbers. A note name, an Hz value or `x` in one of their patterns, which was turned into a number such as 60 for `c4`, is an error. Write the number:
+
+    ```js
+    // before
+    melody: $`c4 e4`.glide('x 0.25').saw()
+
+    // after
+    melody: $`c4 e4`.glide('0 0.25').saw()
+    ```
+time: 2026-12-27T01:22:01.132927-06:00

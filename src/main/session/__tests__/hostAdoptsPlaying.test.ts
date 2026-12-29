@@ -16,8 +16,8 @@ import type {
     SessionPlaybackCommand,
     SessionSnapshot,
 } from '../../../shared/sessionTypes';
-import { CommittedSlots } from '../../committedSlots';
 import { createPlayingPatchReader } from '../../playingPatch';
+import { SubmittedRuns } from '../../submittedRuns';
 import { readWorkspaceTree } from '../../workspaceTree';
 import { SessionManager } from '../sessionManager';
 import type { PlayingPatch } from '../sessionTypesInternal';
@@ -65,13 +65,11 @@ afterEach(async () => {
 });
 
 function playingPatch(overrides: Partial<PlayingPatch> = {}): PlayingPatch {
-    const { plan } = submittedRun(PLAYING).sub;
     return {
         atMs: Date.now(),
         bar: 7.25,
         denominator: 4,
         numerator: 3,
-        snapshots: plan.nextCommitted,
         source: PLAYING,
         sourceId: 'buffer-1',
         tempo: 90,
@@ -212,15 +210,50 @@ describe('hosting while the engine plays', () => {
         expect(guest.syncs[0].bytesTotal).toBe(SAMPLE.byteLength);
     });
 
+    it('starts from the update that waited for its bar as it began', async () => {
+        let hasLanded = false;
+        setTimeout(() => {
+            hasLanded = true;
+        }, 100);
+        const h = await hostPlaying(
+            () =>
+                playingPatch(
+                    hasLanded ? { source: EDITED } : { isChanging: true },
+                ),
+            { path: 'main.sl', sourceId: 'buffer-1' },
+        );
+        expect(h.manager.getSnapshot().claims?.['main.sl'] ?? {}).toEqual({});
+        const guest = await admit(h, 'G');
+        await waitFor(
+            () =>
+                guest.syncs.length > 0 &&
+                !guest.manager.getSnapshot().assetSync,
+            "the guest's sample sync",
+        );
+        expect(guest.playbacks[0]).toMatchObject({ source: EDITED });
+    });
+
+    it('holds what the host has yet to play as theirs from the start', async () => {
+        const h = await hostPlaying(() => playingPatch(), {
+            path: 'main.sl',
+            sourceId: 'buffer-1',
+        });
+        const { claims, selfId } = h.manager.getSnapshot();
+        expect(selfId).not.toBeNull();
+        expect(claims).toMatchObject({
+            'main.sl': { 'track:bass::saw.0': { peerId: selfId } },
+        });
+    });
+
     it('hands a joining guest the controls the host changed since its last run', async () => {
         const ran =
             "const cut = $slider('cut', 500, 100, 2000)\n" +
             "s: $sampler('loop.wav', $`x ~ x ~`)\n" +
             "bass: $saw('c2').lpf(cut)\n";
-        const slots = new CommittedSlots();
-        slots.record('buffer-1', ran, submittedRun(ran), 1);
+        const runs = new SubmittedRuns();
+        runs.record('buffer-1', ran, submittedRun(), 1, true);
         const live = (intent: SemanticControlIntent) =>
-            slots.applyLiveControl(intent, { style: STYLE }, 1, 0);
+            runs.applyLiveControl('buffer-1', intent, { style: STYLE }, 1, 0);
         live({
             action: { prop: 'mute', type: 'state', value: true },
             bufferPath: 'main.sl',
@@ -254,7 +287,7 @@ describe('hosting while the engine plays', () => {
                     >,
                 isStopped: () => false,
             },
-            slots,
+            runs,
         );
         const h = await hostPlaying(read, {
             path: 'main.sl',

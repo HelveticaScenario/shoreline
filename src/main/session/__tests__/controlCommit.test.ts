@@ -2,26 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { parseShoreline } from '@shoreline/lang';
 import * as Y from 'yjs';
 import type {
+    MixerControlAction,
     SemanticControlIntent,
-    SessionControlApplyEvent,
 } from '../../../shared/sessionTypes';
-import { computeSemanticControlCommit } from '../../../shared/controlCommit';
 import {
-    applyLiveControlIntentToSlotSources,
-    controlApplyEventToIntent,
-} from '../../../shared/liveControlSlotSync';
+    VIDEO_MAIN_KEY,
+    type VideoLevel,
+} from '../../../shared/video/videoMix';
+import { computeSemanticControlCommit } from '../../../shared/controlCommit';
 import { WorkspaceDocStore } from '../workspaceDoc';
-
-/** Folds a settled control event into the committed slot sources. */
-function syncEvent(
-    committed: ReadonlyMap<string, string>,
-    event: SessionControlApplyEvent,
-) {
-    const intent = controlApplyEventToIntent(event);
-    return intent
-        ? applyLiveControlIntentToSlotSources(committed, intent)
-        : null;
-}
 
 function assertWellFormed(source: string): void {
     const parsed = parseShoreline(source, { cache: false, recover: false });
@@ -192,6 +181,69 @@ describe('computeSemanticControlCommit', () => {
         expect(reset).toContain('sends: [reverb, 2.5]');
     });
 
+    it('writes the blend, levels and main opacity of pictures, and only where they belong', () => {
+        const initial = "bass: $saw('c2')\nback: $v.osc(9)";
+        const mixer = (
+            trackKey: string,
+            action: MixerControlAction,
+            main?: boolean,
+        ): SemanticControlIntent => ({
+            action,
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            main,
+            trackKey,
+        });
+        const level = (value: number | null, name: VideoLevel = 'opacity') =>
+            ({ level: name, type: 'video', value }) as const;
+        const blend = { type: 'blend', value: 'screen' } as const;
+
+        const after = applySequence(initial, [
+            mixer('back', level(0.5)),
+            mixer('back', level(-1, 'x')),
+            mixer('back', blend),
+            mixer(VIDEO_MAIN_KEY, level(0.25), true),
+        ]);
+        expect(after).toBe(
+            [
+                "bass: $saw('c2')",
+                'back: $v.osc(9).track({',
+                '  opacity: 0.5,',
+                '  x: -1,',
+                "  blend: 'screen',",
+                '})',
+                '$v.setMainOpacity(0.25)',
+                '',
+            ].join('\n'),
+        );
+        expect(
+            applySequence(after, [
+                mixer('back', { type: 'blend', value: null }),
+                mixer('back', level(null)),
+            ]),
+        ).toContain('back: $v.osc(9).track({\n  x: -1,\n})\n');
+
+        const refused = [
+            mixer('bass', level(0.5)),
+            mixer('bass', blend),
+            mixer('back', { type: 'gain', value: 3 }),
+            mixer('back', { type: 'pan', value: 1 }),
+        ];
+        expect(applySequence(initial, refused)).toBe(initial);
+        for (const intent of [
+            mixer('back', level(0.5), true),
+            mixer('__main__', level(0.5), true),
+            mixer(VIDEO_MAIN_KEY, level(0.5, 'zoom'), true),
+            mixer(VIDEO_MAIN_KEY, level(null), true),
+            mixer(VIDEO_MAIN_KEY, blend, true),
+            mixer(VIDEO_MAIN_KEY, { type: 'gain', value: 3 }, true),
+        ]) {
+            expect(
+                computeSemanticControlCommit(initial, intent).result,
+            ).toMatchObject({ applied: false, reason: 'invalid' });
+        }
+    });
+
     it('handles overlapping updates to the same slider and track gain as last-write-wins without malformed syntax', () => {
         const initial = [
             "const cut = $slider('Cut', 1, 0, 5)",
@@ -202,7 +254,7 @@ describe('computeSemanticControlCommit', () => {
         for (let i = 0; i < 20; i++) {
             intents.push({
                 bufferPath: 'main.sl',
-                group: [],
+                group: ['cut'],
                 kind: 'slider',
                 label: 'Cut',
                 value: Number(((i * 0.23) % 5).toFixed(2)),
@@ -221,10 +273,12 @@ describe('computeSemanticControlCommit', () => {
             });
         }
 
-        const after = applySequence(initial, intents);
-        expect(after).toContain("$slider('Cut',");
-        expect(after).toContain('gain:');
-        expect(after).toContain('pan:');
+        expect(applySequence(initial, intents)).toBe(
+            [
+                "const cut = $slider('Cut', 4.37, 0, 5)",
+                "bass: $saw('c2').track({ gain: 3, pan: 0.5 })",
+            ].join('\n'),
+        );
     });
 
     it('updates inline EQ, EQ lane ops, keyframes (including curve + stale guard), and scope controls cleanly', () => {
@@ -478,32 +532,22 @@ describe('computeSemanticControlCommit', () => {
         expect(badScope.result.reason).toBe('invalid');
     });
 
-    it('reports dropsTrack when resetting the last .track() option and honors fromTrackOverride', () => {
-        const initial = "bass: $saw('c2').track({ gain: 3.5 })";
-        const first = computeSemanticControlCommit(initial, {
-            action: { fromTrack: true, type: 'gain', value: null },
-            bufferPath: 'main.sl',
-            kind: 'mixer',
-            trackKey: 'bass',
-        });
-        expect(first.result.applied).toBe(true);
-        expect(first.result.dropsTrack).toBe(true);
-        expect(first.nextSource).toBe("bass: $saw('c2')");
-
-        // Second commit sent with stale `fromTrack: true`, overridden by Host tracking.
-        const second = computeSemanticControlCommit(
-            first.nextSource!,
-            {
-                action: { fromTrack: true, type: 'pan', value: -0.5 },
+    it('gives a track that lost its last option another', () => {
+        const commit = (source: string, action: MixerControlAction) =>
+            computeSemanticControlCommit(source, {
+                action,
                 bufferPath: 'main.sl',
                 kind: 'mixer',
                 trackKey: 'bass',
-            },
-            { fromTrackOverride: false },
+            }).nextSource!;
+        const without = commit("bass: $saw('c2').track({ gain: 3.5 })", {
+            type: 'gain',
+            value: null,
+        });
+        expect(without).toBe("bass: $saw('c2')");
+        expect(commit(without, { type: 'pan', value: -0.5 })).toBe(
+            "bass: $saw('c2').track({ pan: -0.5 })",
         );
-        expect(second.result.applied).toBe(true);
-        expect(second.nextSource).toContain('pan: -0.5');
-        assertWellFormed(second.nextSource!);
     });
 
     it('emits surgical per-op edits that merge cleanly in Yjs with concurrent typing on other lines', () => {
@@ -541,7 +585,7 @@ describe('computeSemanticControlCommit', () => {
         store.applyHostAtomicEdits('main.sl', commit.edits!);
 
         // Now merge the concurrent peer update into host and host update into peer.
-        store.applyRemoteUpdate('main.sl', peerUpdate);
+        store.handleSyncMessage('main.sl', store.encodeUpdateWire(peerUpdate));
         Y.applyUpdate(peerDoc, Y.encodeStateAsUpdate(hostTracked.doc));
 
         const merged = store.getContent('main.sl')!;
@@ -654,214 +698,5 @@ describe('computeSemanticControlCommit', () => {
         expect(res.result.applied).toBe(true);
         expect(res.nextSource).toContain('freq: 12345');
         expect(res.nextSource).toContain('gain: -6.25');
-    });
-
-    it('syncs live-applied UI controls into committed slot sources without clearing unrelated edits or code-only controls', () => {
-        const committed = new Map<string, string>([
-            ['const:g', "const g = $cGroup('Filter')"],
-            ['track:reverb', 'reverb: $bus($reverb($in))'],
-            [
-                'track:bass',
-                "bass: $saw('c2').lpf($slider('cut', 100, 0, 1000, g)).eq({ sections: [{ type: 'bell', freq: 500, gain: 0, q: 1 }] })",
-            ],
-            ['track:lead', "lead: $sine('e4').gain($toggleBtn('on', false))"],
-            ['const:env', 'const env = $keyframes([0, [1, 0.5], 0])'],
-            ['setting:$setMainGain', '$setMainGain(5)'],
-        ]);
-
-        // 1. Live mute updates track:bass committed source cleanly.
-        const muted = applyLiveControlIntentToSlotSources(committed, {
-            action: { prop: 'mute', type: 'state', value: true },
-            bufferPath: 'main.sl',
-            kind: 'mixer',
-            trackKey: 'bass',
-        });
-        expect(muted?.slotId).toBe('track:bass');
-        expect(muted?.nextSourceText).toMatch(/^_bass: /);
-        // Unrelated note `'c2'` in committed baseline is untouched, so a manual
-        // edit to `'d2'` stays dirty while the mute prefix is clean.
-        expect(muted?.nextSourceText).toContain("$saw('c2')");
-
-        // 1b. Cross-slot bus send resolves `reverb: $bus(...)` cleanly!
-        const sendSync = applyLiveControlIntentToSlotSources(committed, {
-            action: { target: 'reverb', type: 'send', value: 2.5 },
-            bufferPath: 'main.sl',
-            kind: 'mixer',
-            trackKey: 'lead',
-        });
-        expect(sendSync?.slotId).toBe('track:lead');
-        expect(sendSync?.nextSourceText).toContain('sends: [reverb, 2.5]');
-
-        // 2. Code-only mixer or slider edits MUST NOT touch committedSources.
-        expect(
-            applyLiveControlIntentToSlotSources(committed, {
-                action: { prop: 'mute', type: 'state', value: true },
-                bufferPath: 'main.sl',
-                codeOnly: true,
-                kind: 'mixer',
-                trackKey: 'bass',
-            }),
-        ).toBeNull();
-        expect(
-            applyLiveControlIntentToSlotSources(committed, {
-                bufferPath: 'main.sl',
-                codeOnly: true,
-                group: ['Filter'],
-                kind: 'slider',
-                label: 'cut',
-                value: 800,
-            }),
-        ).toBeNull();
-
-        // 3. Live cross-slot $cGroup $slider, auto-grouped $toggleBtn, main gain,
-        //    EQ, and keyframes all sync cleanly.
-        const sliderSync = syncEvent(committed, {
-            bufferPath: 'main.sl',
-            group: ['Filter'],
-            kind: 'slider',
-            label: 'cut',
-            live: false,
-            value: 650,
-        });
-        expect(sliderSync?.slotId).toBe('track:bass');
-        expect(sliderSync?.nextSourceText).toContain("$slider('cut', 650,");
-
-        const btnSync = syncEvent(committed, {
-            bufferPath: 'main.sl',
-            group: ['lead'],
-            kind: 'button',
-            label: 'on',
-            mode: 'toggle',
-            pressed: true,
-        });
-        expect(btnSync?.slotId).toBe('track:lead');
-        expect(btnSync?.nextSourceText).toContain("$toggleBtn('on', true)");
-
-        const mainGainSync = syncEvent(committed, {
-            action: { type: 'gain', value: 4.5 },
-            bufferPath: 'main.sl',
-            kind: 'mixer',
-            live: false,
-            main: true,
-            trackKey: 'main',
-        });
-        expect(mainGainSync?.slotId).toBe('setting:$setMainGain');
-        expect(mainGainSync?.nextSourceText).toBe('$setMainGain(4.5)');
-
-        const eqSync = applyLiveControlIntentToSlotSources(committed, {
-            anchorOffset: 0,
-            bufferPath: 'main.sl',
-            kind: 'eq',
-            ops: [
-                {
-                    field: 'freq',
-                    index: 0,
-                    kind: 'set',
-                    value: { text: '1200' },
-                },
-            ],
-            target: { count: 1, list: null, listCount: 0 },
-        });
-        expect(eqSync?.slotId).toBe('track:bass');
-        expect(eqSync?.nextSourceText).toContain('freq: 1200');
-
-        const kfSync = applyLiveControlIntentToSlotSources(committed, {
-            anchorOffset: 0,
-            bufferPath: 'main.sl',
-            expectedCount: 3,
-            kind: 'keyframes',
-            ops: [
-                {
-                    field: 'value',
-                    index: 1,
-                    kind: 'setLiteral',
-                    text: '2.5',
-                },
-            ],
-        });
-        expect(kfSync?.slotId).toBe('const:env');
-        expect(kfSync?.nextSourceText).toContain('[2.5, 0.5]');
-    });
-
-    it('syncs an EQ edit into the slot whose call the peer edited, never another slot with an EQ', () => {
-        const a =
-            "a: $saw('c').eq({ sections: [{ type: 'bell', freq: 500, gain: 0, q: 1 }] })";
-        const b =
-            "b: $saw('e').eq({ sections: [{ type: 'bell', freq: 700, gain: 0, q: 1 }] })";
-        const committed = new Map<string, string>([
-            ['track:a', a],
-            ['track:b', b],
-        ]);
-        const live = `${a}\n${b}`;
-        const intent = {
-            anchorOffset: live.lastIndexOf('eq('),
-            bufferPath: 'main.sl',
-            kind: 'eq' as const,
-            ops: [
-                {
-                    field: 'freq' as const,
-                    index: 0,
-                    kind: 'set' as const,
-                    value: { text: '1200' },
-                },
-            ],
-            target: { count: 1, list: null, listCount: 0 },
-        };
-
-        const synced = applyLiveControlIntentToSlotSources(committed, intent, {
-            liveAnchor: { offset: intent.anchorOffset, source: live },
-        });
-        expect(synced?.slotId).toBe('track:b');
-        expect(synced?.nextSourceText).toContain('freq: 1200');
-
-        // Without the live anchor several calls accept the ops, so none is chosen.
-        expect(
-            applyLiveControlIntentToSlotSources(committed, intent),
-        ).toBeNull();
-    });
-
-    it('syncs an EQ edit only into the committed call that matches the live one', () => {
-        const eqA =
-            ".eq({ sections: [{ type: 'bell', freq: 500, gain: 0, q: 1 }] })";
-        const eqB =
-            ".eq({ sections: [{ type: 'bell', freq: 700, gain: 0, q: 1 }] })";
-        const committedText = `pair: $mix([$saw('c')${eqA}, $saw('e')${eqB}])`;
-        const committed = new Map([['track:pair', committedText]]);
-        const editFreq = (live: string) => ({
-            anchorOffset: live.lastIndexOf('eq('),
-            bufferPath: 'main.sl',
-            kind: 'eq' as const,
-            ops: [
-                {
-                    field: 'freq' as const,
-                    index: 0,
-                    kind: 'set' as const,
-                    value: { text: '1200' },
-                },
-            ],
-            target: { count: 1, list: null, listCount: 0 },
-        });
-
-        const synced = applyLiveControlIntentToSlotSources(
-            committed,
-            editFreq(committedText),
-            {
-                liveAnchor: {
-                    offset: committedText.lastIndexOf('eq('),
-                    source: committedText,
-                },
-            },
-        );
-        expect(synced?.nextSourceText).toContain('freq: 500');
-        expect(synced?.nextSourceText).toContain('freq: 1200');
-
-        // The live slot dropped the first call without a run: its second
-        // call is the committed second call, so no committed call matches.
-        const live = `pair: $mix([$saw('c'), $saw('e')${eqB}])`;
-        expect(
-            applyLiveControlIntentToSlotSources(committed, editFreq(live), {
-                liveAnchor: { offset: live.lastIndexOf('eq('), source: live },
-            }),
-        ).toBeNull();
     });
 });

@@ -8,10 +8,7 @@ import {
     PATCH_EXTENSION,
     patchExtension,
 } from '../../shared/patchFiles';
-
-export const DEFAULT_PATCH = `// Simple 440 Hz sine wave
-keys: $sine('a3')
-`;
+import { lastSeparatorIndex } from './remapPath';
 
 const UNSAVED_STORAGE_KEY = 'modular_unsaved_buffers';
 
@@ -205,15 +202,11 @@ export const renamedFilePath = (
     oldPath: string,
     newName: string,
 ): string | undefined => {
-    if (!newName || newName === oldPath.split(/[/\\]/).pop()) {
+    const nameStart = lastSeparatorIndex(oldPath) + 1;
+    if (!newName || newName === oldPath.slice(nameStart)) {
         return undefined;
     }
     const fileName = renamedFileName(oldPath, newName);
-    const separator = oldPath.includes('\\') ? '\\' : '/';
-    const lastSeparator = oldPath.lastIndexOf(separator);
-    const newPath =
-        lastSeparator === -1
-            ? fileName
-            : `${oldPath.substring(0, lastSeparator)}${separator}${fileName}`;
-    return newPath && newPath !== oldPath ? newPath : undefined;
+    const newPath = oldPath.slice(0, nameStart) + fileName;
+    return fileName && newPath !== oldPath ? newPath : undefined;
 };

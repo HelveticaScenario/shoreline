@@ -1,34 +1,59 @@
-//! The mixer's mute and solo: which strips are heard, the value each strip's
-//! `$signal` mute module holds to keep its gate open or shut, and the mute
-//! and solo clicks a patch update still compiling must take on.
+//! The mixer's mute and solo: which strips are heard, the value each sound
+//! strip's `$signal` mute module holds to keep its gate open or shut, and the
+//! mute and solo clicks a patch update still compiling must take on. Sound
+//! and picture strips share the clicks but solo apart (see
+//! [`crate::video_mixer`]).
 
 use std::collections::{HashMap, HashSet};
 
 use modular_core::dsp::utils::{GATE_HIGH_VOLTAGE, GATE_LOW_VOLTAGE};
 use modular_core::types::{MixerStripSpec, ModuleSpec, PatchMixerSpec, StripKind};
-use napi_derive::napi;
+
+use crate::video_mixer::strip_states;
 
 /// The module type of a strip's mute module, whose value is the strip's gate.
 pub(crate) const MUTE_TYPE: &str = "$signal";
 
-/// Whether a mixer strip is muted and whether it is soloed.
-#[napi(object)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MixerFlags {
-    pub mute: bool,
-    pub solo: bool,
+/// Whether each strip of `mixer`, by key, comes through: a sound strip is
+/// heard, a picture strip shows.
+pub(crate) fn open_strips(mixer: &PatchMixerSpec) -> HashMap<String, bool> {
+    let mut open = effective_strip_gates(&mixer.strips);
+    if let Some(ref video) = mixer.video {
+        open.extend(
+            strip_states(&video.strips)
+                .into_iter()
+                .map(|strip| (strip.key, strip.shown)),
+        );
+    }
+    open
 }
 
-/// Whether each strip, by key, is heard. With no solo anywhere a strip plays
-/// unless muted. Once any strip is soloed, a track or group plays if it is
-/// soloed itself, or is unmuted and either plays into a soloed group or
-/// carries a soloed strip, so a soloed member is heard through its group and
-/// a soloed group is heard with all its members. A bus plays through every
+/// The groups around the strip `key`, innermost first, stopping at a cycle or
+/// at a group that is not there. `parents` has the group of each strip.
+pub(crate) fn groups_around<'a>(
+    parents: &HashMap<&'a str, Option<&'a str>>,
+    key: &str,
+) -> Vec<&'a str> {
+    let mut around = Vec::new();
+    let mut next = parents.get(key).copied().flatten();
+    while let Some(group) = next
+        && !around.contains(&group)
+        && let Some(&parent) = parents.get(group)
+    {
+        around.push(group);
+        next = parent;
+    }
+    around
+}
+
+/// Whether each strip of sound, by key, is heard. With no solo anywhere a
+/// strip plays unless muted. Once any strip is soloed, a track or group plays
+/// if it is soloed itself, or is unmuted and either plays into a soloed group
+/// or carries a soloed strip, so a soloed member is heard through its group
+/// and a soloed group is heard with all its members. A bus plays through every
 /// solo, so a soloed track is heard with what it sends, and only its own mute
 /// silences it.
-pub(crate) fn effective_strip_gates(strips: &[MixerStripSpec]) -> HashMap<String, bool> {
-    let by_key: HashMap<&str, &MixerStripSpec> =
-        strips.iter().map(|s| (s.key.as_str(), s)).collect();
+fn effective_strip_gates(strips: &[MixerStripSpec]) -> HashMap<String, bool> {
     let mut gates = HashMap::with_capacity(strips.len());
 
     if !strips.iter().any(|s| s.solo) {
@@ -38,28 +63,18 @@ pub(crate) fn effective_strip_gates(strips: &[MixerStripSpec]) -> HashMap<String
         return gates;
     }
 
-    // The groups a strip plays into, innermost first, stopping at a cycle.
-    let groups_around = |strip: &MixerStripSpec| -> Vec<&MixerStripSpec> {
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut out = Vec::new();
-        let mut cur = strip.group.as_deref();
-        while let Some(g) = cur {
-            if !seen.insert(g) {
-                break;
-            }
-            let Some(&parent) = by_key.get(g) else {
-                break;
-            };
-            out.push(parent);
-            cur = parent.group.as_deref();
-        }
-        out
-    };
-
-    let carries_solo: HashSet<&str> = strips
+    let parents = strips
+        .iter()
+        .map(|s| (s.key.as_str(), s.group.as_deref()))
+        .collect();
+    let soloed: HashSet<&str> = strips
         .iter()
         .filter(|s| s.solo)
-        .flat_map(|s| groups_around(s).into_iter().map(|g| g.key.as_str()))
+        .map(|s| s.key.as_str())
+        .collect();
+    let carries_solo: HashSet<&str> = soloed
+        .iter()
+        .flat_map(|key| groups_around(&parents, key))
         .collect();
 
     for s in strips {
@@ -69,7 +84,9 @@ pub(crate) fn effective_strip_gates(strips: &[MixerStripSpec]) -> HashMap<String
             s.solo
                 || (!s.mute
                     && (carries_solo.contains(s.key.as_str())
-                        || groups_around(s).iter().any(|g| g.solo)))
+                        || groups_around(&parents, &s.key)
+                            .iter()
+                            .any(|group| soloed.contains(group))))
         };
         gates.insert(s.key.clone(), open);
     }
@@ -108,24 +125,31 @@ pub(crate) fn set_mute_values(values: &HashMap<String, f64>, modules: &mut [Modu
     }
 }
 
-/// Set strip `key`'s mute and solo, leaving each one that is `None` as it is.
+/// Set the mute and solo of strip `key`, sound or picture, leaving each one
+/// that is `None` as it is.
 pub(crate) fn set_strip_flags(
     mixer: &mut PatchMixerSpec,
     key: &str,
     mute: Option<bool>,
     solo: Option<bool>,
 ) -> Result<(), String> {
-    let Some(strip) = mixer.strips.iter_mut().find(|s| s.key == key) else {
-        return Err(format!("Unknown mixer strip '{key}'"));
-    };
-    if strip.kind == StripKind::Bus && solo == Some(true) {
-        return Err(format!("Bus strip '{key}' cannot be soloed"));
-    }
+    let mut pictures = mixer.video.iter_mut().flat_map(|video| &mut video.strips);
+    let (strip_mute, strip_solo) =
+        if let Some(strip) = mixer.strips.iter_mut().find(|s| s.key == key) {
+            if strip.kind == StripKind::Bus && solo == Some(true) {
+                return Err(format!("Bus strip '{key}' cannot be soloed"));
+            }
+            (&mut strip.mute, &mut strip.solo)
+        } else if let Some(strip) = pictures.find(|s| s.key == key) {
+            (&mut strip.mute, &mut strip.solo)
+        } else {
+            return Err(format!("Unknown mixer strip '{key}'"));
+        };
     if let Some(m) = mute {
-        strip.mute = m;
+        *strip_mute = m;
     }
     if let Some(s) = solo {
-        strip.solo = s;
+        *strip_solo = s;
     }
     Ok(())
 }
@@ -142,7 +166,7 @@ struct FlagEdit {
 /// The mute and solo clicks that a patch update stamped earlier (see
 /// [`crate::param_edits`]) takes on when it arrives, since its source was
 /// read before them. Strips are matched by key, which a track keeps across
-/// patches.
+/// patches, also when it turns from sound into a picture or back.
 #[derive(Default)]
 pub(crate) struct MixerFlagEdits {
     edits: Vec<FlagEdit>,

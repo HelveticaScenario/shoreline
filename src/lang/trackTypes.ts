@@ -1,116 +1,107 @@
-import { isIdentifier, type Identifier, type ShorelineNode } from './ast';
+import { isIdentifier, isTrackStatement, type ShorelineNode } from './ast';
+import { callArguments } from './astLiterals';
+import type { TrackValueKind } from './kindSets';
+import { missingGlobals } from './missingMembers';
 import {
     dotMember,
     isFunction,
-    resultsOf,
     returnedValues,
-    unwrapExpression,
+    unwrapAssertions,
 } from './nodeQueries';
-import type { Binding, ScopeIndex } from './scope';
+import type { ScopeIndex } from './scope';
 import { SL_TAP_TYPES } from './spanEmitter';
+import { canBePicture, CHANNELS, trackKindOf } from './trackKinds';
+import { isPictureName, pictureMethod } from './videoNames';
 
-type Mixer = 'bus' | 'group';
+/** A call of the method `name`. */
+interface MethodCall {
+    name: string;
+    call: ShorelineNode;
+}
 
-/** The globals that make a bus or a group. */
-const MIXERS: ReadonlyMap<string, Mixer> = new Map([
-    ['$bus', 'bus'],
-    ['$group', 'group'],
-]);
+/** Whether a method call shows that what it is called on is a picture. */
+function makesPicture({ call, name }: MethodCall, scopes: ScopeIndex): boolean {
+    const whose = pictureMethod(name);
+    return (
+        whose === 'picture' ||
+        isPictureName(name) ||
+        (whose === 'shared' &&
+            callArguments(call).some(
+                (arg) => trackKindOf(arg, scopes) === 'video',
+            ))
+    );
+}
 
-/**
- * Reads, from how a value is written, whether it is a bus or a group: a call
- * of `$bus` or `$group`, its `.track(…)`, or a const, `:=` name or function
- * of the patch that gives one. It never reads a type, and a track's name is
- * never a bus or a group, so it never reaches another track's value.
- */
-class MixerReader {
-    /** The names being read, so a name that holds itself ends the search. */
-    private readonly reading = new Set<Binding>();
+/** A chain of members and method calls, as it is written. */
+interface Chain {
+    start: ShorelineNode;
+    calls: MethodCall[];
+    /** How many members and calls follow the start. */
+    length: number;
+    /** It has a member that no picture has, as while a method is typed. */
+    isUnfinished: boolean;
+}
 
-    constructor(private readonly scopes: ScopeIndex) {}
-
-    /** The mixer `node` gives however it ends, or null if not always one. */
-    mixerOf(node: ShorelineNode): Mixer | null {
-        return sameMixer(
-            resultsOf(node).map((result) => this.resultMixer(result)),
-        );
-    }
-
-    private resultMixer(written: ShorelineNode): Mixer | null {
-        const node = unwrapExpression(written);
-        if (isIdentifier(node)) {
-            return this.read(node, (held) =>
-                isFunction(held) ? null : this.mixerOf(held),
-            );
+function chainOf(value: ShorelineNode): Chain {
+    const chain: Chain = {
+        calls: [],
+        isUnfinished: false,
+        length: 0,
+        start: value,
+    };
+    while (true) {
+        const { start } = chain;
+        const call = start.type === 'CallExpression' ? start : null;
+        const member = dotMember(call ? unwrapAssertions(call.callee) : start);
+        if (!member) {
+            return chain;
         }
-        if (node.type !== 'CallExpression') {
-            return null;
+        const { name, object } = member;
+        if (call) {
+            chain.calls.push({ call, name });
+            chain.isUnfinished ||= name === 'pipe' && givesUnfinished(call);
+        } else {
+            chain.isUnfinished ||= !CHANNELS.has(name);
         }
-        const { callee } = node;
-        if (isIdentifier(callee)) {
-            return this.scopes.resolve(callee)
-                ? this.read(callee, (called) =>
-                      isFunction(called) ? this.returnedMixer(called) : null,
-                  )
-                : (MIXERS.get(callee.name) ?? null);
-        }
-        const member = dotMember(callee);
-        return member?.name === 'track' ? this.mixerOf(member.object) : null;
-    }
-
-    private returnedMixer(
-        fn: Parameters<typeof returnedValues>[0],
-    ): Mixer | null {
-        return sameMixer(
-            returnedValues(fn).map((value) => this.mixerOf(value)),
-        );
-    }
-
-    /** `read` of what the name `id` always holds, one name at a time. */
-    private read(
-        id: Identifier,
-        read: (held: ShorelineNode) => Mixer | null,
-    ): Mixer | null {
-        const binding = this.scopes.resolve(id);
-        const held = binding && this.heldBy(binding);
-        if (!binding || !held || this.reading.has(binding)) {
-            return null;
-        }
-        this.reading.add(binding);
-        try {
-            return read(unwrapExpression(held));
-        } finally {
-            this.reading.delete(binding);
-        }
-    }
-
-    /** What a name always holds: a const's or `:=`'s value, or a function. */
-    private heldBy(binding: Binding): ShorelineNode | null {
-        if (binding.kind !== 'function') {
-            return binding.kind === 'track' ? null : binding.init;
-        }
-        const [declared, ...more] = this.scopes.declarationsOf(binding);
-        const node = declared && !more.length && this.scopes.parentOf(declared);
-        return node && isFunction(node) ? node : null;
+        chain.length += 1;
+        chain.start = object;
     }
 }
 
-/** The mixer each of `mixers` is, when they are all the same one. */
-function sameMixer(mixers: readonly (Mixer | null)[]): Mixer | null {
-    const [first] = mixers;
-    return first && mixers.every((mixer) => mixer === first) ? first : null;
-}
+/** Whether a function given to `call` gives an unfinished chain. */
+const givesUnfinished = (call: ShorelineNode): boolean =>
+    callArguments(call).some(
+        (arg) =>
+            isFunction(arg) &&
+            returnedValues(arg).some((value) => chainOf(value).isUnfinished),
+    );
 
 /**
- * Whether the track whose value is `value` is a bus or a group track: its
- * value gives a bus, or a group, however it ends.
+ * What a track is while its `value`, a chain that starts from the track's own name,
+ * is typed: a picture once a method shows it, and either a sound or a picture
+ * before the first method. Null for any other value.
  */
-export function trackMixerOf(
+function kindBeingTyped(
     value: ShorelineNode,
     scopes: ScopeIndex,
-): Mixer | null {
-    return new MixerReader(scopes).mixerOf(value);
+): 'video' | 'either' | null {
+    const { calls, isUnfinished, length, start } = chainOf(value);
+    const binding = isIdentifier(start) ? scopes.resolve(start) : null;
+    const isOwnName =
+        binding?.kind === 'track' &&
+        scopes.parentOf(binding.node) === scopes.parentOf(value);
+    if (!isOwnName || !isUnfinished) {
+        return null;
+    }
+    // This reads what each method is given, which takes a read of every track.
+    if (calls.some((call) => makesPicture(call, scopes))) {
+        return 'video';
+    }
+    return length === 1 ? 'either' : null;
 }
+
+/** The type of a name that has the members of a sound and those of a picture. */
+const EITHER_TAP = `${SL_TAP_TYPES.track} & ${SL_TAP_TYPES.video}`;
 
 /**
  * The type of the name of a track whose value is `value`. It is read from how
@@ -118,10 +109,57 @@ export function trackMixerOf(
  * freely.
  */
 export function trackTypeOf(value: ShorelineNode, scopes: ScopeIndex): string {
-    return SL_TAP_TYPES[trackMixerOf(value, scopes) ?? 'track'];
+    const kind = trackKindOf(value, scopes) ?? kindBeingTyped(value, scopes);
+    if (!kind && missingGlobals(scopes).length && canBePicture(value, scopes)) {
+        // The global's own error is then the only one about what it makes.
+        return 'any';
+    }
+    return kind === 'either' ? EITHER_TAP : SL_TAP_TYPES[kind ?? 'track'];
 }
 
-/** What a track whose value may be a bus or a group, unseen, says. */
-export function unwrittenMixerMessage(kind: Mixer): string {
-    return `This track's value can be a ${kind}, but the patch can't tell from how it is written. Give the track $${kind}(…) itself, or a const or function that always gives one.`;
+/** What to give a track of each kind, whose value the patch can then tell. */
+const WRITTEN_KINDS: Record<
+    TrackValueKind,
+    { be: string; give: string; or?: string }
+> = {
+    bus: { be: 'a bus', give: '$bus(…) itself' },
+    group: { be: 'a group', give: '$group(…) itself' },
+    video: {
+        be: 'a picture',
+        give: 'the picture or $v.group(…) itself',
+        or: ' If it is always a picture, write `as VideoSignal` after it.',
+    },
+};
+
+/**
+ * What a track whose value may be of `kind`, unseen, says. An error elsewhere gives
+ * the track's `name`.
+ */
+export function unwrittenKindMessage(
+    kind: TrackValueKind,
+    name?: string,
+): string {
+    const { be, give, or = '' } = WRITTEN_KINDS[kind];
+    const track = name === undefined ? 'This track' : `The track ${name}`;
+    return `${track}'s value can be ${be}, but the patch can't tell from how it is written. Give the track ${give}, or a const or function that always gives one.${or}`;
+}
+
+/**
+ * The error for a method `name`, which only a picture has, of the track that
+ * `track` names, when that can be a picture that the patch does not tell. Null for
+ * any other.
+ */
+export function missingOnUntoldMessage(
+    name: string,
+    track: ShorelineNode,
+    scopes: ScopeIndex,
+): string | null {
+    if (pictureMethod(name) !== 'picture' && !isPictureName(name)) {
+        return null;
+    }
+    const binding = isIdentifier(track) ? scopes.resolve(track) : null;
+    const label = binding && scopes.parentOf(binding.node);
+    return isTrackStatement(label) && canBePicture(label.body, scopes)
+        ? unwrittenKindMessage('video', binding!.name)
+        : null;
 }

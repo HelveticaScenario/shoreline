@@ -1,0 +1,3 @@
+kind: Fixed
+body: Video files play again when you start the engine with a patch that has no video and then add one. They could stay on a still frame until you stopped and started again.
+time: 2026-12-28T05:35:50.078672-05:00

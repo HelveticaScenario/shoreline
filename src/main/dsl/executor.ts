@@ -1,6 +1,7 @@
 import vm from 'node:vm';
 import type { ModuleSchema, PatchGraph } from '@modular/core';
 import {
+    MISSING_MEMBERS,
     PatchPositions,
     type CompiledPatch,
     type PatchLocation,
@@ -64,16 +65,18 @@ import { outputSetOf } from './outputResolution';
 import { superDefaults } from '../../shared/dsl/superDefaults';
 import { setActiveCycleFactory } from './patterns';
 import { VideoGraphBuilder } from './video/VideoGraphBuilder';
-import type { VideoOutput } from './video/VideoOutput';
+import { refuseMembers } from './video/refuseMembers';
 import type {
     CompiledVideoShader,
     VideoPreviewSite,
 } from '../../shared/video/videoGraph';
+import type { VideoStripDef } from '../../shared/video/videoMix';
 import { compileVideoGraph } from './video/wgslCompiler';
 import { VIDEO_DOCS } from '../../shared/dsl/videoDocs';
 import { enoscScalePresets } from '../../shared/dsl/enoscScales';
 import { assetPath } from './assetPath';
 import { selectVoice, splitVoice, type SyxVoice } from '../../shared/dx7Voice';
+import { runWithin } from './timeLimit';
 import { installTracks } from './trackLabelRuntime';
 
 // Augment Array.prototype with pipe() for TypeScript
@@ -105,10 +108,12 @@ export interface DSLExecutionResult {
     pianorolls: PianorollDef[];
     /** Inline panels of the keyframes showing one */
     keyframesPanels: KeyframesPanelDef[];
-    /** Shader for the video renderer; null when the patch has no `$v.out` or `$v.preview` */
+    /** Shader for the video renderer; null when the patch has no video track or preview */
     video: CompiledVideoShader | null;
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews: VideoPreviewSite[];
+    /** The video mixer's strips in line order, then Main */
+    videoStrips: VideoStripDef[];
     /** Every contextual output choice made while the script ran */
     outputResolutions: OutputResolutionRecord[];
     /** The channels of every module the script built from a file */
@@ -208,6 +213,8 @@ export interface DSLExecutionOptions {
     loadSyx?: (path: string) => SyxVoice[];
     /** The longest the patch script may run, 5000 ms unless given. */
     executionTimeoutMs?: number;
+    /** The line errors name for a line of the patch, or null for none. */
+    namedLine?: (line: number) => number | null;
 }
 
 // Install pipe() on Array.prototype so arrays in the DSL can use it.
@@ -460,7 +467,7 @@ export function executePatchScript(
             (node): BufferOutputRef => {
                 // Resolve the input signal and set params
                 const notes = spreadNoteLiterals(input);
-                node._setParam('input', replaceSignals(notes));
+                node._setParam('input', replaceSignals(notes, sourceLocation));
                 builder.setModuleChannels(
                     node.id,
                     builder.liftedChannelsOf([notes]),
@@ -784,7 +791,7 @@ export function executePatchScript(
     const $right = userNamespaceTree['$right'];
     if (typeof $left !== 'function' || typeof $right !== 'function') {
         throw new Error(
-            'DSL execution error: "$scopeXY" requires "$left" and "$right" modules',
+            'DSL execution error: "$v.scopeXY" requires "$left" and "$right" modules',
         );
     }
     const videoBuilder = new VideoGraphBuilder({
@@ -834,6 +841,8 @@ export function executePatchScript(
             }
             return _mediaAudio(wavRef(info), playback) as Collection;
         },
+        bindingName: () => builder.currentBinding,
+        withBinding: (binding, fn) => builder.withBinding(binding, fn),
         captureBinding: () => {
             const captured = builder.currentBinding;
             return <T>(fn: () => T): T => builder.withBinding(captured, fn);
@@ -842,11 +851,6 @@ export function executePatchScript(
         sourceLocation: captureSourceLocation,
         constantSignal: (value) => signal(value) as Collection,
     });
-
-    /** `$v.scopeXY(...)` shown as the patch's picture. */
-    const $scopeXY = (
-        ...args: Parameters<VideoGraphBuilder['scopeXY']>
-    ): VideoOutput => videoBuilder.out(videoBuilder.scopeXY(...args));
 
     // Wall-clock time this run spends inside synchronous asset-loading host
     // calls (WAV/SYX/SVG). The vm timeout below measures total wall-clock time
@@ -962,7 +966,10 @@ export function executePatchScript(
         (type: string, field: string) => (value: unknown, next?: unknown) => {
             const t = wrapWarp({
                 type,
-                [field]: replaceSignals(spreadNoteLiterals(value)),
+                [field]: replaceSignals(
+                    spreadNoteLiterals(value),
+                    captureSourceLocation(),
+                ),
             });
             return next !== undefined
                 ? wrapWarp({ type: 'pipe', first: t, second: next })
@@ -1060,14 +1067,15 @@ export function executePatchScript(
         $setGroove,
         $swing,
         $setEndOfChainCb,
-        // XY background oscilloscope
-        $scopeXY,
         // Video synthesis
-        $v: Object.fromEntries(
-            VIDEO_DOCS.map(({ name }) => [
-                name,
-                videoBuilder[name as keyof VideoGraphBuilder],
-            ]),
+        $v: refuseMembers(
+            Object.fromEntries(
+                VIDEO_DOCS.map(({ name }) => [
+                    name,
+                    videoBuilder[name as keyof VideoGraphBuilder],
+                ]),
+            ),
+            MISSING_MEMBERS.$v,
         ),
         $buffer,
         $delay,
@@ -1089,7 +1097,8 @@ ${jsCode}
 })();`;
     const wrapperLines = 1;
 
-    setRunningPatch({ positions, wrapperLines });
+    const { namedLine = (line: number) => line } = options;
+    setRunningPatch({ namedLine, positions, wrapperLines });
     setActiveCycleFactory($cycle, builder);
 
     // Cap on synchronous script execution. A non-terminating patch script
@@ -1109,11 +1118,18 @@ ${jsCode}
             console,
             structuredClone,
         });
+        refuseMembers(sandbox, MISSING_MEMBERS.global);
         Object.defineProperty(sandbox, '$input', {
             enumerable: true,
             get: readStereoInput,
         });
-        installTracks(sandbox, builder, trackCallSpans, positions);
+        installTracks(
+            sandbox,
+            builder,
+            videoBuilder,
+            trackCallSpans,
+            positions,
+        );
         // The sandbox is its own realm: array literals in the patch script use
         // the sandbox's Array.prototype, so pipe() must be installed there too
         // (mirroring the host-side installation above). The explicit filename
@@ -1130,23 +1146,35 @@ ${jsCode}
             sandbox,
             { filename: 'dsl-pipe-installer.js' },
         );
+        const startedAt = performance.now();
         script.runInContext(sandbox, { timeout: executionTimeoutMs });
 
-        const pianorolls = resolvePianorolls(
-            builder,
-            builder.takePianorollRequests(),
-            (pitch, rollOptions) =>
-                (
-                    _pianoroll(pitch, rollOptions) as {
-                        items: { moduleId: string }[];
-                    }
-                ).items[0].moduleId,
-        );
-        // The video graph goes first: building it publishes the audio taps
-        // it reads into the patch.
-        const videoGraph = videoBuilder.build();
         const resultBuilder = context.getBuilder();
-        const patch = resultBuilder.toPatch();
+        // Building runs the functions given to `$v.setEndOfChainCb` and
+        // `$setEndOfChainCb`, in what is left of the script's time.
+        const { patch, pianorolls, videoGraph } = runWithin(
+            executionTimeoutMs - (performance.now() - startedAt),
+            () => {
+                // The video graph goes first: building it adds what its main
+                // function makes, and the audio taps it reads, to the patch.
+                const graph = videoBuilder.build();
+                const rolls = resolvePianorolls(
+                    builder,
+                    builder.takePianorollRequests(),
+                    (pitch, rollOptions) =>
+                        (
+                            _pianoroll(pitch, rollOptions) as {
+                                items: { moduleId: string }[];
+                            }
+                        ).items[0].moduleId,
+                );
+                return {
+                    patch: resultBuilder.toPatch(videoBuilder.mixerSpec()),
+                    pianorolls: rolls,
+                    videoGraph: graph,
+                };
+            },
+        );
         assertControlsPlaced(runTable.controls, [
             ...controls.sliders,
             ...controls.buttons,
@@ -1175,6 +1203,7 @@ ${jsCode}
             sourceLocationMap,
             video: videoGraph === null ? null : compileVideoGraph(videoGraph),
             videoPreviews: videoBuilder.getPreviewSites(),
+            videoStrips: videoBuilder.stripDefs(),
         };
     } catch (error) {
         if (

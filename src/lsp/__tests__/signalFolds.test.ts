@@ -309,7 +309,7 @@ describe('fold sites', () => {
         ).toEqual([]);
         expect(
             await folds(
-                `const clip = $v.video('/clips/loop.mp4')\nout$0m: clip.out()._playhead`,
+                `const clip = $v.video('/clips/loop.mp4')\nout$0m: clip.preview()._playhead`,
             ),
         ).toEqual([]);
         expect(

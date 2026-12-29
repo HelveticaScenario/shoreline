@@ -21,7 +21,22 @@
     flex-direction: column;
     gap: 0;
     flex: 1;
-    overflow-y: auto;
+    overflow: hidden;
+    min-height: 0;
+}
+
+.file-list-section {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Leaves the workspace tree most of the sidebar. */
+.file-list-section:has(+ .file-tree-section) {
+    max-height: 40%;
+}
+
+.file-list-section > .file-list {
     min-height: 0;
 }
 
@@ -157,6 +172,7 @@
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .dirty-dot {
@@ -181,39 +197,91 @@
    File Tree
    ═══════════════════════════════════════════════════════════════════════════ */
 
+.file-tree-section {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
 .file-tree {
+    flex: 1;
+    min-height: 0;
     padding: var(--space-1) 0;
+    display: flex;
+    flex-direction: column;
 }
 
-.tree-root,
-.tree-children {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+.workspace-tree {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
 }
 
-.tree-children {
-    padding-left: var(--space-4);
-}
-
-.tree-file,
-.tree-folder {
-    cursor: pointer;
-    color: var(--text-primary);
-    font-size: var(--text-md);
-}
-
-.tree-file {
+/* Sizes the tree's rows and indent from the design tokens. */
+.workspace-tree-probe {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+    width: var(--space-4);
     height: var(--control-sm);
-    padding: 0 var(--space-2-5);
+}
+
+.workspace-tree-list:focus-visible {
+    outline: none;
+}
+
+.workspace-tree-row:focus {
+    outline: none;
+}
+
+.tree-entry {
+    height: 100%;
+    padding-right: var(--space-2-5);
     display: flex;
     align-items: center;
     gap: var(--space-1-5);
+    cursor: pointer;
+    color: var(--text-primary);
+    font-size: var(--text-md);
+    white-space: nowrap;
     transition: background-color var(--transition-fast);
 }
 
-.tree-file:hover {
+.tree-entry:hover {
     background: var(--bg-hover);
+}
+
+.tree-entry.active {
+    background: var(--bg-active);
+    color: var(--accent-primary);
+}
+
+.workspace-tree-list:focus-within .tree-entry.focused {
+    outline: 1px solid var(--focus-ring);
+    outline-offset: -1px;
+}
+
+.tree-entry.dragging {
+    opacity: 0.5;
+}
+
+.workspace-tree.drop-target,
+.tree-entry.drop-target {
+    background: var(--bg-active);
+}
+
+.tree-drag-preview {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--z-popover);
+    height: var(--control-sm);
+    padding: 0 var(--space-2-5);
+    pointer-events: none;
+    background: var(--bg-tertiary);
+    opacity: 0.85;
 }
 
 .tree-file-asset {
@@ -224,29 +292,14 @@
     cursor: grabbing;
 }
 
-.folder-header {
-    height: var(--control-sm);
-    padding: 0 var(--space-2-5);
-    display: flex;
-    align-items: center;
-    gap: var(--space-1-5);
-    transition: background-color var(--transition-fast);
-}
-
-.folder-header:hover {
-    background: var(--bg-hover);
-}
-
-.file-icon,
-.folder-icon {
+.tree-icon {
     flex-shrink: 0;
     width: 1em;
     height: 1em;
     stroke-width: 1.5;
 }
 
-.file-name,
-.folder-name {
+.tree-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -628,6 +628,11 @@
     line-height: var(--leading-none);
 }
 
+/* Room for the letters that reach below the line. */
+.ui-select--xs .ui-select-value {
+    line-height: var(--leading-tight);
+}
+
 .ui-select--xs .ui-select-icon svg {
     width: 9px;
     height: 9px;
@@ -654,7 +659,7 @@
 .ui-select-popup {
     min-width: var(--anchor-width);
     max-width: min(420px, 90vw);
-    max-height: min(300px, var(--available-height));
+    max-height: min(360px, var(--available-height));
     overflow-y: auto;
     padding: var(--space-1);
     background: var(--bg-secondary);

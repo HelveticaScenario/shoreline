@@ -14,17 +14,25 @@ export const CHALK_PALETTE = {
     teal: '#4ec9b0',
 } as const;
 
+/** The hues that say whose something is, the same ones on every player's screen. */
+export const SESSION_HUES = {
+    /** Unapplied edits of a player who left. */
+    left: CHALK_PALETTE.mauve,
+    /** Everyone else's unapplied edits. */
+    others: CHALK_PALETTE.apricot,
+    /** The user's own cursor, selection and unapplied edits. */
+    own: CHALK_PALETTE.sky,
+} as const;
+
 /**
- * Ordered peer hues for multiplayer sessions, drawn from `CHALK_PALETTE`. No
- * two may look alike, since a hue says whose cursor or edit is shown.
+ * The hues of the players' names and cursors on each other's screens, used
+ * again when there are more players than hues. No two may look alike, nor any
+ * like one of `SESSION_HUES`.
  */
 export const PEER_PALETTE = [
-    CHALK_PALETTE.sky,
-    CHALK_PALETTE.apricot,
-    CHALK_PALETTE.teal,
-    CHALK_PALETTE.mauve,
-    CHALK_PALETTE.gold,
-    CHALK_PALETTE.coral,
-    CHALK_PALETTE.frost,
     CHALK_PALETTE.sage,
+    CHALK_PALETTE.coral,
+    CHALK_PALETTE.teal,
+    CHALK_PALETTE.gold,
+    CHALK_PALETTE.frost,
 ] as const;

@@ -3,21 +3,20 @@ import { exec } from './videoExec';
 import { shade } from './wgslEval';
 
 describe('$v in the DSL executor', () => {
-    it('returns no video shader when the patch never calls $v.out', () => {
+    it('returns no video shader when the patch shows no picture', () => {
         expect(exec(`const v = $v.ramp();`).video).toBeNull();
     });
 
-    it('compiles the graph reachable from $v.out', () => {
+    it('compiles the graph reachable from a track', () => {
         const patch = (unused: string) => `
             const x = $v.ramp('horizontal');
             const wave = $v.osc(4, $v.time, 0, { shape: 'triangle', input: x });
             ${unused}
-            const v = $v.out($v.solid(wave, 0.5, 1));
+            v: $v.solid(wave, 0.5, 1);
         `;
-        const { wgsl } = exec(
-            patch(`const unused = $v.ramp('vertical');`),
-        ).video!;
-        expect(wgsl).toBe(exec(patch('')).video!.wgsl);
+        const { wgsl } = exec(patch(`const unused = $v.ramp('vertical');`))
+            .video!.tracks[0].pass;
+        expect(wgsl).toBe(exec(patch('')).video!.tracks[0].pass.wgsl);
         const red = (x: number, y: number, time = 0) =>
             (shade(wgsl, [x, y], { time }) as number[])[0];
         expect(red(0.25, 0.2)).toBeCloseTo(1, 6);
@@ -30,18 +29,12 @@ describe('$v in the DSL executor', () => {
     });
 
     it('draws a generator at the position of each pixel unless told otherwise', () => {
-        const implicit = exec(`const v = $v.osc(4).out();`).video!.wgsl;
+        const implicit = exec(`v: $v.osc(4);`).video!.tracks[0].pass.wgsl;
         const explicit = exec(
-            `const v = $v.osc(4, 0, 0, { input: $v.ramp('horizontal') }).out();`,
-        ).video!.wgsl;
+            `v: $v.osc(4, 0, 0, { input: $v.ramp('horizontal') });`,
+        ).video!.tracks[0].pass.wgsl;
         expect(implicit).toBe(explicit);
         expect(implicit).toContain('vec4f(vec3f(uv.x), 1.0)');
-    });
-
-    it('rejects an output that is not a video signal', () => {
-        expect(() => exec(`const v = $v.out('red');`)).toThrow(
-            /\$v\.out: input must be a number, a video signal or an audio signal/,
-        );
     });
 
     it('rejects a non-numeric argument', () => {
@@ -57,9 +50,9 @@ describe('$v in the DSL executor', () => {
     });
 
     it('reports an invalid enumerated option', () => {
-        expect(() =>
-            exec(`const v = $v.out($v.solid($v.ramp('z'), 0, 0));`),
-        ).toThrow(/param "axis" must be one of/);
+        expect(() => exec(`v: $v.solid($v.ramp('z'), 0, 0);`)).toThrow(
+            /param "axis" must be one of/,
+        );
     });
 
     it('gives every documented member of $v a value', () => {
@@ -77,44 +70,39 @@ describe('$v in the DSL executor', () => {
     });
 
     describe('output', () => {
-        it('has an output when the patch calls $v.out', () => {
-            expect(exec(`const v = $v.ramp().out();`).video!.hasOutput).toBe(
-                true,
-            );
+        it('has an output when a label shows a picture', () => {
+            expect(exec(`v: $v.ramp();`).video!.tracks).toHaveLength(1);
         });
 
         it('has no output when a patch only previews', () => {
             const { video } = exec(`const v = $v.ramp().preview();`);
             expect(video).not.toBeNull();
-            expect(video!.hasOutput).toBe(false);
+            expect(video!.tracks).toEqual([]);
         });
     });
 
     describe('range', () => {
-        const wgslOf = (source: string) => exec(source).video!.wgsl;
+        const wgslOf = (source: string) =>
+            exec(source).video!.tracks[0].pass.wgsl;
 
         it('maps each channel from 0 to 1 onto min to max', () => {
             const wgsl = wgslOf(`
-                const v = $v.out($v.hsv($v.ramp('angular', { zoom: $v.time.osc(1).range(1, 3) })));
+                v: $v.hsv($v.ramp('angular', { zoom: $v.time.osc(1).range(1, 3) }));
             `);
             expect(wgsl).toContain('return vec4f(lo + x * (hi - lo), c.a);');
             expect(wgsl).toMatch(/video_range\(v\d+, 1\.0, 3\.0\)/);
         });
 
         it('has range as a method of a signal and as $v.range', () => {
-            const method = wgslOf(
-                `const v = $v.out($v.hsv($v.ramp().range(0, 0.5)));`,
-            );
-            const call = wgslOf(
-                `const v = $v.out($v.hsv($v.range($v.ramp(), 0, 0.5)));`,
-            );
+            const method = wgslOf(`v: $v.hsv($v.ramp().range(0, 0.5));`);
+            const call = wgslOf(`v: $v.hsv($v.range($v.ramp(), 0, 0.5));`);
             expect(method).toBe(call);
         });
 
         it('rescales a color channel by channel', () => {
-            expect(
-                wgslOf(`const v = $v.hsv(0.3).range(0.2, 0.8).out();`),
-            ).toMatch(/video_range\(v\d+, 0\.2, 0\.8\)/);
+            expect(wgslOf(`v: $v.hsv(0.3).range(0.2, 0.8);`)).toMatch(
+                /video_range\(v\d+, 0\.2, 0\.8\)/,
+            );
         });
     });
 });

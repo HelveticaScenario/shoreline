@@ -79,9 +79,9 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
     summary: "Trace a line drawing",
     description: "Moves a pen along every line of an SVG drawing as the phase runs from 0 to \
                   1, giving its position as a stereo signal, left–right on the left side and \
-                  up–down on the right, for `$scopeXY` or a vector display. \
+                  up–down on the right, for `$v.scopeXY` or a vector display. \
                   The SVG's `viewBox` (or its drawn bounds without one) is fitted uniformly \
-                  to ±5 V so `$scopeXY` matches `$v.video`'s `fit` rules (`'cover'` by \
+                  to ±5 V so `$v.scopeXY` matches `$v.video`'s `fit` rules (`'cover'` by \
                   default), and the pen jumps between separate strokes without drawing. \
                   A drawing with several top-level groups (an editor's layers) is an \
                   animation, one frame per group, played by `frame` at the root's \
@@ -96,7 +96,7 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
               'builtin/drawings/plover.svg',
               $ramp('20hz'),
             )
-            $scopeXY(pen)
+            beam: $v.scopeXY(pen)
         "#,
         },
         DocExample {
@@ -107,7 +107,7 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
               $ramp('50hz'),
               { frame: $ramp('0.25hz').range(0, 4) },
             )
-            $scopeXY(pen)
+            beam: $v.scopeXY(pen)
         "#,
         },
         DocExample {
@@ -122,7 +122,7 @@ const SVG_DOCS: ModuleDocs = ModuleDocs {
                 switch: 'now',
               },
             )
-            $scopeXY(pen)
+            beam: $v.scopeXY(pen)
         "#,
         },
     ],

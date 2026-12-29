@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 
 import schemas from '@modular/core/schemas.json';
 import { buildDeclarations } from '../../../main/dsl/typescriptLibGen';
-import { VIDEO_GLOBALS } from '../../../main/dsl/videoLibGen';
 import { dslModules } from '../dslModuleDocs';
 import { GLOBAL_ENTRIES, GLOBALS } from '../globalDocs';
 import { functionName } from '../referenceDocs';
@@ -42,10 +41,7 @@ describe('the generated lib', () => {
     });
 
     test('declares no function without docs', () => {
-        const documented = new Set([
-            ...FUNCTIONS.map(functionName),
-            ...VIDEO_GLOBALS.map((name) => `$${name}`),
-        ]);
+        const documented = new Set(FUNCTIONS.map(functionName));
         const declared = [
             ...lib.matchAll(/^(?:declare )?function (\$[\w$]*)[(<]/gm),
         ].map((m) => m[1]);

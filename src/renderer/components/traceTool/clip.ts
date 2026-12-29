@@ -53,6 +53,6 @@ export function tracedClipSnippet(svgPath: string, seconds: number): string {
         `const pen = $svg(${quoteAssetPath(svgPath)}, $ramp('20hz'), {`,
         `    frame: $ramp('${short(1 / seconds)}hz').range(0, ${short(seconds)}),`,
         '})',
-        '$scopeXY(pen)',
+        'beam: $v.scopeXY(pen)',
     ].join('\n');
 }

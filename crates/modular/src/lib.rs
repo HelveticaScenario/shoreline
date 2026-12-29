@@ -40,6 +40,8 @@ mod tap;
 mod trace;
 mod track_gates;
 mod validation;
+mod video_mixer;
+mod video_mixer_edits;
 #[cfg(target_os = "windows")]
 mod wasapi_devices;
 mod wav_bpm;
@@ -63,7 +65,7 @@ use std::{
 use modular_core::{
     PatchGraph,
     dsp::schema,
-    types::{ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
+    types::{PatchMixerSpec, ScopeAutoScaleResult, ScopeBufferKey, ScopeStats},
 };
 use napi::Result;
 use napi_derive::napi;
@@ -82,6 +84,8 @@ use crate::stream_resolve::{
     missing_output_warning, system_default_output_id,
 };
 use crate::streams::{Streams, StreamsChange};
+use crate::video_mixer::{MixerClick, VideoMixState};
+use crate::video_mixer_edits::VideoStripEdit;
 
 use modular_core::dsp::utilities::video_tap;
 use std::path::{Path, PathBuf};
@@ -1066,19 +1070,18 @@ impl Synthesizer {
         self.state.module_params(&module_ids)
     }
 
-    /// Set mixer strip `key`'s mute and solo (each left out keeps its value)
-    /// in the playing patch and any queued one, and in a patch update still
-    /// compiling once it arrives, and send the mute modules whose gates
-    /// change. Returns whether each strip of the playing patch is heard, by
-    /// key.
+    /// Set the mute and solo of mixer strip `key`, sound or picture (each left
+    /// out keeps its value), in the playing patch and any queued one, and in a
+    /// patch update still compiling once it arrives, and send the mute modules
+    /// whose gates change. Returns which strips are then heard or shown.
     #[napi]
     pub fn set_mixer_mute_solo(
         &self,
         key: String,
         mute: Option<bool>,
         solo: Option<bool>,
-    ) -> Result<HashMap<String, bool>> {
-        let (gates, rebuilt) = self
+    ) -> Result<MixerClick> {
+        let (click, rebuilt) = self
             .state
             .edit_mixer_mute_solo(&key, mute, solo, self.streams.sample_rate as f32)
             .map_err(napi::Error::from_reason)?;
@@ -1086,23 +1089,68 @@ impl Synthesizer {
             self.state
                 .send_module_update(edited.id, edited.module, edited.update_id);
         }
-        Ok(gates)
+        Ok(click)
     }
 
-    /// Whether each mixer strip of update `update_id`'s patch is heard, by
-    /// key, with every mute and solo click it has taken. `null` when that
-    /// patch has no mixer or has been replaced.
+    /// Set the mute and solo of mixer strip `key` (each left out keeps its
+    /// value) as the stopped patch of update `update_id` last had them, for
+    /// the mixer that still shows it: nothing plays the click, and no later
+    /// update takes it on. Returns which strips would then be heard or shown,
+    /// or `null` when that patch is not the last one to stop, another has
+    /// taken over since or it lacks the strip.
+    #[napi]
+    pub fn set_stopped_mute_solo(
+        &self,
+        update_id: f64,
+        key: String,
+        mute: Option<bool>,
+        solo: Option<bool>,
+    ) -> Option<HashMap<String, bool>> {
+        self.state
+            .edit_stopped_mute_solo(update_id as u64, &key, mute, solo)
+    }
+
+    /// Move the blend and levels of video track `key`, or the opacity of the
+    /// finished screen when `key` is `null`, in the playing patch and any
+    /// queued one, and in a patch update still compiling once it arrives.
+    /// Returns how the pictures of each patch reached then mix, the playing
+    /// one first. Throws, changing nothing, when the playing patch lacks the
+    /// track or the control, a signal or a slider sets that level, or a number
+    /// is not finite.
+    #[napi]
+    pub fn set_video_strip(
+        &self,
+        key: Option<String>,
+        edit: VideoStripEdit,
+    ) -> Result<Vec<VideoMixState>> {
+        self.state
+            .edit_video_strip(key.as_deref(), &edit)
+            .map_err(napi::Error::from_reason)
+    }
+
+    /// Whether each mixer strip of update `update_id`'s patch is heard or
+    /// shown, by key, with every mute and solo click it has taken. `null` when that
+    /// patch has no mixer or has been replaced, cancelled or stopped.
     #[napi]
     pub fn mixer_gates(&self, update_id: f64) -> Option<HashMap<String, bool>> {
         self.state.mixer_gates(update_id as u64)
     }
 
-    /// The mute and solo of each mixer strip of update `update_id`'s patch,
-    /// by key, with every click it has taken. `null` when that patch has no
-    /// mixer or has been replaced.
+    /// The mixer of update `update_id`'s patch, with every click and move it
+    /// has taken. `null` when that patch has no mixer or has been
+    /// replaced, cancelled or stopped.
     #[napi]
-    pub fn mixer_flags(&self, update_id: f64) -> Option<HashMap<String, mixer_gates::MixerFlags>> {
-        self.state.mixer_flags(update_id as u64)
+    pub fn mixer_spec(&self, update_id: f64) -> Option<PatchMixerSpec> {
+        self.state.mixer_spec(update_id as u64)
+    }
+
+    /// Which video tracks of update `update_id`'s patch show, and how each
+    /// mixes, with every click and move it has taken. An update still
+    /// waiting for its bar or beat answers too. `null` when that patch has no
+    /// video track or has been replaced, cancelled or stopped.
+    #[napi]
+    pub fn video_mix(&self, update_id: f64) -> Option<VideoMixState> {
+        self.state.video_mix(update_id as u64)
     }
 
     #[napi]

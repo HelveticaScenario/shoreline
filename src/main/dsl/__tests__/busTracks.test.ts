@@ -85,6 +85,7 @@ describe('$bus tracks', () => {
             'function mk() { return $bus() }\nverb: mk()',
         ],
         ['returned by an arrow', 'const mk = () => $bus()\nverb: mk()'],
+        ['passed through a function', 'const id = (x) => x\nverb: id($bus())'],
         ['chosen by a condition', 'verb: true ? $bus() : $bus()'],
     ])('a bus %s is a bus track', (_, source) => {
         const { patch } = runPatch(
@@ -96,7 +97,7 @@ describe('$bus tracks', () => {
     test.each([
         ['made under another name', 'const make = $bus\nverb: make()'],
         ['held in a let', 'let b = $bus()\nverb: b'],
-        ['passed through a function', 'const id = (x) => x\nverb: id($bus())'],
+        ['held in a list', 'const all = [$bus()]\nverb: all[0]'],
         ['chosen against a signal', "verb: true ? $bus() : $saw('c3')"],
     ])('a bus %s is refused', (_, source) => {
         expect(() => runPatch(source)).toThrow(BUS_UNSEEN);

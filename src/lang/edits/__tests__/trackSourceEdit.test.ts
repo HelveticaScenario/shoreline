@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-    computeSetMainGainEdit,
     computeTrackOptionEdit,
     computeTrackStateEdit,
     type TrackState,
@@ -259,29 +258,22 @@ describe('computeTrackOptionEdit — .track options', () => {
         ).toBe(`lead: $saw('c3').track({gain: 3})`);
     });
 
-    test('only dropping the whole .track() reports it dropped', () => {
-        const edit = (source: string, prop: 'gain' | 'pan') =>
-            computeTrackOptionEdit(
-                source,
-                trackAnchor(source, 'lead'),
-                'lead',
-                prop,
-                null,
-                true,
-                CODE_STYLE,
-            );
-        expect(
-            edit(`lead: $saw('c3').track({ gain: 3 })`, 'gain')?.dropsTrack,
-        ).toBe(true);
-        expect(
-            edit(`lead: $saw('c3').track({ gain: 3 }).scope()`, 'gain')
-                ?.dropsTrack,
-        ).toBeUndefined();
-        expect(
-            edit(`lead: $saw('c3').track({ gain: 3, pan: 1 })`, 'pan')
-                ?.dropsTrack,
-        ).toBeUndefined();
-    });
+    test.each([
+        ['gain', 5],
+        ['pan', 0],
+    ] as const)(
+        '%s is set to its normal value over a spread',
+        (prop, normal) => {
+            expect(
+                option(
+                    `lead: $saw('c3').track({ ...mix, ${prop}: 1 })`,
+                    'lead',
+                    prop,
+                    null,
+                ),
+            ).toBe(`lead: $saw('c3').track({ ...mix, ${prop}: ${normal} })`);
+        },
+    );
 
     test('removing the last option keeps .track() a scope chains on', () => {
         expect(
@@ -361,47 +353,6 @@ describe('computeTrackOptionEdit — .track options', () => {
     test('values are written to four significant digits', () => {
         expect(option(`lead: $saw('c3')`, 'lead', 'gain', 1.234567)).toBe(
             `lead: $saw('c3').track({ gain: 1.235 })`,
-        );
-    });
-});
-
-describe('computeSetMainGainEdit — master fader', () => {
-    const master = (source: string, value: number) =>
-        applied(source, computeSetMainGainEdit(source, value));
-
-    test('updates an existing numeric call', () => {
-        expect(master(`$setMainGain(2.5)\nlead: $sine('c4')`, 4)).toBe(
-            `$setMainGain(4)\nlead: $sine('c4')`,
-        );
-    });
-
-    test('appends a call when none exists', () => {
-        expect(master(`lead: $sine('c4')`, 3.2)).toBe(
-            `lead: $sine('c4')\n$setMainGain(3.2)\n`,
-        );
-    });
-
-    test('a signal-driven main gain is not edited', () => {
-        expect(
-            master(`$setMainGain($sine('1hz'))\nlead: $sine('c4')`, 4),
-        ).toBeNull();
-    });
-
-    test('the last of two calls, which is the one in force, is edited', () => {
-        expect(master('$setMainGain(1)\n$setMainGain(2)', 4)).toBe(
-            '$setMainGain(1)\n$setMainGain(4)',
-        );
-    });
-
-    test('a call in a function does not count', () => {
-        expect(master('const f = () => $setMainGain(1)', 4)).toBe(
-            'const f = () => $setMainGain(1)\n$setMainGain(4)\n',
-        );
-    });
-
-    test('a commented-out call does not count', () => {
-        expect(master(`// $setMainGain(1)\nlead: $sine('c4')\n`, 4)).toBe(
-            `// $setMainGain(1)\nlead: $sine('c4')\n$setMainGain(4)\n`,
         );
     });
 });

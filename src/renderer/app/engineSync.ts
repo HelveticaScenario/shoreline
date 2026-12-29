@@ -6,7 +6,9 @@
  * edit. These functions show the engine's values instead, on every control
  * the user has not moved since the UI was shown.
  */
+import type { VideoMixState } from '@modular/core';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
+import { VIDEO_LEVELS, type VideoStripDef } from '../../shared/video/videoMix';
 import type { RunningPatchUi } from './patchUi';
 
 /** Module params as the engine holds them, by module id. */
@@ -143,4 +145,36 @@ export function syncOutput(
         return current;
     }
     return { ...current, gain, pan, sends };
+}
+
+/**
+ * `current` with its blend and levels set to those of `mix`, the engine's state
+ * of the patch, where they still show `initial`'s. Returns `current` itself when
+ * nothing changes.
+ */
+export function syncVideoStrip(
+    current: VideoStripDef,
+    initial: VideoStripDef,
+    mix: VideoMixState,
+): VideoStripDef {
+    const live: Partial<Pick<VideoStripDef, 'blend' | 'levels'>> | undefined =
+        current.main
+            ? { levels: { opacity: mix.mainOpacity } }
+            : mix.strips.find((strip) => strip.key === current.key);
+    if (!live) {
+        return current;
+    }
+    const blend = adopt(initial.blend, current.blend, live.blend);
+    const levels = { ...current.levels };
+    for (const level of VIDEO_LEVELS) {
+        levels[level] = adopt(
+            initial.levels[level],
+            current.levels[level],
+            live.levels?.[level],
+        );
+    }
+    return blend === current.blend &&
+        VIDEO_LEVELS.every((level) => levels[level] === current.levels[level])
+        ? current
+        : { ...current, blend, levels };
 }

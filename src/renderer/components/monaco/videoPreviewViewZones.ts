@@ -2,7 +2,7 @@ import type { editor } from 'monaco-editor';
 import type { ModelRanges } from '../../app/modelAnchors';
 import { tokens } from '../../design';
 import type { VideoPreviewZone } from '../../types/editor';
-import { subscribePreviewFrames } from '../../video/previewFrames';
+import { previewFrames } from '../../video/previewFrames';
 import { drawPreview } from '../../video/previewViews';
 
 interface VideoPreviewViewZoneParams {
@@ -89,7 +89,7 @@ export function createVideoPreviewViewZones({
         canvasByIndex.set(panel.zone.index, panel.canvas);
         viewByIndex.set(panel.zone.index, panel.zone.view);
     }
-    const stopFrames = subscribePreviewFrames((frame) => {
+    const stopFrames = previewFrames.subscribe((frame) => {
         const canvas = canvasByIndex.get(frame.index);
         const view = viewByIndex.get(frame.index);
         if (canvas && view) drawPreview(canvas, view, frame);

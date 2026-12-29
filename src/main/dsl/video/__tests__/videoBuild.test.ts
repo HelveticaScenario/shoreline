@@ -10,26 +10,28 @@ describe('$v graph building', () => {
             const { video } = exec(`
                 const cam = $v.camera();
                 const img = $v.image('/a.png');
-                const v = $v.out($v.osc(10));
+                v: $v.osc(10);
             `);
             expect(video!.sources).toEqual([]);
-            expect(video!.wgsl).not.toContain('src_');
+            expect(video!.tracks[0].pass.wgsl).not.toContain('src_');
         });
 
         it('numbers the media that are read from 0', () => {
             const { video } = exec(`
                 const img = $v.image('/a.png');
-                const v = $v.out($v.image('/b.png'));
+                v: $v.image('/b.png');
             `);
             expect(video!.sources).toEqual([{ kind: 'image', path: 'b.png' }]);
-            expect(video!.wgsl).toContain('var src_0: texture_2d<f32>;');
-            expect(video!.wgsl).not.toContain('src_1');
+            expect(video!.tracks[0].pass.wgsl).toContain(
+                'var tex_0: texture_2d<f32>;',
+            );
+            expect(video!.tracks[0].pass.wgsl).not.toContain('tex_1');
         });
 
         it('publishes no tap and keeps no row for an unread fromAudio', () => {
             const source = `
                 const unused = $v.fromAudio($sine('1hz'));
-                const v = $v.out($v.osc(10));
+                v: $v.osc(10);
             `;
             expect(exec(source).video!.histories).toEqual([]);
             expect(modulesOf(source, '_videoTap')).toHaveLength(0);
@@ -39,24 +41,26 @@ describe('$v graph building', () => {
             const { video } = exec(`
                 const lfo = $sine('1hz');
                 const unused = $v.fromAudio(lfo, 0.5, { samples: 64 });
-                const v = $v.out($v.fromAudio(lfo, 0.5, { samples: 128 }));
+                v: $v.fromAudio(lfo, 0.5, { samples: 128 });
             `);
             expect(video!.histories).toEqual([
                 { samples: 128, tap: 0, trigger: true },
             ]);
-            expect(video!.wgsl).toContain('history_sample(0, ');
+            expect(video!.tracks[0].pass.wgsl).toContain(
+                'history_sample(tex_0, 0, ',
+            );
         });
 
         it('publishes only the taps of signals the picture reads, numbered from 0', () => {
             const source = `
                 const unused = $v.osc($sine('1hz'));
-                const v = $v.out($v.osc($saw('2hz')));
+                v: $v.osc($saw('2hz'));
             `;
             const { video, patch } = exec(source);
             expect(video!.uniforms).toEqual([
                 { kind: 'tap', slot: 0, tap: 0, value: 0 },
             ]);
-            expect(video!.wgsl).toContain('u.slots[0][0]');
+            expect(video!.tracks[0].pass.wgsl).toContain('u.slots[0][0]');
             const taps = patch.modules.filter(
                 (m) => m.moduleType === '_videoTap',
             );
@@ -69,7 +73,7 @@ describe('$v graph building', () => {
         it('keeps only the controls the picture reads', () => {
             const { video } = exec(`
                 const unused = $v.osc($slider('A', 1, 0, 2));
-                const v = $v.out($v.osc($slider('B', 1, 0, 2)));
+                v: $v.osc($slider('B', 1, 0, 2));
             `);
             expect(video!.uniforms).toEqual([
                 {
@@ -91,7 +95,7 @@ describe('$v graph building', () => {
             const source = `
                 const clip = $v.video('/a.mp4');
                 out: clip.audio;
-                const v = $v.out($v.osc(10));
+                v: $v.osc(10);
             `;
             expect(exec(source).video!.sources).toEqual([]);
             expect(modulesOf(source, '_mediaAudio')).toHaveLength(1);
@@ -101,7 +105,7 @@ describe('$v graph building', () => {
             const source = `
                 const clip = $v.video('/a.mp4');
                 out: clip.audio;
-                const v = $v.out(clip);
+                v: clip;
             `;
             expect(exec(source).video!.sources).toEqual([
                 { kind: 'video', path: 'a.mp4' },
@@ -114,7 +118,7 @@ describe('$v graph building', () => {
                 const unused = $v.image('/unused.png');
                 const clip = $v.video('/a.mp4');
                 const p = clip._playhead.scope();
-                const v = $v.out($v.image('/shown.png'));
+                v: $v.image('/shown.png');
             `);
             expect(video!.sources).toEqual([
                 { kind: 'image', path: 'shown.png' },
@@ -124,8 +128,10 @@ describe('$v graph building', () => {
             expect(video!.playheads).toEqual([
                 { id: '__videoPlayhead_0', source: 1 },
             ]);
-            expect(video!.wgsl).toContain('var src_0: texture_2d<f32>;');
-            expect(video!.wgsl).not.toContain('src_1');
+            expect(video!.tracks[0].pass.wgsl).toContain(
+                'var tex_0: texture_2d<f32>;',
+            );
+            expect(video!.tracks[0].pass.wgsl).not.toContain('tex_1');
         });
     });
 
@@ -135,9 +141,7 @@ describe('$v graph building', () => {
 
         it('accepts 16 textures', () => {
             expect(() =>
-                exec(
-                    `const v = $v.out($v.add($v.frameDelay($v.osc(), 7), ${images(9)}));`,
-                ),
+                exec(`v: $v.add($v.frameDelay($v.osc(), 7), ${images(9)});`),
             ).not.toThrow();
         });
 
@@ -145,13 +149,31 @@ describe('$v graph building', () => {
             expect(() =>
                 exec(`
                     const sound = $v.fromAudio($sine('1hz'));
-                    const v = $v.out($v.add($v.add($v.frameDelay(sound, 7), sound), ${images(9)}));
+                    v: $v.add($v.add($v.frameDelay(sound, 7), sound), ${images(9)});
                 `),
             ).toThrow(
-                /\$v: a patch can use at most 16 textures.*7 feedback buffers, 1 audio history and 9 sources/,
+                /: track v reads 17 textures and can read at most 16: 7 stored frames, 1 audio history and 9 sources$/,
             );
-            expect(() => exec(`const v = $v.out(${images(17)});`)).toThrow(
-                /\$v: a patch can use at most 16 textures.*this one uses 17 sources$/,
+            expect(() => exec(`v: $v.hue(${images(17)}, 0.1);`)).toThrow(
+                /: track v reads 17 textures.*: 17 sources$/,
+            );
+        });
+
+        it('counts the textures of each pass on its own, and names the one with too many', () => {
+            expect(() =>
+                exec(`
+                    v: $v.hue(${images(16)}, 0.1);
+                    const p = $v.preview($v.camera());
+                `),
+            ).not.toThrow();
+            expect(() =>
+                exec(`
+                    v: $v.osc();
+                    const p = $v.preview(${images(17)});
+                `),
+            ).toThrow(/: a preview reads 17 textures/);
+            expect(() => exec(`const level = $v.toCV(${images(17)});`)).toThrow(
+                /: \$v\.toCV reads 17 textures/,
             );
         });
 
@@ -161,7 +183,7 @@ describe('$v graph building', () => {
                     const unused = ${images(4)};
                     const pa = $v.video('/a.mp4')._playhead.scope();
                     const pb = $v.video('/b.mp4')._playhead.scope();
-                    const v = $v.out($v.add($v.frameDelay($v.osc(), 7), ${images(9)}));
+                    v: $v.add($v.frameDelay($v.osc(), 7), ${images(9)});
                 `),
             ).not.toThrow();
         });
@@ -176,67 +198,54 @@ describe('$v graph building', () => {
                 '1e39',
                 '-4e38',
             ]) {
-                expect(() => exec(`const v = $v.out($v.osc(${bad}));`)).toThrow(
+                expect(() => exec(`v: $v.osc(${bad});`)).toThrow(
                     /\$v\.osc: freq must be a finite number within ±3\.4e38/,
                 );
             }
         });
 
         it('accepts the largest f32', () => {
-            expect(() =>
-                exec(`const v = $v.out($v.osc(3.4e38));`),
-            ).not.toThrow();
-        });
-    });
-
-    describe('buffers', () => {
-        it('rejects a buffer that is read but never written, in DSL terms', () => {
-            expect(() =>
-                exec(`
-                    const b = $v.buffer();
-                    const v = $v.out(b.read());
-                `),
-            ).toThrow(/\$v\.buffer: a buffer is read but never written/);
-        });
-
-        it('accepts an unwritten buffer the picture does not read', () => {
-            expect(() =>
-                exec(`
-                    const b = $v.buffer();
-                    const r = b.read();
-                    const v = $v.out($v.osc());
-                `),
-            ).not.toThrow();
+            expect(() => exec(`v: $v.osc(3.4e38);`)).not.toThrow();
         });
     });
 
     describe('cost', () => {
-        it('accepts two nested blurs', () => {
+        it('counts each pass on its own, and names the one that costs too much', () => {
             expect(() =>
-                exec(`const v = $v.out($v.blur($v.blur($v.osc())));`),
+                exec(`
+                    v: $v.edges($v.blur($v.osc()));
+                    const p = $v.preview($v.edges($v.blur($v.noise())));
+                `),
             ).not.toThrow();
+            expect(() =>
+                exec(`
+                    v: $v.osc();
+                    const p = $v.preview($v.blur($v.blur($v.blur($v.osc()))));
+                `),
+            ).toThrow(/: a preview costs \d+ evaluations per pixel/);
+        });
+
+        it('accepts two nested blurs', () => {
+            expect(() => exec(`v: $v.blur($v.blur($v.osc()));`)).not.toThrow();
         });
 
         it('rejects three nested blurs, which re-evaluate the input thousands of times a pixel', () => {
             expect(() =>
-                exec(`const v = $v.out($v.blur($v.blur($v.blur($v.osc()))));`),
-            ).toThrow(/\$v: the picture costs \d+ evaluations per pixel/);
+                exec(`v: $v.blur($v.blur($v.blur($v.osc())));`),
+            ).toThrow(/: track v costs \d+ evaluations per pixel/);
         });
 
         it('multiplies the samples of edges and blurs', () => {
             expect(() =>
-                exec(`const v = $v.out($v.edges($v.blur($v.blur($v.osc()))));`),
+                exec(`v: $v.edges($v.blur($v.blur($v.osc())));`),
             ).toThrow(/evaluations per pixel/);
         });
 
         it('pays a shared input once per pixel outside warps', () => {
             expect(() =>
                 exec(`
-                    const v = (() => {
-                        let x = $v.blur($v.blur($v.osc()));
-                        for (let i = 0; i < 8; i++) x = $v.add(x, x);
-                        return $v.out(x);
-                    })();
+                    const once = $v.blur($v.blur($v.osc()));
+                    v: Array.from({ length: 8 }).reduce((x) => x.add(x), once);
                 `),
             ).not.toThrow();
         });

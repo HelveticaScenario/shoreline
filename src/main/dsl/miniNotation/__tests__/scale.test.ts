@@ -1,3 +1,4 @@
+import { parsedSource } from './kinds';
 import { describe, expect, test } from 'vitest';
 
 import { $, $arrange, MiniParseError, type PatternPayload } from '../index';
@@ -56,7 +57,7 @@ describe('.trans', () => {
         const r = patternPayload($('0 2 4').scale('c(maj)').trans('0 2'));
         expect(r.__kind).toBe('TransPattern');
         expect(r.mode).toBe('in');
-        expect(r.rhs.source).toBe('0 2');
+        expect(parsedSource(r.rhs).source).toBe('0 2');
         expect(r.argument_spans.length).toBe(2);
     });
 
@@ -139,7 +140,7 @@ describe('.trans', () => {
 
     test('on a plain pattern it carries the RHS source', () => {
         const r = patternPayload($('c4 e4').trans('0 7'));
-        expect(r.rhs.source).toBe('0 7');
+        expect(parsedSource(r.rhs).source).toBe('0 7');
     });
 
     test('on a plain pattern it defaults to the in alignment', () => {
@@ -193,22 +194,23 @@ describe('.trans', () => {
         expect(patternPayload(base).__kind).toBe('ScalePattern');
     });
 
-    test('empty or non-string RHS throws MiniParseError', () => {
+    test('an empty RHS, or neither a string nor a pattern, throws MiniParseError', () => {
         const base = $('0 2').scale('c(maj)');
         expect(() => base.trans('')).toThrow(MiniParseError);
         expect(() => base.trans('   ')).toThrow(MiniParseError);
         expect(() => base.trans(123 as never)).toThrow(
-            /trans\(\) expects a string RHS/,
+            /trans\(\) expects a mini-notation string or a pattern/,
         );
         expect(() => base.trans.squeeze(null as never)).toThrow(
-            /trans\.squeeze\(\) expects a string RHS/,
+            /trans\.squeeze\(\) expects a mini-notation string or a pattern/,
         );
     });
 
     test('RHS is parsed into its own AST', () => {
         const r = patternPayload($('0 2 4').scale('c(maj)').trans('1 3'));
-        expect('Sequence' in r.rhs.ast).toBe(true);
-        expect(r.rhs.all_spans.length).toBe(2);
+        const rhs = parsedSource(r.rhs);
+        expect('Sequence' in rhs.ast).toBe(true);
+        expect(rhs.all_spans.length).toBe(2);
     });
 });
 

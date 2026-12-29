@@ -13,7 +13,7 @@ import { containsSpan, isSameSpan } from './spans';
 import { nodesAt } from './walk';
 
 /** What a track's name is; `unknown` for a value of any type. */
-export type TrackKind = 'group' | 'bus' | 'track' | 'unknown';
+export type TrackKind = 'group' | 'bus' | 'track' | 'video' | 'unknown';
 
 /** Where a type error is in a `sends` option. */
 interface SendsPlace {
@@ -159,7 +159,11 @@ export class SendsReader {
         const binding = this.scopes.resolve(node);
         if (binding?.kind === 'track') {
             const kind = this.kinds.get(node.name) ?? 'unknown';
-            return kind === 'group' ? 'track' : kind;
+            return kind === 'group'
+                ? 'track'
+                : kind === 'video'
+                  ? 'other'
+                  : kind;
         }
         const isFollowed =
             binding?.kind === 'const' &&

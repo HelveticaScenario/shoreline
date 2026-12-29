@@ -39,7 +39,7 @@ function workspaceSavePath(raw: string): string | null {
 /**
  * Traces a workspace picture into one line drawing, or a video into one
  * drawing per frame, and saves it as an SVG for `$svg` to draw on
- * `$scopeXY`. Opens from "Trace to SVG..." on a picture or video in the file
+ * `$v.scopeXY`. Opens from "Trace to SVG..." on a picture or video in the file
  * explorer.
  */
 export function TraceTool() {

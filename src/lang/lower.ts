@@ -7,18 +7,15 @@ import {
     type InlineBindingExpression,
     type ShorelineNode,
     type SourceSpan,
-    type Statement,
     type TrackStatement,
 } from './ast';
 import { readBrokenText, writeBrokenText } from './brokenText';
 import { typeIsReadEarly } from './bindingUses';
+import { trackCallOf } from './edits/trackCall';
 import type { AnalyzedBinding, HoistTarget } from './hoistAnalysis';
+import type { TrackValueKind } from './kindSets';
 import type { BrokenStatement, ParseResult } from './parser';
 import { buildScopes, type ScopeIndex } from './scope';
-import {
-    topLevelGlobalCall,
-    type TopLevelGlobalCall,
-} from './topLevelStatements';
 import {
     LET_DECL_FEATURES,
     PatchSpanMap,
@@ -26,6 +23,7 @@ import {
     SL_EXPECTED_TYPE,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VIDEO_FN,
     SpanEmitter,
     trackValueName,
 } from './spanEmitter';
@@ -36,7 +34,8 @@ import {
 } from './slotLowering';
 import { slotPieces } from './slots/shapes';
 import type { PatchDocumentTree } from './slotTree';
-import { trackMixerOf, trackTypeOf } from './trackTypes';
+import { trackKindOf } from './trackKinds';
+import { trackTypeOf } from './trackTypes';
 import type { TrackLabel } from './trackLabels';
 import {
     backtickedPattern,
@@ -52,6 +51,7 @@ export {
     SL_LEAVE_FN,
     SL_MIXER_FN,
     SL_TRACK_FN,
+    SL_VIDEO_FN,
     projectOriginalPosition,
 } from './spanEmitter';
 import { resultsOf } from './nodeQueries';
@@ -64,12 +64,16 @@ export type { LoweredSlotsResult } from './slotLowering';
 
 export interface TrackCallSpan {
     label: TrackLabel;
+    /** What the value reads as, before it runs; null for a sound. */
+    kind: TrackValueKind | null;
     labelStart: number;
     labelEnd: number;
     virtualStart: number;
     virtualEnd: number;
     /** Where the patch has the track's value. */
     valueStart: number;
+    /** Whether the value's code shows the `.track(...)` it ends with. */
+    callsTrack: boolean;
 }
 
 export interface LoweredResult {
@@ -150,6 +154,14 @@ const HOIST_WRAPPERS: Record<HoistTarget['kind'], [string, string]> = {
     statement: ['', ''],
 };
 
+/** The function that lowered code gives a track of each kind to. */
+const TRACK_FNS: Record<TrackValueKind | 'track', string> = {
+    bus: SL_MIXER_FN,
+    group: SL_MIXER_FN,
+    track: SL_TRACK_FN,
+    video: SL_VIDEO_FN,
+};
+
 /** Writes one patch as TypeScript. */
 class PatchLowerer implements SlotLoweringHost {
     readonly emitter: SpanEmitter;
@@ -182,10 +194,6 @@ class PatchLowerer implements SlotLoweringHost {
         const { bindings } = validation;
         this.bindings = new Map(bindings.map((b) => [b.node, b]));
         this.hoists = Map.groupBy(bindings, ({ hoist }) => hoist.node);
-    }
-
-    globalCallOf(node: Statement): TopLevelGlobalCall | null {
-        return topLevelGlobalCall(node, this.scopes);
     }
 
     /** Writes the whole patch for the checker. */
@@ -431,14 +439,14 @@ class PatchLowerer implements SlotLoweringHost {
         const virtualStart = emitter.code.length;
         // The checker and the run are told a track's kind by the function it
         // is given to.
-        const call = trackMixerOf(body, this.scopes)
-            ? SL_MIXER_FN
-            : SL_TRACK_FN;
+        const kind = trackKindOf(body, this.scopes);
         emitter.writeSynthetic(
-            `const ${trackValueName(index)} = ${call}(${index},`,
+            `const ${trackValueName(index)} = ${TRACK_FNS[kind ?? 'track']}(${index},`,
         );
         writeValue();
         this.trackCallSpans.push({
+            callsTrack: trackCallOf(body) !== null,
+            kind,
             label: label.parsed,
             labelEnd: label.end,
             labelStart: label.start,
@@ -529,6 +537,11 @@ export function lowerSlotsForRuntime(
 ): LoweredSlotsResult {
     return lowerSlots(
         tree,
-        new PatchLowerer(tree.parsed, 'runtime', tree.validation, new Map()),
+        new PatchLowerer(
+            tree.parsed,
+            'runtime',
+            validateShorelineAst(tree.parsed),
+            new Map(),
+        ),
     );
 }

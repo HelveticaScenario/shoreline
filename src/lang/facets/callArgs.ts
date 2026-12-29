@@ -1,31 +1,18 @@
 import { outerRange, type Property, type ShorelineNode } from '../ast';
 import { unwrapAssertions } from '../nodeQueries';
-import type { ChainStep } from './chain';
+import type { CallStep } from './chain';
+import { diffArray } from './arrays';
+import { jointOf, reportFacet, type DiffContext } from './context';
+import { nameWithin } from './ids';
+import { canLeaveOut, takesOptions } from './params';
 import {
-    committedText,
-    committedWith,
-    isSelected,
-    listEdits,
-    liveText,
-    reportFacet,
-    takeFacet,
-    type DiffContext,
-    type TextReplace,
-} from './context';
-import { formatFacetLabel } from './ids';
-import { diffAndSpliceObject } from './objects';
-import {
-    callArgsOpenParen,
     canonicalEqual,
     hasSpreadArg,
+    isSimpleArray,
     isSimpleObject,
     labelForArgNode,
     propertyKeyName,
 } from './syntax';
-
-type CallStep = Extract<ChainStep, { kind: 'call' | 'method' }>;
-
-const PLAIN_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 /** The option keys of a call whose only object argument is its options. */
 function singleObjectKeys(
@@ -34,7 +21,7 @@ function singleObjectKeys(
 ): Set<string> | null {
     const isObject = (a: ShorelineNode) => isSimpleObject(unwrapAssertions(a));
     if (
-        cArgs.filter(isObject).length !== 1 ||
+        cArgs.filter(isObject).length > 1 ||
         lArgs.filter(isObject).length !== 1
     ) {
         return null;
@@ -54,168 +41,129 @@ function singleObjectKeys(
     return keys;
 }
 
-/** A call with a spread argument changes as one facet. */
-function spliceSpreadCall(
-    cStep: CallStep,
-    lStep: CallStep,
-    stepKey: string,
-    ctx: DiffContext,
-    out: TextReplace[],
-): void {
-    if (canonicalEqual(cStep.node, lStep.node)) {
-        return;
-    }
-    if (!takeFacet(ctx, stepKey, 'modified', cStep.name, lStep.node)) {
-        return;
-    }
-    const cOpen = callArgsOpenParen(ctx.committedSource, cStep.node);
-    const lOpen = callArgsOpenParen(ctx.liveSource, lStep.node);
-    if (cOpen !== -1 && lOpen !== -1) {
-        out.push({
-            end: cStep.node.end,
-            start: cOpen,
-            text: ctx.liveSource.slice(lOpen, lStep.node.end),
-        });
-    }
-}
+/** Whether the arguments of a call are the entries of a list, as `$arrange`'s are. */
+const areEntries = ({ node, params }: CallStep): boolean =>
+    params.length === 0 &&
+    node.arguments.length > 0 &&
+    node.arguments.every((arg) => isSimpleArray(unwrapAssertions(arg)));
 
 /**
  * Diffs the arguments of two calls of the same function, keyed
- * `<stepKey>.<param>`, and adds the replacements that splice the selected ones
- * into the committed call to `out`. Added arguments splice only as a run
- * straight after the kept ones, and removed ones only as a run at the end, so
- * no argument moves to another parameter.
+ * `<stepKey>.<param>`. A call with a spread argument changes as one facet.
  */
-export function diffAndSpliceCallArgs(
+export function diffCallArgs(
     cStep: CallStep,
     lStep: CallStep,
     stepKey: string,
     ctx: DiffContext,
-    out: TextReplace[],
 ): void {
     const cArgs = cStep.node.arguments;
     const lArgs = lStep.node.arguments;
     if (hasSpreadArg(cArgs) || hasSpreadArg(lArgs)) {
-        spliceSpreadCall(cStep, lStep, stepKey, ctx, out);
+        if (!canonicalEqual(cStep.node, lStep.node)) {
+            reportFacet(
+                ctx,
+                stepKey,
+                'modified',
+                cStep.name,
+                lStep.node,
+                cStep.node,
+            );
+        }
+        return;
+    }
+
+    if (areEntries(cStep) && areEntries(lStep)) {
+        const [was, is] = [cStep, lStep].map(({ node }) => ({
+            elements: node.arguments,
+            end: node.end,
+            start: node.callee.end,
+        }));
+        diffArray(was, is, stepKey, lStep.name, ctx);
         return;
     }
 
     // A positional parameter name never collides with an option key.
-    const objectKeys = singleObjectKeys(cArgs, lArgs);
-    const argKey = (step: CallStep, index: number): string => {
-        const param = ctx.resolveParamName(
-            step.name,
-            step.kind === 'method',
-            index,
-        );
+    const optionKeys = singleObjectKeys(cArgs, lArgs);
+    const argKey = ({ params }: CallStep, index: number): string => {
+        const param = params.at(index);
         return `${stepKey}.${
-            param && !objectKeys?.has(param) && PLAIN_NAME.test(param)
-                ? param
-                : String(index)
+            param && !optionKeys?.has(param) ? param : String(index)
         }`;
     };
+    const nameOf = ({ name, params }: CallStep, index: number): string =>
+        params.at(index)
+            ? nameWithin(name, params[index])
+            : `${name.split('.').at(-1)} argument`;
+    const labelOf = (index: number) =>
+        labelForArgNode(lStep.name, lArgs, index, nameOf(lStep, index));
 
     const shared = Math.min(cArgs.length, lArgs.length);
-    const replaced: TextReplace[] = [];
     for (let i = 0; i < shared; i++) {
-        const cArg = cArgs[i];
-        const lArg = lArgs[i];
-        if (canonicalEqual(cArg, lArg)) {
-            continue;
-        }
-        const cUn = unwrapAssertions(cArg);
-        const lUn = unwrapAssertions(lArg);
         const key = argKey(lStep, i);
-        let target: ShorelineNode = cArg;
-        let nextText: string;
-        if (isSimpleObject(cUn) && isSimpleObject(lUn)) {
-            target = cUn;
-            nextText = diffAndSpliceObject(
-                cUn,
-                lUn,
-                objectKeys ? stepKey : key,
-                ctx,
-            );
-        } else {
-            const isChain =
-                cUn.type === 'CallExpression' ||
-                cUn.type === 'MemberExpression';
-            nextText = ctx.diffExpr(
-                cArg,
-                lArg,
-                isChain ? `${key}/` : key,
-                labelForArgNode(lStep.name, lArgs, i, lArg, key),
-            );
+        const cUn = unwrapAssertions(cArgs[i]);
+        const isOptions =
+            optionKeys !== null &&
+            isSimpleObject(cUn) &&
+            isSimpleObject(unwrapAssertions(lArgs[i]));
+        const isChain =
+            cUn.type === 'CallExpression' || cUn.type === 'MemberExpression';
+        ctx.diffExpr(
+            cArgs[i],
+            lArgs[i],
+            isOptions ? stepKey : isChain ? `${key}/` : key,
+            isOptions ? lStep.name : labelOf(i),
+        );
+    }
+    const canBeOptions = ({ name, params }: CallStep, i: number) =>
+        i === shared && takesOptions(params, i) && canLeaveOut(name);
+    for (let i = shared; i < lArgs.length; i++) {
+        const arg = lArgs[i];
+        const added = outerRange(arg);
+        // Options that come right after what plays are there for any of them.
+        const options =
+            canBeOptions(lStep, i) &&
+            added.start === arg.start &&
+            isSimpleObject(arg)
+                ? arg
+                : undefined;
+        for (const entry of options?.properties ?? []) {
+            const name = propertyKeyName(entry)!;
+            const key = `${stepKey}.${name}`;
+            const label = nameWithin(lStep.name, name);
+            reportFacet(ctx, key, 'added', label, entry, null, {
+                isEntry: true,
+                options,
+            });
         }
-        if (ctx.selected && nextText !== committedText(ctx, target)) {
-            replaced.push({
-                end: target.end,
-                start: target.start,
-                text: nextText,
+        if (!options || options.properties.length === 0) {
+            const key = argKey(lStep, i);
+            const label = labelOf(i);
+            reportFacet(ctx, key, 'added', label, added, null, {
+                isNothing: options !== undefined,
+                options,
             });
         }
     }
-
-    const added: string[] = [];
-    let addable = true;
-    for (let i = shared; i < lArgs.length; i++) {
-        const key = argKey(lStep, i);
-        const lArg = lArgs[i];
-        const label = labelForArgNode(lStep.name, lArgs, i, lArg, key);
-        const facetId = reportFacet(ctx, key, 'added', label, lArg);
-        addable &&= isSelected(ctx, facetId);
-        if (addable) {
-            ctx.applied.add(facetId);
-            added.push(liveText(ctx, outerRange(lArg)));
-        }
-    }
-
-    const anchorStart = Math.max(lStep.node.start, lStep.node.end - 1);
-    const removable = cArgs.map((_, i) => {
-        if (i < shared) {
-            return null;
-        }
-        const key = argKey(cStep, i);
-        return reportFacet(ctx, key, 'removed', formatFacetLabel(key), {
-            end: lStep.node.end,
-            start: anchorStart,
-        });
-    });
-    const removed = new Set<number>();
-    for (let i = cArgs.length - 1; i >= shared; i--) {
-        const facetId = removable[i]!;
-        if (!isSelected(ctx, facetId)) {
-            break;
-        }
-        ctx.applied.add(facetId);
-        removed.add(i);
-    }
-
-    if (!ctx.selected) {
-        return;
-    }
-    if (added.length === 0 && removed.size === 0) {
-        out.push(...replaced);
-        return;
-    }
-    const cOpen = callArgsOpenParen(ctx.committedSource, cStep.node);
-    if (cOpen === -1) {
-        return;
-    }
-    const call = { end: cStep.node.end, start: cOpen };
-    out.push({
-        ...call,
-        text: committedWith(
+    const at =
+        shared > 0 ? outerRange(lArgs[shared - 1]).end : lStep.node.end - 1;
+    for (let i = shared; i < cArgs.length; i++) {
+        const arg = cArgs[i];
+        const isNothing =
+            canBeOptions(cStep, i) &&
+            isSimpleObject(arg) &&
+            arg.properties.length === 0;
+        reportFacet(
             ctx,
-            call,
-            listEdits({
-                added,
-                inside: { end: call.end - 1, start: call.start + 1 },
-                items: cArgs.map(outerRange),
-                pad: '',
-                removed,
-                replaced,
-            }),
-        ),
-    });
+            argKey(cStep, i),
+            'removed',
+            nameOf(cStep, i),
+            { end: at, start: at },
+            outerRange(arg),
+            {
+                isNothing,
+                joint: jointOf(ctx, at, lArgs.length, shared > 0, i === 0),
+            },
+        );
+    }
 }

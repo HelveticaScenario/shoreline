@@ -7,13 +7,7 @@ import {
     type VideoDocParam,
 } from '../../shared/dsl/videoDocs';
 import { jsDocComment } from './jsDoc';
-import {
-    declared,
-    documented,
-    libLines,
-    page,
-    type LibText,
-} from './libGen/libText';
+import { documented, libLines, page, type LibText } from './libGen/libText';
 
 const WRAP_WIDTH = 76;
 
@@ -84,24 +78,6 @@ export function generateVideoNamespace(): LibText {
         'const $v: {',
         ...members,
         '};',
-    );
-}
-
-/** The `$v` members that are also globals, as `$scopeXY` for `$v.scopeXY`. */
-export const VIDEO_GLOBALS = ['scopeXY'];
-
-/**
- * The global form of each of {@link VIDEO_GLOBALS}, with its `$v` member's
- * docs and declarations.
- */
-export function generateVideoGlobals(): LibText[] {
-    return VIDEO_DOCS.filter((doc) => VIDEO_GLOBALS.includes(doc.name)).map(
-        (doc) =>
-            declared(
-                `$${doc.name}`,
-                jsdoc('', doc.description, doc.params, doc.examples),
-                ...doc.declarations.map((d) => `function $${d}`),
-            ),
     );
 }
 

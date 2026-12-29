@@ -10,8 +10,8 @@ import {
     applyEdit,
     applyEdits,
     columns,
+    diffEdits,
     editWithin,
-    lineEdits,
     parseShoreline,
     type SourceEdit,
     type SourceSpan,
@@ -163,7 +163,7 @@ export function minimalTextEdits(
     part: SourceSpan = { end: text.length, start: 0 },
 ): TextEdit[] {
     const { end, start } = part;
-    return lineEdits(text.slice(start, end), newText).map((edit) =>
+    return diffEdits(text.slice(start, end), newText).map((edit) =>
         lspEdit(lines, editWithin(edit, -start)),
     );
 }

@@ -11,7 +11,6 @@ import {
     saturate,
     shift,
 } from './color';
-import { feedbackRead, feedbackWrite } from './feedback';
 import { blur, edges } from './filter';
 import {
     add,
@@ -19,6 +18,7 @@ import {
     comparator,
     diff,
     fold,
+    glow,
     invert,
     key,
     layer,
@@ -28,7 +28,6 @@ import {
     min,
     mix,
     mult,
-    out,
     posterize,
     range,
     solid,
@@ -38,6 +37,15 @@ import {
 import * as modulators from './modulate';
 import { noise, voronoi } from './noise';
 import { osc } from './osc';
+import {
+    delayRead,
+    groupRead,
+    lastRead,
+    mixRead,
+    ownRead,
+    pictureRead,
+    trackRead,
+} from './picture';
 import { grain, scanlines, vignette } from './post';
 import { ramp } from './ramp';
 import { scopeXY } from './scopeXY';
@@ -59,28 +67,32 @@ export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
     colorama,
     comparator,
     contrast,
+    delayRead,
     diff,
     displace,
     edges,
-    feedbackRead,
-    feedbackWrite,
     fold,
+    glow,
     grain,
+    groupRead,
     hsv,
     hue,
     invert,
     kaleid,
     key,
+    lastRead,
     layer,
     luma,
     mask,
     max,
     min,
     mix,
+    mixRead,
     mult,
     noise,
     osc,
-    out,
+    ownRead,
+    pictureRead,
     pixelate,
     polygon,
     posterize,
@@ -97,6 +109,7 @@ export const VIDEO_MODULES: Record<string, VideoModuleDef> = {
     source,
     swizzle,
     thresh,
+    trackRead,
     vignette,
     voronoi,
     warp,

@@ -4,9 +4,8 @@ import {
     SCOPE_SETTING_RANGES,
     type VideoFit,
     type VideoScope,
-    type VideoScopeSetting,
+    type VideoSetting,
 } from '../../shared/video/videoGraph';
-import { UNIFORM_SLOTS_OFFSET } from '../../shared/video/uniformLayout';
 import type { HistoryTexture } from './HistoryTexture';
 import {
     SCOPE_FORMAT,
@@ -22,6 +21,7 @@ import {
     UPSAMPLE_STEPS,
     lanczosKernel,
 } from './scopeShaders';
+import { settingValue } from './SlotBank';
 
 /** A full-frame pass's single target. */
 const target = (
@@ -66,9 +66,12 @@ interface Beams {
     live: Float32Array<ArrayBuffer>;
     /** Each trace's first real sample, as last written to `uniforms`. */
     starts: Float32Array<ArrayBuffer>;
-    /** Fitted voltage window `[xMin, xSpan, yMin, ySpan]` last written. */
-    window: [number, number, number, number];
+    /** The voltages at the frame's edges, as last written to `uniforms`. */
+    window: ScopeWindow;
 }
+
+/** `[xMin, xSpan, yMin, ySpan]`, in volts. */
+type ScopeWindow = [number, number, number, number];
 
 /**
  * Draws the XY scopes of a shader into frame-sized textures before the
@@ -88,17 +91,20 @@ export class ScopeBeams {
     private readonly indices: GPUBuffer;
     /** Blur steps of one texel: across and up the half-size glow, then the eighth-size one. */
     private readonly offsets: GPUBuffer[];
+    /** Where {@link redrawTrace} reads the old trace. */
+    private readonly move: GPUBuffer;
     private readonly scratch = new ArrayBuffer(BEAM_UNIFORM_FLOATS * 4);
     private readonly placeholder: GPUTexture;
 
     constructor(private readonly device: GPUDevice) {
         this.gpu = createScopePipelines(device);
-        this.offsets = Array.from({ length: 4 }, () =>
+        const filterUniforms = () =>
             device.createBuffer({
                 size: 16,
                 usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-            }),
-        );
+            });
+        this.offsets = Array.from({ length: 4 }, filterUniforms);
+        this.move = filterUniforms();
         this.writeOffsets();
 
         // Two triangles per segment over its four corners: 0 and 1 at the
@@ -123,30 +129,41 @@ export class ScopeBeams {
     }
 
     /**
-     * Makes the set match `scopes`. A scope that keeps its position keeps its
-     * textures, so its trail survives an edit to the patch.
+     * Makes the set match `scopes`. A scope whose key is still used keeps its
+     * trail, unless its voltage window has changed.
      */
     sync(scopes: VideoScope[]): void {
-        while (this.beams.length > scopes.length) this.drop(this.beams.pop()!);
-        scopes.forEach((scope, k) => {
-            const beams = this.beams[k] ?? this.create(scope);
+        const known = new Map(this.beams.map((b) => [b.scope.key, b]));
+        this.beams = scopes.map((scope) => {
+            const beams = known.get(scope.key) ?? this.create(scope);
+            known.delete(scope.key);
             beams.scope = scope;
-            this.beams[k] = beams;
-            this.writeUniforms(beams);
+            const window = this.windowOf(scope);
+            if (window.some((v, k) => v !== beams.window[k])) {
+                beams.fresh = true;
+            }
+            this.writeUniforms(beams, window);
+            return beams;
         });
+        for (const beams of known.values()) this.drop(beams);
+        this.generation++;
     }
 
-    /** Sizes every texture to the frame; a size change clears the trails. */
+    /** Sizes every texture to the frame, redrawing the trails at the new size. */
     resize(width: number, height: number): void {
         if (width === this.width && height === this.height) return;
         this.width = width;
         this.height = height;
         this.writeOffsets();
         for (const beams of this.beams) {
-            destroyTargets(beams.targets);
+            const old = beams.targets;
             beams.targets = this.createTargets();
-            beams.fresh = true;
-            this.writeUniforms(beams);
+            const window = this.windowOf(beams.scope);
+            if (!beams.fresh) {
+                this.redrawTrace(old, beams.targets, beams.window, window);
+            }
+            destroyTargets(old);
+            this.writeUniforms(beams, window);
         }
         this.generation++;
     }
@@ -164,9 +181,9 @@ export class ScopeBeams {
     }
 
     /**
-     * Draws every scope, ahead of the passes that sample them. `slots` are
-     * the shader's uniforms, where settings bound to a signal read its value
-     * this frame, and `filled` counts the real samples at the end of each
+     * Draws every scope, ahead of the passes that sample them. `slots` holds
+     * the patch's uniform slots, where settings bound to a signal read its
+     * value this frame, and `filled` counts the real samples at the end of each
      * history row.
      */
     draw(
@@ -219,6 +236,7 @@ export class ScopeBeams {
         this.indices.destroy();
         this.placeholder.destroy();
         for (const buffer of this.offsets) buffer.destroy();
+        this.move.destroy();
     }
 
     /** Fades a scope's trace and adds its traces' newest samples. */
@@ -254,8 +272,51 @@ export class ScopeBeams {
         pass.end();
     }
 
+    /**
+     * Draws the trace of `from` into `to`, each point at the voltage it stood
+     * at, as the frame's window goes from `was` to `is`.
+     */
+    private redrawTrace(
+        from: Targets,
+        to: Targets,
+        was: ScopeWindow,
+        is: ScopeWindow,
+    ): void {
+        const scaleX = is[1] / was[1];
+        const scaleY = is[3] / was[3];
+        this.device.queue.writeBuffer(
+            this.move,
+            0,
+            new Float32Array([
+                (is[0] - was[0]) / was[1],
+                // Texture coordinates run down the frame, and voltages up it.
+                1 - (is[2] - was[2]) / was[3] - scaleY,
+                scaleX,
+                scaleY,
+            ]),
+        );
+        const encoder = this.device.createCommandEncoder();
+        const pass = encoder.beginRenderPass(target(to.line.view));
+        pass.setPipeline(this.gpu.move);
+        pass.setBindGroup(0, this.filter(from.line, this.move));
+        pass.draw(3);
+        pass.end();
+        this.device.queue.submit([encoder.finish()]);
+    }
+
+    /** What a filter pass reads: a texture, and its uniforms. */
+    private filter(source: Layer, uniforms: GPUBuffer): GPUBindGroup {
+        return this.device.createBindGroup({
+            entries: [
+                { binding: 0, resource: this.gpu.sampler },
+                { binding: 1, resource: source.view },
+                { binding: 2, resource: { buffer: uniforms } },
+            ],
+            layout: this.gpu.filterLayout,
+        });
+    }
+
     private create(scope: VideoScope): Beams {
-        this.generation++;
         return {
             beamGroup: null,
             fresh: true,
@@ -291,24 +352,15 @@ export class ScopeBeams {
         const wideA = layer(8);
         const wideB = layer(8);
         const out = layer(1);
-        const filter = (source: Layer, offset: GPUBuffer) =>
-            this.device.createBindGroup({
-                entries: [
-                    { binding: 0, resource: this.gpu.sampler },
-                    { binding: 1, resource: source.view },
-                    { binding: 2, resource: { buffer: offset } },
-                ],
-                layout: this.gpu.filterLayout,
-            });
         const [tightX, tightY, wideX, wideY] = this.offsets;
         return {
             groups: [
-                filter(line, tightX),
-                filter(tightA, tightX),
-                filter(tightB, tightY),
-                filter(tightA, wideX),
-                filter(wideA, wideX),
-                filter(wideB, wideY),
+                this.filter(line, tightX),
+                this.filter(tightA, tightX),
+                this.filter(tightB, tightY),
+                this.filter(tightA, wideX),
+                this.filter(wideA, wideX),
+                this.filter(wideB, wideY),
                 this.device.createBindGroup({
                     entries: [
                         { binding: 0, resource: this.gpu.sampler },
@@ -331,7 +383,6 @@ export class ScopeBeams {
     private drop(beams: Beams): void {
         destroyTargets(beams.targets);
         beams.uniforms.destroy();
-        this.generation++;
     }
 
     /** One texel across and up each glow, at the frame's current size. */
@@ -353,15 +404,9 @@ export class ScopeBeams {
     private updateSettings(beams: Beams, slots: Float32Array): void {
         const { scope } = beams;
         const read = (
-            setting: VideoScopeSetting,
+            setting: VideoSetting,
             { min, max }: { min: number; max: number },
-        ) => {
-            const value =
-                setting.kind === 'const'
-                    ? setting.value
-                    : (slots[UNIFORM_SLOTS_OFFSET + setting.slot] ?? 0);
-            return Math.min(max, Math.max(min, value));
-        };
+        ) => Math.min(max, Math.max(min, settingValue(setting, slots)));
         const r = SCOPE_SETTING_RANGES;
         const next = [
             STANDARD_HALF_WIDTH * read(scope.lineWidth, r.lineWidth),
@@ -400,32 +445,22 @@ export class ScopeBeams {
         }
     }
 
-    private writeUniforms(beams: Beams): void {
+    private windowOf({ fit, xRange, yRange }: VideoScope): ScopeWindow {
+        return fittedScopeWindow(xRange, yRange, fit, this.width / this.height);
+    }
+
+    private writeUniforms(beams: Beams, window: ScopeWindow): void {
         const { scope, uniforms } = beams;
+        beams.window = window;
         const floats = new Float32Array(this.scratch);
-        const frameAspect = this.width / this.height;
-        const nextWindow = fittedScopeWindow(
-            scope.xRange,
-            scope.yRange,
-            scope.fit,
-            frameAspect,
-        );
-        if (nextWindow.some((v, i) => v !== beams.window[i])) {
-            beams.window = nextWindow;
-            beams.fresh = true;
-        }
-        const [xMin, xSpan, yMin, ySpan] = nextWindow;
         floats.set(
             [
-                xMin,
-                xSpan,
-                yMin,
-                ySpan,
+                ...window,
                 ...beams.live,
                 scope.samples,
                 scope.upsample ? UPSAMPLE_STEPS : 1,
                 segmentsOf(scope),
-                frameAspect,
+                this.width / this.height,
                 0,
             ],
             0,
@@ -481,7 +516,7 @@ export function fittedScopeWindow(
     yRange: readonly [number, number],
     fit: VideoFit,
     frameAspect: number,
-): [number, number, number, number] {
+): ScopeWindow {
     const xSpan = xRange[1] - xRange[0];
     const ySpan = yRange[1] - yRange[0];
     if (

@@ -4,8 +4,8 @@ import type { VideoModuleDef } from './types';
  * `video_transform`: maps frame coordinates `uv` through a zoom about the
  * center, a rotation in turns (positive is clockwise) and a shift, correcting
  * for the window's aspect ratio so rotation never shears. A negative zoom
- * mirrors through the center; its size is kept off zero. Used by ramps to move
- * their pattern and by feedback to resample the previous frame.
+ * mirrors through the center; its size is kept off zero. Ramps use it to
+ * move their pattern, and `warp` to move what it reads.
  */
 export const TRANSFORM_HELPER = `fn video_transform(uv: vec2f, zoom: f32, rotate: f32, shift: vec2f) -> vec2f {
     let aspect = vec2f(u.resolution.x / u.resolution.y, 1.0);

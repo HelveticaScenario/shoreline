@@ -13,7 +13,7 @@ import type {
 /**
  * The `$v` functions that draw a pattern from coordinates. Each reads the
  * position of the pixel being drawn unless its config names other coordinates,
- * so warps and feedback move it like any other signal.
+ * so warps move it like any other signal.
  */
 export function generatorMethods(core: VideoCore) {
     /** The `mapX` and `mapY` of `config`, or the ramps across and up the frame. */
@@ -45,10 +45,7 @@ export function generatorMethods(core: VideoCore) {
          */
         ramp: (
             axis:
-                | 'horizontal'
-                | 'vertical'
-                | 'radial'
-                | 'angular' = 'horizontal',
+                'horizontal' | 'vertical' | 'radial' | 'angular' = 'horizontal',
             config?: VideoRampConfig,
         ): VideoOutput =>
             core.addNode(

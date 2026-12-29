@@ -97,7 +97,7 @@ pad: $saw('c3:m9').lpf('c5').comp({ sidechain: kick, ratio: 8, release: 0.2 })
 ```
 
 Mute the kick and the pad stops ducking, since the name is the kick as it
-plays. A track's name also carries its mixer settings, as `level`, `panning`
+plays. A track's name also carries its audio mixer settings, as `level`, `panning`
 and `active` (5 while it plays, 0 while muted):
 
 ```js
@@ -125,6 +125,8 @@ snare$drums: $tr808.snare($`~ x ~ x`)
 drums: $group((mix) => mix.comp())
 bass: $saw($`c2*8`).lpf('c4').comp({ sidechain: drums, ratio: 4 })
 ```
+
+The name of a group of pictures, from `$v.group()`, reads the same way.
 
 A track's name can't be given a new value, and a label only declares a track
 at the top level of the patch, outside any block.

@@ -4,6 +4,11 @@ import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
+import {
+    VIDEO_BLENDS,
+    VIDEO_LEVEL_RANGES,
+    VIDEO_LEVELS,
+} from '../../shared/video/videoMix';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 
 /** Maximum UTF-8 byte size for a single JSON control message (4 MiB). */
@@ -65,6 +70,22 @@ const MixerActionSchema = z.discriminatedUnion('type', [
         fromTrack: z.boolean().optional(),
         target: z.string().min(1).max(128),
         type: z.literal('removeSend'),
+    }),
+    z
+        .object({
+            fromTrack: z.boolean().optional(),
+            level: z.enum(VIDEO_LEVELS),
+            type: z.literal('video'),
+            value: z.number().finite().nullable(),
+        })
+        .refine(({ level, value }) => {
+            const { max, min } = VIDEO_LEVEL_RANGES[level];
+            return value === null || (min <= value && value <= max);
+        }),
+    z.object({
+        fromTrack: z.boolean().optional(),
+        type: z.literal('blend'),
+        value: z.enum(VIDEO_BLENDS).nullable(),
     }),
 ]);
 
@@ -355,6 +376,7 @@ export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
         }),
         z.object({
             bufferPath: z.string().min(1).max(1024),
+            codeOnly: z.boolean().optional(),
             group: GroupPathSchema,
             kind: z.literal('button'),
             label: z.string().min(1).max(128),

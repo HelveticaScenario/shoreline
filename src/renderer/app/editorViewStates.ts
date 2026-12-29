@@ -1,4 +1,5 @@
 import type { editor } from 'monaco-editor';
+import { remapPath } from './remapPath';
 
 type ViewState = editor.ICodeEditorViewState;
 
@@ -33,7 +34,11 @@ export interface EditorViewStates {
      * replaces its text along with its view state.
      */
     afterShow(): void;
-    /** Carries `fromId`'s view state to `toId`, replacing any `toId` had. */
+    /**
+     * Carries `fromId`'s view state to `toId`, replacing any `toId` had. When
+     * `fromId` is a folder, the view state of every file in it moves along,
+     * closed files included.
+     */
     move(fromId: string, toId: string): void;
     /** Ids of the open untitled buffers; ones no longer listed are dropped. */
     setOpenUntitled(ids: Iterable<string>): void;
@@ -51,6 +56,28 @@ export function createEditorViewStates(): EditorViewStates {
         if (state) {
             states.set(id, state);
         }
+    };
+
+    const moveOne = (fromId: string, toId: string) => {
+        if (fromId === shownId && shownEditor) {
+            // The editor still shows the buffer under its old id and
+            // switches models once the move renders.
+            storeShown(toId);
+            shownId = toId;
+            restorePending = true;
+        } else {
+            const state = states.get(fromId);
+            if (!state) {
+                // Duplicate rename echo after an earlier move already carried
+                // `fromId` to `toId` — leave `toId`'s view state intact.
+                return;
+            }
+            states.set(toId, state);
+            if (toId === shownId) {
+                restorePending = true;
+            }
+        }
+        states.delete(fromId);
     };
 
     return {
@@ -76,28 +103,16 @@ export function createEditorViewStates(): EditorViewStates {
             }
         },
         move(fromId, toId) {
-            if (fromId === toId) {
-                return;
+            const ids = new Set(states.keys());
+            if (shownId !== undefined) {
+                ids.add(shownId);
             }
-            if (fromId === shownId && shownEditor) {
-                // The editor still shows the buffer under its old id and
-                // switches models once the move renders.
-                storeShown(toId);
-                shownId = toId;
-                restorePending = true;
-            } else {
-                const state = states.get(fromId);
-                if (!state) {
-                    // Duplicate rename echo after an earlier move already carried
-                    // `fromId` to `toId` — leave `toId`'s view state intact.
-                    return;
-                }
-                states.set(toId, state);
-                if (toId === shownId) {
-                    restorePending = true;
+            for (const id of ids) {
+                const movedId = remapPath(id, fromId, toId);
+                if (movedId !== id) {
+                    moveOne(id, movedId);
                 }
             }
-            states.delete(fromId);
         },
         setOpenUntitled(ids) {
             const open = new Set(ids);
