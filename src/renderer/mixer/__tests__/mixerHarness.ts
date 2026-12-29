@@ -107,7 +107,13 @@ export function mixerOn(
     } as unknown as editor.IStandaloneCodeEditor);
     mixer.edits.setCodeStyle(CODE_STYLE);
     mixer.edits.setVisibleBuffer(SOURCE_ID);
-    mixer.commit({ anchors, outputs, sourceId: SOURCE_ID, videoStrips });
+    mixer.commit({
+        anchors,
+        bufferPath: model.uri.toString(),
+        outputs,
+        sourceId: SOURCE_ID,
+        videoStrips,
+    });
     return {
         ...document,
         calls: setModuleParam.mock.calls,
