@@ -35,6 +35,16 @@ The host remembers each guest by a key made from a secret on the guest's
 computer and the room code (`installIdentity.ts`). A guest that rejoins gets its
 color and its pending edits back, and no host can recognise it in another room.
 
+A guest that loses the host stays in the session and looks for it until the user
+leaves (`guestConnection.ts`). Its patch plays on, its files stay open, and the
+user can type and stop their own sound. Its `hello` then names the host it was
+with, which lets it back in without the lobby (`hostPeers.ts`); any other host
+turns it away, as its copies of the files are not that host's. Back in, it opens
+each file again and sends what was typed meanwhile (`guestSession.ts`), then plays
+what the host plays, a stop included. When a second copy of the app joins as the
+same guest, the first is told to leave, so that they never take turns. A file renamed or deleted while it was away
+closes, with what was typed in it.
+
 Each connection carries four channels (`protocol.ts`):
 
 | Channel   | Carries                                                                                                    |

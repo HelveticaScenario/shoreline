@@ -204,11 +204,16 @@ export class GuestAssetSync {
         }
     }
 
-    dispose(): void {
+    /** Ends what the host asked for, once it no longer waits for this guest. */
+    dropHostRequests(): void {
         this.activePrepare?.abort();
         this.activePrepare = null;
         this.fetches.forEach((ac) => ac.abort());
         this.fetches.clear();
+    }
+
+    dispose(): void {
+        this.dropHostRequests();
         this.localEnsureAc?.abort();
         this.localEnsureAc = null;
         this.ownDownload = null;

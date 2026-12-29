@@ -30,6 +30,8 @@ export interface GuestWelcomeWaiter {
 export interface GuestMessageContext {
     status: SessionStatus;
     awaitingApproval: boolean;
+    /** Whether the connection was lost, and the guest is on its way back. */
+    reconnecting: boolean;
     selfId: string;
     hostName: string | null;
     peers: SessionPeer[];
@@ -57,6 +59,8 @@ export interface GuestMessageContext {
     /** Sends the host everything this guest holds of an open file. */
     sendDocState: (filePath: string) => void;
     onDisconnect: (reason: string) => void;
+    /** Runs once the host has let this guest back in. */
+    onReconnected: () => void;
 }
 
 export function handleGuestHostMessage(
@@ -67,7 +71,7 @@ export function handleGuestHostMessage(
         return;
     }
     if (
-        ctx.status !== 'connected' &&
+        (ctx.status !== 'connected' || ctx.reconnecting) &&
         msg.type !== 'awaitingApproval' &&
         msg.type !== 'joinDenied' &&
         msg.type !== 'welcome'
@@ -97,9 +101,11 @@ export function handleGuestHostMessage(
             break;
         }
         case 'welcome': {
-            if (ctx.status === 'connected') {
+            const isBack = ctx.reconnecting;
+            if (ctx.status === 'connected' && !isBack) {
                 break;
             }
+            ctx.reconnecting = false;
             const wasWaitingApproval = ctx.awaitingApproval;
             ctx.awaitingApproval = false;
             ctx.selfId = msg.assignedPeerId;
@@ -131,8 +137,16 @@ export function handleGuestHostMessage(
                 ctx.welcomeWaiter = null;
                 w.resolve();
             }
-            if (msg.lastPlayback && msg.lastPlayback.kind === 'run') {
+            // A guest that is back plays what it had, which the host may have
+            // stopped, changed or moved a control of.
+            if (
+                msg.lastPlayback &&
+                (isBack || msg.lastPlayback.kind === 'run')
+            ) {
                 ctx.bridge.onPlaybackCommand(msg.lastPlayback);
+            }
+            if (isBack) {
+                ctx.onReconnected();
             }
             break;
         }

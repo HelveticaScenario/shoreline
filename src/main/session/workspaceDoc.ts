@@ -61,6 +61,19 @@ export class WorkspaceDocStore {
         return this.docs.get(filePath)?.text.toJSON() ?? null;
     }
 
+    /** Who wrote the document at `filePath`, by Yjs client. */
+    getClients(filePath: string): number[] {
+        const entry = this.docs.get(filePath);
+        return entry
+            ? [...Y.decodeStateVector(Y.encodeStateVector(entry.doc)).keys()]
+            : [];
+    }
+
+    /** The path of every document. */
+    get paths(): string[] {
+        return [...this.docs.keys()];
+    }
+
     getSavedContent(filePath: string): string | null {
         return this.docs.get(filePath)?.savedContent ?? null;
     }

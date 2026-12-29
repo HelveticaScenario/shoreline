@@ -28,6 +28,7 @@ import {
     RpcPlaybackRunParamSchema,
     RpcPromoteUntitledParamSchema,
     RpcRenamePathParamSchema,
+    RpcReopenFileParamSchema,
     RpcWriteFileParamSchema,
     type ControlMessage,
 } from './protocolSchemas';
@@ -127,10 +128,8 @@ export function registerHostRpcResponders(
     // Renaming a guest replaces its `peer`.
     const guestName = () => guest.peer.name;
 
-    rpc.respond('openFile', async (params) => {
-        const { path: rawPath } = RpcPathParamSchema.parse(params);
-        const normalized = normalizeRelativePath(rawPath);
-        const loaded = await target.loadFile(normalized);
+    /** Syncs a loaded file with the guest, both ways, from now on. */
+    const share = (normalized: string) => {
         guest.openFiles.add(normalized);
         const step2 = target.docs.encodeSyncStep2(normalized);
         const step1 = target.docs.encodeSyncStep1(normalized);
@@ -140,6 +139,32 @@ export function registerHostRpcResponders(
         if (step1) {
             guest.channels.sendYjs({ filePath: normalized, payload: step1 });
         }
+    };
+
+    rpc.respond('openFile', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        const normalized = normalizeRelativePath(rawPath);
+        const { savedContent } = await target.loadFile(normalized);
+        share(normalized);
+        return { savedContent };
+    });
+
+    // A guest back from a lost connection merges its text with the host's. Two
+    // documents that share no writer hold the same text twice once merged, so
+    // one made anew since is left alone.
+    rpc.respond('reopenFile', async (params) => {
+        const { clients, path: rawPath } =
+            RpcReopenFileParamSchema.parse(params);
+        const normalized = normalizeRelativePath(rawPath);
+        const loaded = await target.loadFile(normalized).catch(() => null);
+        const own = new Set(target.docs.getClients(normalized));
+        if (
+            !loaded ||
+            (clients.length > 0 && !clients.some((each) => own.has(each)))
+        ) {
+            return { savedContent: null };
+        }
+        share(normalized);
         return { savedContent: loaded.savedContent };
     });
 

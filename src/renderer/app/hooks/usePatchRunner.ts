@@ -667,7 +667,11 @@ export function usePatchRunner({
     };
 
     const stop = async () => {
-        if (isInMultiplayerSession()) {
+        // A guest without a connection can still stop its own sound.
+        if (
+            isInMultiplayerSession() &&
+            !getSessionBridgeState().snapshot.reconnecting
+        ) {
             await electronAPI.session.playbackStop();
             return;
         }

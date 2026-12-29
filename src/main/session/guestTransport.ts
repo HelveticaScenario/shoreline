@@ -5,6 +5,9 @@ import type { AssetChunkMessage, SessionChannels } from './protocol';
 const RPC_TIMEOUT_MS = 15_000;
 const ASSET_INACTIVITY_TIMEOUT_MS = 45_000;
 
+const NOT_CONNECTED =
+    'Not connected to the host. Try again once the connection is back.';
+
 interface PendingAssetDownload {
     writer: AssetBlobWriter;
     receivedWireBytes: number;
@@ -41,7 +44,7 @@ export class GuestTransport {
     ): Promise<unknown> {
         const channels = this.getChannels();
         if (!channels) {
-            throw new Error('Not connected to session host');
+            throw new Error(NOT_CONNECTED);
         }
         try {
             return await channels.rpc.request(method, params, {
@@ -58,7 +61,7 @@ export class GuestTransport {
     ): Promise<void> {
         const channels = this.getChannels();
         if (!channels) {
-            return Promise.reject(new Error('Not connected to session host'));
+            return Promise.reject(new Error(NOT_CONNECTED));
         }
         if (signal?.aborted) {
             return Promise.reject(new Error('Asset sync cancelled'));
@@ -213,12 +216,16 @@ export class GuestTransport {
     dispose(activeChannels?: SessionChannels | null): void {
         const channels = activeChannels ?? this.getChannels();
         channels?.rpc.destroy(new Error('Session closed'));
+        this.failDownloads('Session closed', channels);
+    }
 
+    /** Ends every download, telling the host over `channels` if it is there. */
+    failDownloads(reason: string, channels: SessionChannels | null): void {
         for (const [reqId, dl] of this.pendingAssets) {
             clearTimeout(dl.timer);
             dl.failed = true;
             channels?.sendControl({ reqId, type: 'assetCancel' });
-            dl.reject(new Error('Session closed'));
+            dl.reject(new Error(reason));
         }
         this.pendingAssets.clear();
     }

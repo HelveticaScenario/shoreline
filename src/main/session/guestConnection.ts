@@ -18,6 +18,8 @@ const CONNECT_TIMEOUT_MS = 25_000;
  */
 const REACH_HOST_TIMEOUT_MS = 35_000;
 const RETRY_INTERVAL_MS = 5_000;
+/** How long a host has to let back in a guest whose connection was lost. */
+const REJOIN_TIMEOUT_MS = 10_000;
 const APPROVAL_WAIT_TIMEOUT_MS = 65_000;
 const LOCAL_NETWORK_HINT =
     process.platform === 'darwin'
@@ -36,15 +38,20 @@ export interface GuestConnectionHooks {
     markHelloSent: () => void;
     onControl: (msg: ControlMessage) => void;
     onAssetChunk: (msg: AssetChunkMessage) => void;
-    onDisconnect: (reason: string) => void;
+    /** The host this guest is on its way back to, or null when it is not. */
+    rejoins: () => string | null;
+    /** Runs when the connection to the host is lost. */
+    onLost: () => void;
 }
 
 /**
  * Owns the Guest's Hyperswarm client swarm, Host protomux channels, and
- * connect / approval-wait handshake lifecycle.
+ * connect / approval-wait handshake lifecycle. Once it is in, it looks for the
+ * host again whenever the connection is lost, until it is disposed.
  */
 export class GuestConnection {
     private swarm: Hyperswarm | null = null;
+    private retryTimer: ReturnType<typeof setInterval> | null = null;
     channels: SessionChannels | null = null;
     welcomeWaiter: GuestWelcomeWaiter | null = null;
 
@@ -106,15 +113,23 @@ export class GuestConnection {
 
         // Finding the host again makes the swarm try it again at once. Its own
         // retries grow far apart and stop after the fourth.
-        const retry = setInterval(() => {
+        this.retryTimer = setInterval(() => {
             if (!this.channels && !this.hooks.isDisposed()) {
                 void discovery.refresh().catch(() => {});
             }
         }, RETRY_INTERVAL_MS);
         try {
             await connectedPromise;
-        } finally {
-            clearInterval(retry);
+        } catch (err) {
+            this.stopRetrying();
+            throw err;
+        }
+    }
+
+    private stopRetrying(): void {
+        if (this.retryTimer) {
+            clearInterval(this.retryTimer);
+            this.retryTimer = null;
         }
     }
 
@@ -153,11 +168,13 @@ export class GuestConnection {
                         return;
                     }
                     if (this.hooks.isConnected() && !this.hooks.isDisposed()) {
-                        this.hooks.onDisconnect('Host disconnected');
+                        this.hooks.onLost();
                     }
                 },
                 onControl: (msg) => {
-                    this.hooks.onControl(msg);
+                    if (this.channels?.socket === socket) {
+                        this.hooks.onControl(msg);
+                    }
                 },
                 onYjs: (msg) => {
                     let normalized: string;
@@ -187,15 +204,25 @@ export class GuestConnection {
         }
         this.channels = channels;
         this.hooks.markHelloSent();
+        const rejoins = this.hooks.rejoins();
+        if (rejoins !== null) {
+            setTimeout(() => {
+                if (this.channels === channels && this.hooks.rejoins()) {
+                    socket.destroy();
+                }
+            }, REJOIN_TIMEOUT_MS).unref();
+        }
         channels.sendControl({
             guestKey: this.hooks.guestKey,
             name: this.hooks.getDisplayName(),
+            ...(rejoins === null ? {} : { rejoins }),
             t0: Date.now(),
             type: 'hello',
         });
     }
 
     async dispose(): Promise<void> {
+        this.stopRetrying();
         if (this.welcomeWaiter) {
             const w = this.welcomeWaiter;
             this.welcomeWaiter = null;

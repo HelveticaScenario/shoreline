@@ -16,6 +16,20 @@ export interface PendingJoinEntry {
     onAdmitted: (peerId: string) => void;
 }
 
+/** Tells a guest why it is not let in, then closes its connection. */
+export function refuseGuest(channels: SessionChannels, reason: string): void {
+    const { socket } = channels;
+    channels.sendControl({ reason, type: 'joinDenied' });
+    if (!socket.destroyed) {
+        socket.end();
+    }
+    setTimeout(() => {
+        if (!socket.destroyed) {
+            socket.destroy();
+        }
+    }, 500);
+}
+
 /**
  * Host admission gate holding incoming guest connections until the host
  * explicitly approves or denies them (or they time out / disconnect).
@@ -39,16 +53,7 @@ export class HostJoinGate {
         onAdmitted: (peerId: string) => void,
     ): string | null {
         if (this.pending.size >= MAX_PENDING_JOIN_REQUESTS) {
-            channels.sendControl({
-                reason: 'Host has too many pending join requests.',
-                type: 'joinDenied',
-            });
-            channels.socket.end();
-            setTimeout(() => {
-                if (!channels.socket.destroyed) {
-                    channels.socket.destroy();
-                }
-            }, 500);
+            refuseGuest(channels, 'Host has too many pending join requests.');
             return null;
         }
         const reqId = randomUUID();
@@ -109,15 +114,7 @@ export class HostJoinGate {
         }
         this.pending.delete(requestId);
         clearTimeout(entry.timer);
-        entry.channels.sendControl({ reason, type: 'joinDenied' });
-        if (!entry.channels.socket.destroyed) {
-            entry.channels.socket.end();
-        }
-        setTimeout(() => {
-            if (!entry.channels.socket.destroyed) {
-                entry.channels.socket.destroy();
-            }
-        }, 500);
+        refuseGuest(entry.channels, reason);
         this.emitState();
         return true;
     }

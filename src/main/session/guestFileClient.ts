@@ -73,6 +73,26 @@ export class GuestFileClient {
         return task;
     }
 
+    /**
+     * Syncs every open file again after the connection was lost, both ways.
+     * Returns the text the host has saved of each, or null for one that is no
+     * longer the file this guest had open.
+     */
+    async reopenAll(): Promise<Map<string, string | null>> {
+        const reopened = await Promise.all(
+            this.docs.paths
+                .filter((path) => !this.isOpening(path))
+                .map(async (path) => {
+                    const { savedContent } = (await this.transport.sendRpc(
+                        'reopenFile',
+                        { clients: this.docs.getClients(path), path },
+                    )) as { savedContent: string | null };
+                    return [path, savedContent] as const;
+                }),
+        );
+        return new Map(reopened);
+    }
+
     closeFile(relativePath: string): void {
         const normalized = normalizeRelativePath(relativePath);
         this.docs.close(normalized);

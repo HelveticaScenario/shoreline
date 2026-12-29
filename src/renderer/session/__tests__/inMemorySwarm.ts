@@ -28,6 +28,25 @@ function forward(from: Duplex, to: Duplex): void {
 }
 
 const servers = new Map<string, InMemorySwarm>();
+/** The clients to connect, by the topic they joined. */
+const clients = new Map<InMemorySwarm, string>();
+let isOffline = false;
+
+/** Ends every connection, and makes no other until `goOnline`. */
+export function goOffline(): void {
+    isOffline = true;
+    for (const client of clients.keys()) {
+        client.drop();
+    }
+}
+
+/** Connects every client to the host that serves its topic. */
+export function goOnline(): void {
+    isOffline = false;
+    for (const [client, key] of clients) {
+        client.connectTo(key);
+    }
+}
 
 function topicKey(topic: Uint8Array): string {
     return Buffer.from(topic).toString('hex');
@@ -52,10 +71,8 @@ export class InMemorySwarm extends EventEmitter {
             servers.set(key, this);
             this.topics.add(key);
         } else {
-            const host = servers.get(key);
-            if (host) {
-                queueMicrotask(() => this.connect(host));
-            }
+            clients.set(this, key);
+            queueMicrotask(() => this.connectTo(key));
         }
         return { flushed: async () => {}, refresh: async () => true };
     }
@@ -69,10 +86,22 @@ export class InMemorySwarm extends EventEmitter {
             }
         }
         this.topics.clear();
+        clients.delete(this);
+        this.drop();
+    }
+
+    drop(): void {
         for (const socket of this.sockets) {
             socket.destroy();
         }
         this.sockets.clear();
+    }
+
+    connectTo(key: string): void {
+        const host = servers.get(key);
+        if (host && !isOffline) {
+            this.connect(host);
+        }
     }
 
     private connect(host: InMemorySwarm): void {

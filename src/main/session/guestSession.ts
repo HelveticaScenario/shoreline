@@ -58,6 +58,7 @@ export class GuestSession implements GuestMessageContext {
     readonly role = 'guest' as const;
     status: SessionStatus = 'connecting';
     awaitingApproval = false;
+    reconnecting = false;
     private readonly roomCode: string;
     selfId: string = randomUUID();
     private selfName: string;
@@ -130,7 +131,12 @@ export class GuestSession implements GuestMessageContext {
             markHelloSent: () => this.clockSync.markHelloSent(),
             onAssetChunk: (msg) => this.transport.handleAssetChunk(msg),
             onControl: (msg) => handleGuestHostMessage(this, msg),
-            onDisconnect: (reason) => this.onDisconnect(reason),
+            onLost: () => this.onLost(),
+            rejoins: () =>
+                this.reconnecting
+                    ? (this.peers.find(({ role }) => role === 'host')?.id ??
+                      null)
+                    : null,
             roomCode: this.roomCode,
         });
         this.localAssets = new GuestAssetSync({
@@ -167,6 +173,7 @@ export class GuestSession implements GuestMessageContext {
             openEditors: [...this.openEditors],
             openEditorsRev: this.openEditorsRev,
             peers: this.peers.map((p) => ({ ...p })),
+            reconnecting: this.reconnecting,
             role: 'guest',
             roomCode: this.roomCode,
             selfId: this.selfId,
@@ -176,6 +183,50 @@ export class GuestSession implements GuestMessageContext {
         };
     }
 
+    /**
+     * The connection to the host was lost. The patch plays on by this
+     * computer's own clock, and what is typed reaches the host once it is back.
+     */
+    private onLost(): void {
+        if (this.reconnecting) {
+            return;
+        }
+        this.reconnecting = true;
+        this.assetSync = null;
+        this.controlLocks = {};
+        this.localAssets.dropHostRequests();
+        this.transport.failDownloads(
+            'The connection to the host was lost',
+            null,
+        );
+        this.bridge.discardPreparedSessionPatch();
+        this.emitState();
+    }
+
+    /** Shares every open file again, and closes those that are gone. */
+    onReconnected = (): void => {
+        void this.files
+            .reopenAll()
+            .then((reopened) => {
+                if (this.disposed) {
+                    return;
+                }
+                for (const [path, savedContent] of reopened) {
+                    if (savedContent === null) {
+                        this.docs.delete(path);
+                        this.bridge.onPathDeleted?.({ path });
+                    } else {
+                        this.docs.markSaved(path, savedContent);
+                        this.bridge.onFileSaved(path, savedContent);
+                    }
+                }
+                this.emitState();
+            })
+            // The connection was lost again, and is tried again.
+            .catch(() => {});
+    };
+
+    /** Whether it is in the session, also while the connection is lost. */
     isConnected(): boolean {
         return this.status === 'connected' && !this.disposed;
     }
