@@ -107,7 +107,9 @@ export function TreeRows({
             ref={(el) => {
                 dropRef(el);
             }}
-            style={{ ...style, minHeight: '100%' }}
+            // The list turns pointer events off while it scrolls, and a drop
+            // would then land in a folder the pointer is not over.
+            style={{ ...style, minHeight: '100%', pointerEvents: 'auto' }}
             onDragOverCapture={(e) => {
                 if (e.target === e.currentTarget && tree.current) {
                     aimDrop(tree.current.root.id);

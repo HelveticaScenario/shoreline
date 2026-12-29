@@ -11,6 +11,7 @@ vi.mock('../monaco/patchLanguage', () => ({
 }));
 
 import { createModelAnchors } from '../../app/modelAnchors';
+import type { BufferMove } from '../../app/bufferState';
 import type { Monaco } from '../../hooks/useCustomMonaco';
 import { formatPath } from '../monaco/monacoHelpers';
 import { useMovedModels } from './useMovedModels';
@@ -31,7 +32,7 @@ const monaco = {
 
 const modelAt = (path: string) => models.get(formatPath(path))!;
 
-function Editor(props: { openFiles: string[]; openSourceIds: string[] }) {
+function Editor(props: { openFiles: string[]; moves: readonly BufferMove[] }) {
     useMovedModels({ monaco, ...props });
     return null;
 }
@@ -46,11 +47,10 @@ test('a moved buffer keeps its text and everything anchored in it', () => {
     const anchors = createModelAnchors(modelAt('/w/a.sl'), [
         { column: 11, line: 1 },
     ]);
-    const show = (openFiles: string[]) =>
-        mount(createElement(Editor, { openFiles, openSourceIds: ['one'] }));
+    const move = { from: '/w/a.sl', to: '/w/lib/a.sl' };
 
-    show(['/w/a.sl']);
-    show(['/w/lib/a.sl']);
+    mount(createElement(Editor, { moves: [], openFiles: ['/w/a.sl'] }));
+    mount(createElement(Editor, { moves: [move], openFiles: ['/w/lib/a.sl'] }));
 
     const moved = modelAt('/w/lib/a.sl');
     expect(moved.getValue()).toBe(text);

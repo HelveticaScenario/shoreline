@@ -21,6 +21,7 @@ import { useEditorContextKeys } from './patchEditor/useEditorContextKeys';
 import { useEditorInstance } from './patchEditor/useEditorInstance';
 import { useEditorMouseGestures } from './patchEditor/useEditorMouseGestures';
 import { useEditorViewZones } from './patchEditor/useEditorViewZones';
+import type { BufferMove } from '../app/bufferState';
 import { useMovedModels } from './patchEditor/useMovedModels';
 import { useMonacoRegistrations } from './patchEditor/useMonacoRegistrations';
 import { bufferLanguage } from './monaco/patchLanguage';
@@ -33,9 +34,8 @@ export interface PatchEditorProps {
     viewStates: EditorViewStates;
     /** Ids of every open buffer; models of buffers not listed are disposed. */
     openFiles: string[];
-    /** The stable id of each buffer of `openFiles`, kept when its path
-     *  changes. */
-    openSourceIds: string[];
+    /** `BufferState.moves`. */
+    bufferMoves: readonly BufferMove[];
     onChange: (value: string) => void;
     /** Called with the editor as it mounts and with null as it goes away (the
      *  last buffer closed), from inside Monaco's own callbacks, so what it
@@ -67,7 +67,7 @@ export function MonacoPatchEditor({
     currentFile,
     viewStates,
     openFiles,
-    openSourceIds,
+    bufferMoves,
     onChange,
     onEditorChange,
     scopeViews = NO_SCOPE_VIEWS,
@@ -134,7 +134,7 @@ export function MonacoPatchEditor({
         onRemoteBufferContent,
         openFiles,
     });
-    useMovedModels({ monaco, openFiles, openSourceIds });
+    useMovedModels({ monaco, moves: bufferMoves, openFiles });
     useSlotDiffHighlights({ editor, monaco, showPlayingCode });
     useCodeDecorations({ editor, monaco, runningBufferId });
     useEditorContextKeys(editor);

@@ -516,6 +516,15 @@ describe('workspace-tree drops', () => {
         expect(highlighted()).toEqual([]);
     });
 
+    test('the rows still take the pointer while the list scrolls', () => {
+        renderExplorer({ fileTree: TREE });
+        const list = row('song.mjs').parentElement!;
+        const scroller = list.parentElement!;
+        scroller.scrollTop = 10;
+        act(() => void scroller.dispatchEvent(new Event('scroll')));
+        expect(list.style.pointerEvents).toBe('auto');
+    });
+
     test('nothing stays highlighted once the drag leaves the tree', async () => {
         renderExplorer({ fileTree: TREE });
         await dragOver('song.mjs', () => entry('takes'));

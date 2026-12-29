@@ -6,7 +6,30 @@ import {
     withUntitledSavedAs,
 } from './bufferList';
 import type { BufferState } from './bufferState';
+import { getBufferId } from './buffers';
 import { remapPath } from './remapPath';
+
+/** `state` after the untitled buffer `untitledId` was written to `filePath` as
+ *  `savedContent`; see `withUntitledSavedAs`. */
+export const withUntitledSaved = (
+    state: BufferState,
+    untitledId: string,
+    filePath: string,
+    savedContent: string,
+): BufferState => ({
+    activeBufferId:
+        state.activeBufferId === untitledId ? filePath : state.activeBufferId,
+    buffers: withUntitledSavedAs(
+        state.buffers,
+        untitledId,
+        filePath,
+        savedContent,
+    ),
+    // One that folds into a buffer already open there takes nothing along.
+    moves: findFileBuffer(state.buffers, filePath)
+        ? state.moves
+        : [...state.moves, { from: untitledId, to: filePath }],
+});
 
 /**
  * `state` after `oldPath` moved to `newPath`, a folder taking the buffers of
@@ -25,18 +48,7 @@ export const withPathRenamed = (
 ): BufferState => {
     const untitled = findBuffer(state.buffers, oldPath);
     if (untitled?.kind === 'untitled') {
-        return {
-            activeBufferId:
-                state.activeBufferId === oldPath
-                    ? newPath
-                    : state.activeBufferId,
-            buffers: withUntitledSavedAs(
-                state.buffers,
-                oldPath,
-                newPath,
-                untitled.content,
-            ),
-        };
+        return withUntitledSaved(state, oldPath, newPath, untitled.content);
     }
 
     const movedTo = new Map<EditorBuffer, string>();
@@ -86,5 +98,9 @@ export const withPathRenamed = (
                 ? { ...b, filePath: path }
                 : b;
         }),
+        moves: [
+            ...state.moves,
+            ...[...movedTo].map(([b, to]) => ({ from: getBufferId(b), to })),
+        ],
     };
 };

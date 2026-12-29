@@ -7,9 +7,8 @@ import {
     updateFileBuffer,
     withOpenedBuffer,
     withoutPreview,
-    withUntitledSavedAs,
 } from './bufferList';
-import { withPathRenamed } from './bufferRename';
+import { withPathRenamed, withUntitledSaved } from './bufferRename';
 import {
     getBufferId,
     withBufferContent,
@@ -24,6 +23,16 @@ import {
 export interface BufferState {
     buffers: EditorBuffer[];
     activeBufferId: string | undefined;
+    /** Every change of an open buffer's `getBufferId`, oldest first. The list
+     *  starts over when `replaceState` swaps the buffers for others. */
+    moves: readonly BufferMove[];
+}
+
+/** An open buffer whose `getBufferId` went from `from` to `to`, because its
+ *  file moved or it was saved to one. */
+export interface BufferMove {
+    from: string;
+    to: string;
 }
 
 export type BufferAction =
@@ -45,7 +54,7 @@ export type BufferAction =
           activate: boolean;
       }
     /** Replace the entire open buffer list and active buffer (e.g. Guest enter/leave session). */
-    | { type: 'replaceState'; state: BufferState }
+    | { type: 'replaceState'; state: Omit<BufferState, 'moves'> }
     /** Show the buffer open on a path; `keep` ends its preview. */
     | { type: 'showFile'; filePath: string; keep: boolean }
     /** Open and show a new untitled buffer holding `content`. */
@@ -111,6 +120,7 @@ export type BufferAction =
 export const initialBufferState = (buffers: EditorBuffer[]): BufferState => ({
     activeBufferId: buffers.length > 0 ? getBufferId(buffers[0]) : undefined,
     buffers,
+    moves: [],
 });
 
 /**
@@ -133,13 +143,13 @@ const withoutBuffers = (
         return { ...state, buffers };
     }
     if (buffers.length === 0) {
-        return { activeBufferId: undefined, buffers };
+        return { ...state, activeBufferId: undefined, buffers };
     }
     const keptBefore = state.buffers
         .slice(0, activeIndex)
         .filter((b) => !isRemoved(b)).length;
     const next = buffers[Math.min(keptBefore, buffers.length - 1)];
-    return { activeBufferId: getBufferId(next), buffers };
+    return { ...state, activeBufferId: getBufferId(next), buffers };
 };
 
 const showFile = (
@@ -151,6 +161,7 @@ const showFile = (
         return state;
     }
     return {
+        ...state,
         activeBufferId: filePath,
         buffers: keep
             ? updateFileBuffer(state.buffers, filePath, withoutPreview)
@@ -170,6 +181,7 @@ export const bufferReducer = (
                 return showFile(state, filePath, action.keep);
             }
             return {
+                ...state,
                 activeBufferId: filePath,
                 buffers: withOpenedBuffer(buffers, action.buffer),
             };
@@ -188,6 +200,7 @@ export const bufferReducer = (
                 savedContent: action.savedContent,
             };
             return {
+                ...state,
                 activeBufferId:
                     action.activate || !activeBufferId
                         ? filePath
@@ -202,6 +215,7 @@ export const bufferReducer = (
                     : state;
             }
             return {
+                ...state,
                 activeBufferId:
                     action.activate || !activeBufferId
                         ? action.id
@@ -218,12 +232,13 @@ export const bufferReducer = (
             };
         }
         case 'replaceState':
-            return action.state;
+            return { ...action.state, moves: [] };
         case 'showFile':
             return showFile(state, action.filePath, action.keep);
         case 'createUntitled': {
             const id = nextUntitledId(buffers);
             return {
+                ...state,
                 activeBufferId: id,
                 buffers: [
                     ...buffers,
@@ -288,25 +303,24 @@ export const bufferReducer = (
                 action.keepReplaced,
             );
         case 'saveUntitledAs':
-            if (!findBuffer(buffers, action.untitledId)) {
-                return state;
-            }
-            return {
-                activeBufferId:
-                    activeBufferId === action.untitledId
-                        ? action.filePath
-                        : activeBufferId,
-                buffers: withUntitledSavedAs(
-                    buffers,
-                    action.untitledId,
-                    action.filePath,
-                    action.savedContent,
-                ),
-            };
+            return findBuffer(buffers, action.untitledId)
+                ? withUntitledSaved(
+                      state,
+                      action.untitledId,
+                      action.filePath,
+                      action.savedContent,
+                  )
+                : state;
         case 'fileSaved': {
-            const saved = buffers.find((b) => b.id === action.sourceId);
+            // Two files saved from session tabs of the same number share an
+            // id, which then says nothing about which was saved.
+            const [saved, ...others] = buffers.filter(
+                (b) => b.id === action.sourceId,
+            );
             const filePath =
-                saved?.kind === 'file' ? saved.filePath : action.filePath;
+                saved?.kind === 'file' && others.length === 0
+                    ? saved.filePath
+                    : action.filePath;
             return {
                 ...state,
                 buffers: updateFileBuffer(buffers, filePath, (b) =>

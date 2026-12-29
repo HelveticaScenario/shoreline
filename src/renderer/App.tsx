@@ -495,7 +495,7 @@ function App() {
                                 currentFile={activeBufferId}
                                 viewStates={files.viewStates}
                                 openFiles={buffers.map(getBufferId)}
-                                openSourceIds={buffers.map((b) => b.id)}
+                                bufferMoves={files.moves}
                                 onChange={handleEditorChange}
                                 onEditorChange={setEditorInstance}
                                 scopeViews={patchUi.scopeViews}

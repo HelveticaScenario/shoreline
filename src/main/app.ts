@@ -134,7 +134,7 @@ import * as os from 'os';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
 import { DestinationTakenError, moveEntry } from './moveEntry';
-import { PathMoves } from './pathMoves';
+import { MovedAwayError, PathMoves } from './pathMoves';
 import { movedFile } from './history/historyRenames';
 import { createOpenFileWatcher } from './openFileWatcher';
 import { createSyxVoiceNames } from './syxVoiceNames';
@@ -1992,6 +1992,9 @@ function moveFailure(error: unknown, fallback: string) {
             error: 'A file with that name already exists.',
             success: false,
         };
+    }
+    if (error instanceof MovedAwayError) {
+        return { error: error.message, success: false };
     }
     console.error(`${fallback}:`, error);
     return { error: fallback, success: false };

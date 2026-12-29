@@ -220,6 +220,44 @@ test.describe('workspace tree', () => {
         expect(fs.existsSync(path.join(root, 'songs', 'intro.js'))).toBe(false);
     });
 
+    test('a drop just after the list scrolled lands under the pointer', async ({
+        electronApp,
+        window,
+    }) => {
+        const root = await workspaceDir(electronApp);
+        const songs = Array.from(
+            { length: 80 },
+            (_, i) => `s${String(i).padStart(2, '0')}.js`,
+        );
+        for (const name of songs) {
+            fs.writeFileSync(path.join(root, 'songs', name), '');
+        }
+        await window.getByTitle('Refresh file tree').click();
+        await row(window, 'songs').click();
+        const source = row(window, 's02.js');
+        const from = (await source.boundingBox())!;
+        const x = from.x + 40;
+        const y = from.y + from.height * 3.5;
+        await window.mouse.move(x, from.y + from.height / 2);
+        await window.mouse.down();
+        await window.mouse.move(x, y, { steps: 8 });
+        await window.locator('.workspace-tree').evaluate(async (tree) => {
+            const list = [...tree.querySelectorAll('*')].find(
+                (el) => el.scrollHeight > el.clientHeight + 200,
+            )!;
+            list.scrollTop += 60;
+            await new Promise((resolve) => setTimeout(resolve, 30));
+        });
+        await window.mouse.move(x + 1, y);
+        await window.mouse.move(x + 2, y);
+        await window.mouse.up();
+        // The file already is in the folder under the pointer. A drag that
+        // did move something would show on disk well within this wait.
+        await window.waitForTimeout(500);
+        expect(fs.existsSync(path.join(root, 's02.js'))).toBe(false);
+        expect(fs.existsSync(path.join(root, 'songs', 's02.js'))).toBe(true);
+    });
+
     test('a renamed file never shows its old name again', async ({
         electronApp,
         window,

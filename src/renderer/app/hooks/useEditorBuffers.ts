@@ -44,7 +44,7 @@ export function useEditorBuffers({
 }: UseEditorBuffersParams) {
     const defaultPatch = requote(DEFAULT_PATCH, quotes);
     const [restoredBuffers] = useState(readUnsavedBuffers);
-    const [{ buffers, activeBufferId }, dispatch] = useReducer(
+    const [{ buffers, activeBufferId, moves }, dispatch] = useReducer(
         bufferReducer,
         restoredBuffers,
         initialBufferState,
@@ -63,7 +63,7 @@ export function useEditorBuffers({
     const patchCode =
         findBuffer(buffers, activeBufferId)?.content ?? defaultPatch;
 
-    const preGuestStateRef = useRef<BufferState | null>(null);
+    const preGuestStateRef = useRef<Omit<BufferState, 'moves'> | null>(null);
 
     useEffect(() => {
         // Never persist ephemeral Guest session tabs (files or shared untitled buffers) to localStorage.
@@ -185,6 +185,7 @@ export function useEditorBuffers({
         enterGuestSession,
         leaveGuestSession,
         markRemoteFileSaved,
+        moves,
         openRemoteFile,
         openRemoteUntitled,
         patchCode,
