@@ -253,10 +253,11 @@ describe('slot runs against the engine', () => {
         const second = update(new AbortController().signal);
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(engine.preloads).toEqual(['/wavs/kick.wav']);
+        const settled = Promise.allSettled([first, second]);
         engine.loadSamples();
         // The file may have changed since, so it is asked for once more.
         await vi.waitFor(() => expect(engine.preloads).toHaveLength(2));
-        await Promise.allSettled([first, second]);
+        await settled;
     });
 
     it('notes for the history the file of each run', async () => {
