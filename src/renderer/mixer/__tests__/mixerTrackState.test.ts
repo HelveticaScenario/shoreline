@@ -39,8 +39,12 @@ describe('a plain click', () => {
 
     test('keeps the gates it shows when another patch plays', async () => {
         const { engine, mixer } = mixerOn(SOURCE, tracks());
-        mixer.commit({ ...unplaced(tracks()), gates: { lead: false } });
-        engine.gates = null;
+        mixer.commit({
+            ...unplaced(tracks()),
+            gates: { lead: false },
+            updateId: 2,
+        });
+        engine.gates = { bass: true, lead: true };
         mixer.tracks.toggle('bass', 'mute', false);
         await Promise.resolve();
         await Promise.resolve();

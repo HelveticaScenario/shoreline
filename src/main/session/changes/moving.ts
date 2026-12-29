@@ -1,5 +1,5 @@
 import type { FacetParamResolver, SourceEdit } from '@shoreline/lang';
-import { holderOf, movesIn } from './adding';
+import { holderOf, movesIn, setterOf } from './adding';
 import {
     type Change,
     commit,
@@ -35,10 +35,35 @@ export const withMoves = (
     paramResolver: FacetParamResolver | undefined,
 ): State =>
     edits.reduceRight((next, { end, start, text }) => {
-        const holder = start === end ? holderOf(next, start, text) : NOBODY;
-        const moved = rebase(next, [start, end], text, holder, isLine);
-        return holder === NOBODY ? moved : settle(moved, holder, paramResolver);
+        if (start < end) {
+            return rebase(next, [start, end], text, NOBODY, isLine);
+        }
+        const [, open, options, close] = OPTIONS_CALL.exec(text) ?? [];
+        if (!options || !setterOf(next, start, text)) {
+            return withAdded(next, start, text, isLine, paramResolver);
+        }
+        // Whoever has typed the call is not who has the option in it.
+        const call = open + close;
+        const called = withAdded(next, start, call, isLine, paramResolver);
+        const at = start + open.length;
+        return withAdded(called, at, options, () => false, paramResolver);
     }, state);
+
+/** `state` once `added` plays at `at`, before the code there that `follows` picks. */
+function withAdded(
+    state: State,
+    at: number,
+    added: string,
+    follows: (change: Change) => boolean,
+    paramResolver: FacetParamResolver | undefined,
+): State {
+    const holder = holderOf(state, at, added);
+    const moved = rebase(state, [at, at], added, holder, follows);
+    return holder === NOBODY ? moved : settle(moved, holder, paramResolver);
+}
+
+/** A call that a control adds for the options in it. */
+const OPTIONS_CALL = /^(\.track\(\{)(.+)(\}\))$/s;
 
 /** Whether a change starts a line, so that nothing before it is added to it. */
 const isLine = ({ text }: Change) => text.startsWith('\n');

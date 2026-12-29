@@ -58,6 +58,13 @@ impl SettledPatch {
     }
 }
 
+/// The mixer of the patch that a stop or a new engine ended, whose strips the
+/// interface still shows.
+pub(crate) struct StoppedMixer {
+    pub(crate) update_id: u64,
+    pub(crate) mixer: PatchMixerSpec,
+}
+
 /// The patches an edit can still reach, and the stored edits. Main thread
 /// only.
 #[derive(Default)]
@@ -66,6 +73,8 @@ pub(crate) struct PatchEditState {
     /// an edit sent now reaches first, and the stored edits are keyed by
     /// module id in it.
     pub(crate) patches: Vec<SettledPatch>,
+    /// Kept from a stop until another patch takes over.
+    pub(crate) stopped: Option<StoppedMixer>,
     pub(crate) edits: ParamEdits,
     /// Mute and solo clicks, stamped from `edits`' counter.
     pub(crate) mixer_edits: crate::mixer_gates::MixerFlagEdits,
@@ -93,6 +102,7 @@ impl PatchEditState {
             .iter()
             .rposition(|patch| patch.immediate || patch.update_id <= applied);
         if let Some(current) = current {
+            self.stopped = None;
             if current > 0 {
                 self.patches.drain(..current);
                 self.edits.follow(&self.patches[0].remaps);
@@ -117,6 +127,18 @@ impl PatchEditState {
             }
         }
         self.patches.push(settled);
+    }
+
+    /// Drop every patch, since a stop lets no edit reach them, and keep the
+    /// mixer of the one that played. `has_playing` is what `prune` returned.
+    pub(crate) fn stop(&mut self, has_playing: bool) {
+        let playing = self.patches.drain(..).next().filter(|_| has_playing);
+        if let Some(SettledPatch {
+            update_id, mixer, ..
+        }) = playing
+        {
+            self.stopped = mixer.map(|mixer| StoppedMixer { update_id, mixer });
+        }
     }
 
     /// Mark every queued patch as cancelled, so no edit sent from now on

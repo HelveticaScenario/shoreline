@@ -6,12 +6,13 @@ import {
     isTrackStatement,
     type PatchSlotNode,
     type SourceEdit,
+    type SourceSpan,
     trackCallOf,
     trackKindOf,
     walkAst,
 } from '@shoreline/lang';
 import { VIDEO_LEVELS } from '../../../shared/video/videoMix';
-import { type Change, NOBODY, type State, textOf } from './changes';
+import { NOBODY, type State, textOf } from './changes';
 import { playedOf, readPatch } from './patches';
 
 /**
@@ -20,7 +21,24 @@ import { playedOf, readPatch } from './patches';
  */
 const SETTING = String.raw`(?:\$v(?=\.set[A-Z]))?\.?[\w$]+\s*[:(]`;
 const SET = new RegExp(String.raw`^[\s,]*(${SETTING})`);
+/** All that some code sets. */
 const SETTINGS = new RegExp(SETTING, 'g');
+/** The same with the value of each, less the calls with options. */
+export const VALUES = new RegExp(String.raw`${SETTING}\s*[^\s,(){}]+`, 'g');
+
+/** What code that a control adds sets, if anything. */
+const settingOf = (added: string) => SET.exec(added)?.[1].replace(/\s/g, '');
+
+/**
+ * Whether some code sets `set`, one of `SETTINGS`. A call before others can be
+ * told with the dot after it and not the one before.
+ */
+const isSetIn = (code: string, set: string): boolean => {
+    const nameIn = (each: string) => each.replaceAll(/^\.|\s/g, '');
+    return (code.match(SETTINGS) ?? []).some(
+        (each) => nameIn(each) === nameIn(set),
+    );
+};
 
 /** Code whose first option is one of a picture's. */
 const PICTURE_OPTION = new RegExp(
@@ -41,25 +59,32 @@ export function movesIn(before: string, after: string): SourceEdit[] {
  * which takes other options. Their update leaves `added` out.
  */
 export function holderOf(state: State, at: number, added: string): string {
-    const { changes, playing } = state;
-    const set = SET.exec(added)?.[1].replace(/\s/g, '');
-    if (!set) {
-        return NOBODY;
-    }
-    const isSetIn = ({ text }: Change) =>
-        (text.match(SETTINGS) ?? []).some(
-            (each) => each.replace(/\s/g, '') === set,
-        );
-    const { end, start } = scopeOf(playing, at, set);
+    const set = settingOf(added);
+    const isOfTrack = set !== undefined && !set.startsWith('$');
     return (
-        changes.findLast(
-            (change) =>
-                change.owner !== NOBODY &&
-                start <= change.from &&
-                change.to <= end &&
-                isSetIn(change),
-        )?.owner ?? (set.startsWith('$') ? NOBODY : refuserOf(state, at, added))
+        setterOf(state, at, added) ??
+        (isOfTrack ? refuserOf(state, at, added) : NOBODY)
     );
+}
+
+/** Who holds an edit that sets the same as `added`, if anyone does. */
+export function setterOf(
+    { changes, playing }: State,
+    at: number,
+    added: string,
+): string | undefined {
+    const set = settingOf(added);
+    if (!set) {
+        return undefined;
+    }
+    const { end, start } = scopeOf(playing, at, set);
+    return changes.findLast(
+        (change) =>
+            change.owner !== NOBODY &&
+            start <= change.from &&
+            change.to <= end &&
+            isSetIn(change.text, set),
+    )?.owner;
 }
 
 /**
@@ -114,19 +139,21 @@ function trackAt(source: string, { span }: PatchSlotNode) {
 }
 
 /** Where `set` counts once: in its object, its statement or the whole patch. */
-function scopeOf(playing: string, at: number, set: string) {
-    const { parsed, slots } = readPatch(playing).tree;
-    let scope = { end: playing.length, start: 0 };
+export function scopeOf(source: string, at: number, set: string): SourceSpan {
+    const { parsed, slots } = readPatch(source).tree;
+    const statement = slots.find(
+        ({ span }) => span.start <= at && at <= span.end,
+    );
+    let scope = { end: source.length, start: 0 };
+    if (statement && !set.startsWith('$')) {
+        scope = statement.span;
+    }
     if (set.endsWith(':')) {
         walkAst(parsed.program, ({ end, start, type }) => {
             if (type === 'ObjectExpression' && start < at && at < end) {
                 scope = { end, start };
             }
         });
-    } else if (set.startsWith('.')) {
-        scope =
-            slots.find(({ span }) => span.start <= at && at <= span.end)
-                ?.span ?? scope;
     }
     return scope;
 }

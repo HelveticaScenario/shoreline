@@ -414,3 +414,95 @@ fn a_strip_whose_mute_module_is_missing_refuses_the_patch() {
         .expect("the patch is refused");
     assert!(refused.errors.unwrap()[0].message.contains("__vuMute_bass"));
 }
+
+/// The gates after a click soloing `key` on the stopped patch of update
+/// `update_id`.
+fn solo_stopped(state: &AudioState, update_id: u64, key: &str) -> Option<HashMap<String, bool>> {
+    state.edit_stopped_mute_solo(update_id, key, None, Some(true))
+}
+
+#[test]
+fn a_click_after_a_stop_moves_only_the_gates_of_the_patch_that_played() {
+    let state = create_test_audio_state();
+    let tracks = [("bass", false, false), ("lead", false, false)];
+    apply(&state, mixed(&tracks), 1, QueuedTrigger::Immediate);
+    assert!(solo_stopped(&state, 1, "bass").is_none(), "it still plays");
+    state
+        .edit_mixer_mute_solo("lead", Some(true), None, SR)
+        .unwrap();
+    let before_stop = state.edit_stamp();
+    state.request_stop();
+
+    let click = |mute, solo| state.edit_stopped_mute_solo(1, "bass", mute, solo);
+    let gates = |bass, lead| {
+        Some(HashMap::from([
+            ("bass".to_string(), bass),
+            ("lead".to_string(), lead),
+        ]))
+    };
+    assert_eq!(click(None, Some(true)), gates(true, false));
+    assert_eq!(
+        click(None, Some(false)),
+        gates(true, false),
+        "lead is muted"
+    );
+    assert_eq!(click(Some(true), None), gates(false, false));
+    assert_eq!(solo_stopped(&state, 1, "lead"), gates(false, true));
+    assert!(solo_stopped(&state, 1, "missing").is_none());
+
+    // The next patch has its own say.
+    let mut next = mixed(&tracks);
+    state.apply_mixer_edits(&mut next, before_stop);
+    assert_eq!(next, mixed(&tracks));
+}
+
+#[test]
+fn a_stopped_mixer_answers_until_another_patch_takes_over() {
+    let state = create_test_audio_state();
+    assert!(solo_stopped(&state, 0, "bass").is_none(), "nothing played");
+    apply(
+        &state,
+        mixed(&[("bass", false, false)]),
+        1,
+        QueuedTrigger::Immediate,
+    );
+    submit_from_stopped(&state, mixed(&[("bass", false, false)]), 2);
+    assert!(solo_stopped(&state, 2, "bass").is_none(), "it waits");
+    assert!(solo_stopped(&state, 1, "bass").is_some());
+
+    state.request_stop();
+    assert!(solo_stopped(&state, 2, "bass").is_none(), "it never played");
+    assert!(solo_stopped(&state, 1, "bass").is_some());
+
+    submit_from_stopped(&state, mixed(&[("bass", false, false)]), 3);
+    state.transport_meter.write_applied_update_id(3);
+    assert!(solo_stopped(&state, 1, "bass").is_none());
+    state.request_stop();
+    assert!(solo_stopped(&state, 1, "bass").is_none());
+    assert!(solo_stopped(&state, 3, "bass").is_some());
+}
+
+#[test]
+fn a_replaced_engine_leaves_its_stopped_mixer_to_the_new_one() {
+    let tracks = [("bass", false, false), ("lead", false, false)];
+    for is_stopped in [false, true] {
+        let old = create_test_audio_state();
+        apply(&old, mixed(&tracks), 1, QueuedTrigger::Immediate);
+        if is_stopped {
+            old.request_stop();
+        }
+        let new = create_test_audio_state();
+        new.take_stopped_mixer(&old);
+        assert_eq!(
+            solo_stopped(&new, 1, "bass"),
+            Some(HashMap::from([
+                ("bass".to_string(), true),
+                ("lead".to_string(), false),
+            ]))
+        );
+
+        // A stop that finds the new engine empty ends no patch.
+        new.request_stop();
+        assert!(solo_stopped(&new, 1, "bass").is_some());
+    }
+}

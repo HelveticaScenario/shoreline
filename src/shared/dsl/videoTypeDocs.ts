@@ -104,7 +104,7 @@ export const VIDEO_TYPE_DOCS: Record<VideoTypeName, CheckedTypeDocumentation> =
             definition: 'interface extends VideoSignal {}',
             description:
                 "A picture track's picture, as its label's name reads: chain on it, mix it or mask with it in any other track, above or below. " +
-                'It is the picture as the Video Mixer shows it: placed, colored and faded by the options of its `.track()`. ' +
+                'It is the picture as the options of its `.track()` place, color and fade it, before its `blend`. ' +
                 "It is empty while the track is muted, and another track's solo leaves it as it is. " +
                 'Its channels are clipped to 0..1, and its border color continues past the frame, so to keep a value above 1, or a pattern wider than the frame, put the picture in a `const` and chain on that. ' +
                 'It has no `audio` or `_playhead`: read those from the video file.\n\n' +

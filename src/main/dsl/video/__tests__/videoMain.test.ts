@@ -218,4 +218,29 @@ describe('the `$setEndOfChainCb` callback, which runs once the pictures are buil
         );
         expect(video!.previews).toHaveLength(1);
     });
+
+    it.each([
+        ['of a file nothing shows', `$v.video('/b.mp4')`, ''],
+        [
+            'of a shown file',
+            'clip',
+            `const clip = $v.video('/a.mp4')\nb: clip\n`,
+        ],
+    ])('refuses a `_playhead` read first in it: %s', (_, file, above) => {
+        expect(() =>
+            exec(
+                `${SONG}${above}$setEndOfChainCb((mix) => mix.amp(${file}._playhead))`,
+            ),
+        ).toThrow(
+            '`_playhead` is not allowed in the `$setEndOfChainCb` callback. Read it into a const above the callback, and use the const there.',
+        );
+    });
+
+    it('can use a `_playhead` read above it', () => {
+        const { video } = exec(
+            `${SONG}const at = $v.video('/a.mp4')._playhead\n$setEndOfChainCb((mix) => mix.amp(at))`,
+        );
+        expect(video!.playheads).toHaveLength(1);
+        expect(video!.sources).toHaveLength(1);
+    });
 });

@@ -126,18 +126,20 @@ six steps:
     agreed to and the layout that nobody holds.
 
 An edit that someone else takes from you, by deleting it or typing in it, is
-remembered (`taken`) until you hold it again. It is yours again once they undo
-that, delete what they added in it, or have what they typed against it stand as
-code of its own. Typing or undoing that puts the text back as it was, since when
-nobody else wrote anything and nothing else has come to play, leaves everyone
-what they held then (`goneBack` in `goingBack.ts`). Any other undo goes on with
-the edit that it is in, as typing does, or is matched with what was taken
-(`undoing.ts`). In code that someone else has changed since, it is written as a
-control's value is, so it stays theirs. What it puts back is whoever's it was taken
-from, also where code beside it was deleted then and is back too, so that it goes
-after that and not before it (`putBack` in `untouched.ts`). Redoing is making the edit again, so it
-takes that code like any edit. A statement that reads as it plays has no changes,
-whoever put back what in it (`asPlayed.ts`).
+remembered (`taken`) until you hold it again. It is yours again once they undo that,
+delete what they added in it, or have what they typed against it stand as code of its
+own. Typing or undoing that puts the text back as it was, since when nobody else wrote
+anything and nothing else has come to play, leaves everyone what they held then
+(`goneBack` in `goingBack.ts`). The text from before a control wrote the value that it
+plays is none of those: typed again, it is an edit, or it would never play. Any other
+undo goes on with the edit that it is in, as typing does,
+or is matched with what was taken (`undoing.ts`). In code that someone else has
+changed since, it is written as a control's value is, so it stays theirs. What it puts
+back is whoever's it was taken from, also where code beside it was deleted then and is
+back too, so that it goes after that and not before it (`putBack` in `untouched.ts`).
+Redoing is making the edit again, so it takes that code like any edit. A statement
+that reads as it plays has no changes, whoever put back what in it, a control too
+(`asPlayed.ts`).
 `recalling.ts` keeps each in every form it can be told in, since edits beside it
 can leave room for only one of them. Once an update plays the start or the end of
 one, such as the line break left of a deleted track, the rest is kept too. Only
@@ -191,10 +193,22 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   or a key at a time from its end, that is first told where it plays, so the
   deletion is theirs alone (`unmoving.ts`). If they delete all that it went past
   too, it is told as one change to all of that.
-- **What a control wrote.** Text is typed unless the editor it came from says that
-  a control wrote it, as `src/main/session/ARCHITECTURE.md` describes.
-  `controlEditing.ts` picks the change that a value is part of, and writes only
-  what is new.
+- **What a control wrote.** Text is typed unless the editor it came from says that a
+  control wrote it, as `src/main/session/ARCHITECTURE.md` describes.
+  `controlEditing.ts` picks the change that a value is part of, and writes only what
+  is new. A control moved in the code alone writes a value that does not play, so that
+  is an edit of whoever moved it. A value that plays already is no edit of theirs:
+  every update has it once, and is otherwise as it was. So `hearing.ts` tries the ways
+  to tell it, and takes the first that leaves the least amiss in the updates: as one
+  edit with all that the only performer to change its object, or its statement, did
+  there, where a change left it out, or in or beside what someone holds. `settle.ts`
+  divides what is told as one edit again, so each option stays its own piece where it
+  can, and only what cannot be divided goes whole to whoever types in it. Where
+  several performers have changed one object, an update of someone who deleted the
+  option can still be without it, or ask for what another wrote beside it. So can
+  one after a control that was moved in the code alone, where that lays the options
+  out over lines anew. An option that a control moves twice, first in the call that
+  plays and then in one after code that someone typed, can play in both.
 - **What formatting is.** The editor says that too. `formatting.ts` divides it at
   the words that both layouts have, and writes each piece in the change it is in,
   or as nobody's. What plays is laid out too as far as it, and every update, stays
@@ -241,17 +255,18 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   them. `commas.ts` leaves one comma between each two entries, looking only where
   code that was apart now meets (`src/lang/edits/seams.ts`) or where a new option
   has a comma beside one that plays, and what someone commented out in the comment.
-  `needs.ts` refuses an update whose own code still does not play (`faults.ts`),
-  and finds the changes of others that it makes no sense without: those that
-  declare a name it uses, that hold an argument without which its own does not
-  parse, that take out the option its own has the name of or what its own options
-  or call are in place of, that are the other half of a rename or a move, or
-  without which its code would be in another statement than it was written in, or
-  in a comment (`straying.ts`). Nothing else of anyone's plays but what the
-  sender was shown and agreed to: braces are brought along only if they are nothing
-  but braces, and `marked` drops the commas if they would change any code. Layout that nobody holds, such as a
-  bracket that formatting added, comes along unasked where the code does not parse
-  without it.
+  `needs.ts` refuses an update whose own code still does not play (`faults.ts`), and
+  finds the changes of others that it makes no sense without: those that declare a
+  name it uses, a group that a label of its own plays into, a track that it taps or a
+  picture that it reads by its number, that hold an argument without which its own
+  does not parse, that take out the option its own has the name of or what its own
+  options or call are in place of, that are the other half of a rename or a move, or
+  without which its code would be in another statement than it was written in, or in a
+  comment (`straying.ts`). Nothing else of anyone's plays but what the sender was
+  shown and agreed to: braces are brought along only if they are nothing but braces,
+  and `marked` drops the commas if they would change any code. Layout that nobody
+  holds, such as a bracket that formatting added, comes along unasked where the code
+  does not parse without it.
 - **What moved.** A statement, method or list entry that was renamed or moved is
   gone in one change and new in another, and either can have become someone else's
   since. An update has both or neither (`halves.ts`). Which code is which is not
@@ -269,13 +284,14 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   tells which statement is which with `pairSlots` (`src/lang/pairing.ts`), as the
   editor's outlines do, so both mean the same one by an ID. While a statement does
   not parse, both tell its parts as they were when it last did.
-- **What a control changed.** `moments.ts` works out the moves from the
-  statements that play. Where a control adds an option or a call that someone has
-  typed but not played, `adding.ts` has their update leave the added one out. So
-  it does with an option of a sound's track that someone made a picture, and the
-  reverse. `moments.ts` also holds the buffer as it was when each update was asked for, and types what
-  came after on top once it lands, with what one performer went on typing in one
-  place as one edit if that leaves the text as it is.
+- **What a control changed.** `moments.ts` works out the moves from the statements
+  that play. Where a control adds an option or a call that someone has typed but not
+  played, `adding.ts` has their update leave the added one out. Of a call with
+  options, that is only the options that they typed too (`withMoves` in `moving.ts`).
+  So it does with an option of a sound's track that someone made a picture, and the
+  reverse. `moments.ts` also holds the buffer as it was when each update was asked
+  for, and types what came after on top once it lands, with what one performer went on
+  typing in one place as one edit if that leaves the text as it is.
 
 `src/main/session/__tests__/brokenCode.test.ts` checks point 3 of what is
 proved through all of this, `src/main/session/__tests__/besideEdits.test.ts` and
@@ -311,6 +327,10 @@ someone else's gives it back, whatever else happened since, and
 `src/main/session/__tests__/undoneInTurn.test.ts` that two performers can undo and
 redo what they wrote in each other's code in any order.
 `src/main/session/__tests__/controlHolders.test.ts` checks points 8 and 9 of
-what is proved, and
+what is proved, `src/main/session/__tests__/controlsAdding.test.ts` them for options
+that a control adds beside someone's edit,
+`src/main/session/__tests__/typedOverControls.test.ts` that a value typed over a
+control's plays, `src/main/session/__tests__/readTracks.test.ts` that an update asks
+for the tracks that it reads, and
 `src/main/session/__tests__/formatFuzz.test.ts` that formatting changes nothing
 that anyone plays or holds, whatever controls move and updates land around it.

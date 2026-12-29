@@ -127,7 +127,7 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
 1. **Compose.** Take the text as it was at the press, and from it all of the
    sender's claims and no code of anyone else's (`hostUpdate.ts`). The update is
    refused if the sender's own edits are unfinished. If they need code someone
-   else has not played, such as a new `const`, the sender is asked first. If
+   else has not played, such as a new `const` or track, the sender is asked first. If
    they agree, that code plays as it was at the press, and its owner keeps
    whatever they have changed in it since. They are asked again if the update
    needs anything they were not shown.

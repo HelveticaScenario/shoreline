@@ -631,11 +631,14 @@ export interface IPCHandlers
     ) => void;
 
     /** Sets the mute and solo (each left out keeps its value) of a mixer
-     *  track in the patch of buffer `sourceId`. Returns whether each track of
-     *  the playing patch is heard or shown, by key, or null when another
-     *  buffer's patch plays or none does. */
+     *  track in the patch of buffer `sourceId`, which the mixer shows as
+     *  update `updateId`. Returns whether each track of the playing patch is
+     *  heard or shown, by key, or, after a stop, whether each would be if
+     *  update `updateId` is what played. Null when another buffer's patch
+     *  plays, or none has. */
     [IPC_CHANNELS.SYNTH_SET_MIXER_MUTE_SOLO]: (
         sourceId: string | null,
+        updateId: number | undefined,
         key: string,
         mute?: boolean,
         solo?: boolean,

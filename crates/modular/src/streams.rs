@@ -286,7 +286,8 @@ impl Synthesizer {
     /// engine's sample rate and buffer size the engine moves to the new
     /// streams with its patch, playback, recording and Link. Otherwise a
     /// fresh engine starts stopped and empty, with Link as it was, and a
-    /// recording in progress ends with the old streams.
+    /// recording in progress ends with the old streams. The mixer of the patch
+    /// that played is kept, as a stop keeps it.
     pub(crate) fn open_streams(&mut self, plan: StreamPlan) -> Result<StreamsChange> {
         // An engine keeps playing on the new streams when they run at its
         // sample rate and buffer size, which its block size is built from.
@@ -337,6 +338,7 @@ impl Synthesizer {
         let bpm = self.state.transport_meter.read_bpm();
         self.clear_staged_patch();
         let previous_state = std::mem::replace(&mut self.state, state);
+        self.state.take_stopped_mixer(&previous_state);
         // The fresh AudioState starts with a zero profiling refcount, so reset
         // the process-global profiling flag to match. Otherwise switching audio
         // devices while profiling is enabled leaves the global stuck on with no

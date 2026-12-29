@@ -4,7 +4,16 @@ import type { MixerStrip } from './mixerStore';
 
 /** The mute and solo buttons of the mixer's tracks, of sound and of picture. */
 export class MixerTrackState {
+    /** The engine's id of the patch the mixers show, which a click names so
+     *  that the engine finds that patch once it is stopped. */
+    private updateId: number | undefined;
+
     constructor(private readonly parts: MixerParts) {}
+
+    /** Take over the patch of update `updateId`. */
+    setUpdate(updateId: number | undefined): void {
+        this.updateId = updateId;
+    }
 
     /**
      * A click on a track's mute or solo. The two toggle on their own, and a
@@ -112,7 +121,7 @@ export class MixerTrackState {
         const { engine, store } = this.parts;
         const commitCount = store.commitCount;
         engine
-            .setMixerMuteSolo(key, state.mute, state.solo)
+            .setMixerMuteSolo(this.updateId, key, state.mute, state.solo)
             .then((gates) => gates && store.setGates(gates, commitCount))
             .catch(() => {});
     }

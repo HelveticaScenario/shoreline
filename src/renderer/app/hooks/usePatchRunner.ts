@@ -185,12 +185,11 @@ export function usePatchRunner({
             ),
         );
     }, [running, shownBufferId, shownSourceId]);
-    // The mixer shows the patch on screen until a queued one takes over.
+    // The mixers show the patch on screen until another takes over, also
+    // once it is stopped. Each `patchUi` can bring them another buffer.
     useEffect(() => {
-        if (shownBufferId !== null) {
-            mixer.edits.setBufferPath(shownBufferId);
-        }
-    }, [mixer, shownBufferId]);
+        mixer.edits.buffer.follow(buffers);
+    }, [mixer, buffers, patchUi]);
 
     // Saving an untitled buffer or renaming a file changes the running
     // buffer's path identity, which follows it here. An untitled buffer's
@@ -289,6 +288,7 @@ export function usePatchRunner({
             gates: ui.mixerGates,
             outputs: ui.vuOutputs,
             sourceId: ui.sourceId,
+            updateId: ui.updateId,
             videoStrips: ui.videoStrips,
         });
         releaseRunningPatchUi(shownRef.current);
@@ -654,6 +654,14 @@ export function usePatchRunner({
         setPatchUi((prev) => ({ ...prev, sourceId: null }));
     };
 
+    /** Stop as this window leaves a session it joined. Its own untitled
+     *  buffers come back with ids that the session's had, so the mixers let
+     *  go of theirs. */
+    const leaveGuestSession = () => {
+        mixer.edits.buffer.set(null, null);
+        return stopLocal();
+    };
+
     const stop = async () => {
         if (isInMultiplayerSession()) {
             await electronAPI.session.playbackStop();
@@ -684,6 +692,7 @@ export function usePatchRunner({
         }
         renameSlotRunBuffer(oldPath, newPath);
         movePending(oldPath, newPath);
+        mixer.edits.buffer.move(oldPath, newPath);
         setShownBufferId(
             (shown) => shown && remapPath(shown, oldPath, newPath),
         );
@@ -715,6 +724,7 @@ export function usePatchRunner({
         applySessionPlayback,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
+        leaveGuestSession,
         patchUi,
         pickUp,
         renameRunningBuffer,

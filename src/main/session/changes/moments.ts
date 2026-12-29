@@ -42,6 +42,7 @@ import { restored } from './restoring';
 import { type Logged, LOGGED, reversedIn } from './reversing';
 import { settleBeside } from './settle';
 import { controlEditIn, isLayoutIn } from './controlEditing';
+import { heardIn, unremembered } from './hearing';
 import { typeIn } from './typing';
 import { undoIn } from './undoing';
 import { putBack, untouched } from './untouched';
@@ -57,7 +58,7 @@ export class Moment {
 }
 
 const WAYS = {
-    control: controlEditIn,
+    control: heardIn,
     // What it changes besides the layout takes no one's code either.
     format: controlEditIn,
     redo: undoIn,
@@ -283,7 +284,7 @@ export class Timeline {
         const past = now.past.filter((each) => each.author === author);
         const back = canGoOn(made) ? goneBack(state, made, past) : null;
         if (back) {
-            return { ...back, past: pastWith(past, now, back, author, false) };
+            return { ...back, past: pastWith(past, now, back, made, false) };
         }
         const { followed } = state;
         const told = unmoved(state, editIn(state, made), author);
@@ -292,15 +293,15 @@ export class Timeline {
             made,
         );
         const left = stillGone(followedTo(state, next, made), author);
-        const last = canGoOn(made)
-            ? asPlayed(wholeOptions(left, made), made)
-            : left;
+        const held = canGoOn(made) ? wholeOptions(left, made) : left;
+        const played = made.kind === 'format' ? held : asPlayed(held, made);
+        const last = made.kind === 'control' ? unremembered(played) : played;
         return {
             past: pastWith(
                 past,
                 now,
                 { ...next, state: last },
-                author,
+                made,
                 told !== state,
             ),
             state: last,

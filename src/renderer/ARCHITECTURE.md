@@ -196,8 +196,13 @@ typing a number moves the slider. The mixers and the inline panels show the patc
 that is playing, and take new values when a run lands.
 
 The mixers write to the buffer their tracks came from, whichever one the editor
-shows, and undo from one of their controls acts on that buffer too. Once that
-buffer is closed, a move changes the sound alone.
+shows, and undo from one of their controls acts on that buffer too
+(`mixer/tracksBuffer.ts`). That buffer is known by its path alone, which follows a
+rename, a move or a save, open or closed, also after a stop, since the mixers still
+show the tracks. While it is closed, a move changes the sound alone, though a session
+still takes the move for a file that this window closed. A file opened again takes
+the moves of Main while the editor shows it, and all moves from the next update. An untitled buffer
+that closes is gone, since the next one can take its name.
 
 Ctrl/Cmd in a mixer or an EQ panel changes the code alone, and leaves a
 **ghost**: the code's value, drawn beside the one you hear or see. The blend menu

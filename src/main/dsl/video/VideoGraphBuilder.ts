@@ -506,6 +506,10 @@ export class VideoGraphBuilder implements VideoCore {
     videoPlayhead(source: number, initialValue: number): Collection {
         const known = this.playheadSignals.get(source);
         if (known !== undefined) return known;
+        this.checkNotBuilt(
+            '_playhead',
+            ' Read it into a const above the callback, and use the const there.',
+        );
         const id = `__videoPlayhead_${this.playheads.length}`;
         const signal = this.host.playheadSignal(id, initialValue);
         this.playheads.push({ id, source });
@@ -621,10 +625,10 @@ export class VideoGraphBuilder implements VideoCore {
      * Throws once the pictures are built, which is before the function given to
      * `$setEndOfChainCb` runs.
      */
-    private checkNotBuilt(fn: string): void {
+    private checkNotBuilt(fn: string, advice = ''): void {
         if (this.isBuilt) {
             throw new Error(
-                `\`${fn}\` is not allowed in the \`$setEndOfChainCb\` callback.`,
+                `\`${fn}\` is not allowed in the \`$setEndOfChainCb\` callback.${advice}`,
             );
         }
     }

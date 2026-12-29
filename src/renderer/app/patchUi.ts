@@ -55,7 +55,8 @@ export interface PatchUi extends RunningPatchUi {
     /** Path identity (`getBufferId`) of the buffer this patch ran from. */
     bufferId: string;
     vuOutputs: VuMeterDef[];
-    /** The engine's id of the patch, which reads its video mix. */
+    /** The engine's id of the patch, which reads its video mix and names it
+     *  in a mute or solo click. */
     updateId: number | undefined;
     /** The video mixer's strips, in line order, then its Main. */
     videoStrips: VideoStripDef[];

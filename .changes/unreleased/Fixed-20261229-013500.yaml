@@ -1,0 +1,3 @@
+kind: Fixed
+body: After you close an untitled patch you played, moving **Main** in the audio mixer no longer writes `$setMainGain(...)` into the next untitled patch you open. When you close a file you played and open it again, moving **Main** while you see the file writes to it again.
+time: 2026-12-29T01:35:00.000000-05:00

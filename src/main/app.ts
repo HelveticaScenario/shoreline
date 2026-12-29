@@ -120,6 +120,7 @@ import {
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
+import { createMuteSoloClick } from './muteSoloClick';
 import { PlayedRuns } from './playedRuns';
 import { createSlotRuns } from './slotRuns';
 import { withMixerState } from './executeResult';
@@ -1365,15 +1366,10 @@ registerIPCHandler(
     },
 );
 
-registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (sourceId, key, mute, solo) => {
-    // Another buffer's patch can have a track of the same name.
-    if (!playedRuns.takesEdits(sourceId)) {
-        return null;
-    }
-    const { gates, video } = synth.setMixerMuteSolo(key, mute, solo);
-    setVideoMix({ mixes: video });
-    return gates;
-});
+registerIPCHandler(
+    'SYNTH_SET_MIXER_MUTE_SOLO',
+    createMuteSoloClick({ playedRuns, setVideoMix, synth }),
+);
 
 registerIPCHandler(
     'SYNTH_SET_VIDEO_STRIP',

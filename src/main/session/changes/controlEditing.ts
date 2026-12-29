@@ -13,7 +13,7 @@ import { habitsIn, placesBeside } from './placing';
 import { isWord } from './telling';
 import { settle } from './settle';
 
-/** The state after a control that `author` moved wrote its value. */
+/** The state after `made` is written. In code that nobody holds, it is `author`'s. */
 export function controlEditIn(
     state: State,
     { author, end, start, text }: Written,
@@ -40,8 +40,11 @@ export function controlEditIn(
     return hunksOf(live, whole, text).reduceRight(
         (next, { a, b, from, to }) => {
             const each = { end: to, start: from, text: text.slice(a, b) };
+            // Beside a change of someone else's, only layout goes in it.
             const place = placesBeside(next, each).find(
-                (one) => isWithin(one, made) && !isWithin(one, each),
+                (one) =>
+                    isWithin(one, made) &&
+                    (one.change.owner === author || !/\w/.test(each.text)),
             );
             return write(next, each, place);
         },

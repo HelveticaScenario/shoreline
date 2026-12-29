@@ -54,7 +54,8 @@ time limit so that an endless loop cannot freeze the app. Loading a file counts
 toward the limit, which is why files are decoded first. The functions a patch gives
 `$setEndOfChainCb` and `$v.setEndOfChainCb` run after the script, as the graph is
 built, in what is left of that time (`timeLimit.ts`). The pictures are built first,
-so `$v.toCV`, `$v.preview` and what sets their Main are errors in `$setEndOfChainCb`.
+so `$v.toCV`, `$v.preview`, a first read of a file's `_playhead` and what sets their
+Main are errors in `$setEndOfChainCb`.
 
 The context has its own **realm**: its own `Array`, `Object` and `Error`.
 

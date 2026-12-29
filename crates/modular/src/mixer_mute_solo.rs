@@ -67,6 +67,28 @@ impl AudioState {
         Ok((MixerClick { gates, video }, rebuilt))
     }
 
+    /// Set strip `key`'s mute and solo (each `None` left as it is) in the
+    /// mixer of the stopped patch of update `update_id`. Returns whether each
+    /// of its strips would then be heard or shown, by key, or `None`
+    /// when the last stop ended another patch, one has taken over since or it
+    /// cannot take the click. No update takes the click on. Main thread.
+    pub(crate) fn edit_stopped_mute_solo(
+        &self,
+        update_id: u64,
+        key: &str,
+        mute: Option<bool>,
+        solo: Option<bool>,
+    ) -> Option<HashMap<String, bool>> {
+        let mut state = self.patch_edits.lock();
+        self.prune_patches(&mut state);
+        let stopped = state
+            .stopped
+            .as_mut()
+            .filter(|stopped| stopped.update_id == update_id)?;
+        set_strip_flags(&mut stopped.mixer, key, mute, solo).ok()?;
+        Some(open_strips(&stopped.mixer))
+    }
+
     /// Make `edit` to video track `key`, or to the main opacity when `key` is
     /// `None`, in the playing patch. The queued patch that takes its edits
     /// gets each part that it can take. An error, which changes nothing, when

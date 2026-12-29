@@ -70,6 +70,7 @@ export class RunningPatchStub {
 
     /** Applies a track's mute and solo and reports every track heard unless muted or another is soloed. */
     readonly setMixerMuteSolo = async (
+        _updateId: number | undefined,
         key: string,
         mute?: boolean,
         solo?: boolean,

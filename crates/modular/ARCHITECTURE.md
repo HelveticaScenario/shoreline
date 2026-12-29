@@ -75,6 +75,12 @@ hold their gates open or shut. It also answers for an update's mixer, edits
 included, from its commit until it is replaced, cancelled or stopped, so main can
 show one that still waits for its first bar.
 
+The mixers still show a stopped patch, so its strips are kept until another patch
+takes over, also when a change of device or setting starts a fresh engine. A click
+on one answers which would then be heard or shown. It rebuilds nothing, and no later
+update takes it on, since the code already has it. Main asks for that patch by update
+id, so another one never answers.
+
 **Video tracks** are strips too, but hold no module: `src/video_mixer.rs` decides
 which of them show, and the callback never hears of it. Sound and pictures solo
 apart, and so do the tracks of each picture, which has a number from 0 to 15. In
