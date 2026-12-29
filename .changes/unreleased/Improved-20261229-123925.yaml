@@ -1,0 +1,3 @@
+kind: Improved
+body: In a session, an update whose samples are still downloading to others no longer holds up everyone else's updates. Theirs go first, and it plays once the samples are there.
+time: 2026-12-29T12:39:25.702964-05:00

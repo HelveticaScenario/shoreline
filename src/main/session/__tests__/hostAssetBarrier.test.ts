@@ -274,6 +274,26 @@ describe('HostAssetBarrier', () => {
             expect(sent).toHaveLength(2);
         });
 
+        it('waits for a guest whose word it was too busy to read', async () => {
+            vi.useFakeTimers();
+            const barrier = new HostAssetBarrier(() => {});
+            const { guest, sent } = makeGuest('peer-a', 'Alex');
+            guest.lastHeardMs = Date.now();
+            void barrier.prepare(
+                'song.sl',
+                [],
+                new Map([['peer-a', guest]]),
+                'kick: 1',
+            );
+            await vi.advanceTimersByTimeAsync(1_500);
+            vi.setSystemTime(Date.now() + PEER_SILENT_MS);
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(barrier.isActive()).toBe(true);
+            await vi.advanceTimersByTimeAsync(PEER_SILENT_MS);
+            expect(barrier.isActive()).toBe(false);
+            expect(sent.at(-1)?.type).toBe('cancelPrepareAssets');
+        });
+
         it('starts without a guest that stops reporting, and cancels its prepare', async () => {
             vi.useFakeTimers();
             const barrier = new HostAssetBarrier(() => {});

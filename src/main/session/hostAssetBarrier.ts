@@ -24,6 +24,8 @@ export const PEER_STALL_MS = 75_000;
  */
 export const PEER_SILENT_MS = 10_000;
 const STALL_CHECK_INTERVAL_MS = 1_000;
+/** A check this late means the host itself was held up, or its clock was set. */
+const LATE_CHECK_MS = 3_000;
 
 export interface AssetBarrierResult {
     ready: boolean;
@@ -43,8 +45,11 @@ export interface AssetProgressUpdate {
     prepareFailed?: boolean;
 }
 
-const isSilent = ({ lastHeardMs }: ConnectedGuest, now: number): boolean =>
-    now - lastHeardMs >= PEER_SILENT_MS;
+const isSilent = (
+    { lastHeardMs }: ConnectedGuest,
+    now: number,
+    listeningSinceMs = 0,
+): boolean => now - Math.max(lastHeardMs, listeningSinceMs) >= PEER_SILENT_MS;
 
 interface ActiveBarrier {
     syncId: string;
@@ -56,6 +61,9 @@ interface ActiveBarrier {
     resolve: (result: AssetBarrierResult) => void;
     emitThrottle: ProgressThrottle<void>;
     lastHeardMs: Map<string, number>;
+    lastCheckMs: number;
+    /** What guests sent before this can still be unread. */
+    listeningSinceMs: number;
     stallTimer: ReturnType<typeof setInterval> | null;
 }
 
@@ -164,7 +172,9 @@ export class HostAssetBarrier {
                     }
                 }, PROGRESS_INTERVAL_MS),
                 guests: participatingGuests,
+                lastCheckMs: startMs,
                 lastHeardMs,
+                listeningSinceMs: 0,
                 peers,
                 resolve,
                 revealed: false,
@@ -250,14 +260,21 @@ export class HostAssetBarrier {
             return;
         }
         const now = Date.now();
+        if (Math.abs(now - barrier.lastCheckMs) >= LATE_CHECK_MS) {
+            barrier.listeningSinceMs = now;
+        }
+        barrier.lastCheckMs = now;
         let dropped = false;
         for (const [peerId, peer] of [...barrier.peers]) {
-            const heard = barrier.lastHeardMs.get(peerId) ?? now;
+            const heard = Math.max(
+                barrier.lastHeardMs.get(peerId) ?? now,
+                barrier.listeningSinceMs,
+            );
             const guest = barrier.guests.get(peerId);
             if (
                 peer.done ||
                 (now - heard < PEER_STALL_MS &&
-                    !(guest && isSilent(guest, now)))
+                    !(guest && isSilent(guest, now, barrier.listeningSinceMs)))
             ) {
                 continue;
             }

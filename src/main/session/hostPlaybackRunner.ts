@@ -12,6 +12,7 @@ import type { HostFileStore } from './hostFileStore';
 import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
 import { HostRunAssets } from './hostRunAssets';
+import { HostRunPreparation } from './hostRunPreparation';
 import {
     CANCELLED,
     RunLine,
@@ -67,10 +68,11 @@ interface Checked {
 export class HostPlaybackRunner {
     private readonly line = new RunLine();
     private readonly runAssets: HostRunAssets;
-    private activeHostPrepareAc: AbortController | null = null;
+    private readonly preparation: HostRunPreparation;
 
     constructor(private readonly deps: HostPlaybackRunnerDeps) {
         this.runAssets = new HostRunAssets(deps.assetStore, deps.files);
+        this.preparation = new HostRunPreparation(deps, this.runAssets);
     }
 
     /** Forgets assets known to be unindexed, after the workspace changes. */
@@ -81,13 +83,7 @@ export class HostPlaybackRunner {
     /** Supersedes every run and discards the staged patch. */
     cancelPending(): void {
         this.line.cancel(() => true);
-        this.abortHostPrepare();
-    }
-
-    private abortHostPrepare(): void {
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = null;
-        this.deps.bridge.discardPreparedSessionPatch();
+        this.preparation.abort();
     }
 
     /**
@@ -101,7 +97,7 @@ export class HostPlaybackRunner {
             'The file was moved, renamed or deleted before your update could play. Update again.',
         );
         if (active?.isCancelled) {
-            this.dropActive();
+            this.preparation.drop();
         }
     }
 
@@ -117,7 +113,7 @@ export class HostPlaybackRunner {
             const active = this.line.inFlight;
             this.line.cancel(isOwn);
             if (active?.isCancelled) {
-                this.dropActive();
+                this.preparation.drop();
             }
             return true;
         }
@@ -135,28 +131,12 @@ export class HostPlaybackRunner {
             this.line.cancel(({ fetches }) => fetches.includes(shown));
             return true;
         }
-        if (!this.isPreparing) {
+        if (!this.preparation.isActive) {
             return false;
         }
         const active = this.line.inFlight;
         this.line.cancel((request) => request === active);
-        this.abortHostPrepare();
-        return this.deps.assetBarrier.cancel();
-    }
-
-    /** Whether the host or a guest is preparing a run. */
-    private get isPreparing(): boolean {
-        return (
-            this.deps.assetBarrier.isActive() ||
-            this.activeHostPrepareAc !== null
-        );
-    }
-
-    private dropActive(): void {
-        if (this.isPreparing) {
-            this.abortHostPrepare();
-            this.deps.assetBarrier.cancel();
-        }
+        return this.preparation.drop();
     }
 
     /**
@@ -221,7 +201,7 @@ export class HostPlaybackRunner {
             if (!request.isCancelled) {
                 // A run it superseded leaves it what was being prepared.
                 if (this.line.inFlight === request) {
-                    this.dropActive();
+                    this.preparation.drop();
                 }
                 this.line.finish(request);
             }
@@ -300,8 +280,8 @@ export class HostPlaybackRunner {
         if (update.kind !== 'plays') {
             return update;
         }
+        run.plays(update.source);
         if (update.source !== checked.source) {
-            run.plays(update.source);
             checked.accessedAssets = await deps.playback.validateRun(
                 run,
                 source,
@@ -327,7 +307,7 @@ export class HostPlaybackRunner {
             // fetching any asset still missing, BEFORE the host stamps
             // `originHostMs` / `atBar` and broadcasts the Phase 2 commit.
             if (deps.peerRegistry.guests.size > 0) {
-                const outcome = await this.prepareGuests(
+                const outcome = await this.preparation.prepare(
                     normalized,
                     run.source,
                     accessedAssets,
@@ -403,84 +383,6 @@ export class HostPlaybackRunner {
                 setTimeout(resolve, Math.max(1, landedMs - Date.now() + 1)),
             );
             assertCurrent();
-        }
-    }
-
-    /**
-     * Holds the prepare barrier: waits for every guest's assets and staged
-     * patch alongside the host's own. Returns `'cancelled'` when the barrier
-     * was cancelled without a failure.
-     */
-    private async prepareGuests(
-        normalized: string,
-        source: string,
-        accessedAssets: readonly string[],
-        isCurrent: () => boolean,
-        assertCurrent: () => void,
-    ): Promise<'ready' | 'cancelled'> {
-        const { deps } = this;
-        const entries = await this.runAssets.entriesOf(
-            source,
-            accessedAssets,
-            assertCurrent,
-        );
-        const hostPrepareAc = new AbortController();
-        this.activeHostPrepareAc?.abort();
-        this.activeHostPrepareAc = hostPrepareAc;
-        const barrierPromise = deps.assetBarrier.prepare(
-            normalized,
-            entries,
-            deps.peerRegistry.guests,
-            source,
-        );
-        const hostPreparePromise = deps.bridge.prepareSessionPatch(
-            normalized,
-            source,
-            entries,
-            hostPrepareAc.signal,
-        );
-        // Once the host's own patch is staged, what is left is the guests'.
-        void hostPreparePromise.then(
-            () => {
-                if (isCurrent() && deps.assetBarrier.isActive()) {
-                    reportRunActivity({ kind: 'waitingForPeers' });
-                }
-            },
-            () => {},
-        );
-        try {
-            const [result] = await Promise.all([
-                barrierPromise,
-                hostPreparePromise.catch((err) => {
-                    if (isCurrent()) {
-                        deps.assetBarrier.cancel();
-                    }
-                    throw err;
-                }),
-            ]);
-            if (result.ready) {
-                assertCurrent();
-                return 'ready';
-            }
-            if (result.error !== undefined) {
-                throw new Error(result.error);
-            }
-            if (isCurrent()) {
-                deps.bridge.discardPreparedSessionPatch();
-            }
-            return 'cancelled';
-        } catch (err) {
-            hostPrepareAc.abort();
-            // A superseded run leaves the barrier and the staged
-            // patch to the run that replaced it.
-            if (isCurrent()) {
-                deps.bridge.discardPreparedSessionPatch();
-            }
-            throw err;
-        } finally {
-            if (this.activeHostPrepareAc === hostPrepareAc) {
-                this.activeHostPrepareAc = null;
-            }
         }
     }
 }
