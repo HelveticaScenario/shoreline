@@ -3,6 +3,7 @@ import type { ScopeTriggerSource } from '../../shared/dsl/scopeConstants';
 import { Button, Select } from '../components/ui';
 import type { ScopeControlHandlers } from './scopeChromeDom';
 import {
+    isSingleShot,
     modeLabel,
     modeVariant,
     type ScopeControlSnapshot,
@@ -102,7 +103,7 @@ function SingleButton({ snapshot, getHandlers }: PartProps) {
     if (snapshot.mode === 'roll') {
         return null;
     }
-    const active = snapshot.mode === 'arm' || snapshot.mode === 'single';
+    const active = isSingleShot(snapshot.mode);
     return (
         <Button
             size="xs"

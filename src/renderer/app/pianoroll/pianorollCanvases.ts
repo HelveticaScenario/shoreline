@@ -37,7 +37,7 @@ export class PianorollCanvases {
     }
 
     /** Take the running patch's piano rolls, dropping last frames of rolls that changed. */
-    setViews(views: ScopeView[]): void {
+    setViews(views: readonly ScopeView[]): void {
         const prev = this.pianorolls;
         const next = new Map(
             views.flatMap((view) =>

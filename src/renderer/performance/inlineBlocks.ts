@@ -35,19 +35,3 @@ export interface InlineBlockSource {
      */
     setWatched(watched: boolean): void;
 }
-
-/** The listeners of one {@link InlineBlockSource}. */
-export class BlockListeners {
-    private readonly listeners = new Set<() => void>();
-
-    readonly add = (listener: () => void): (() => void) => {
-        this.listeners.add(listener);
-        return () => {
-            this.listeners.delete(listener);
-        };
-    };
-
-    notify(): void {
-        for (const listener of this.listeners) listener();
-    }
-}

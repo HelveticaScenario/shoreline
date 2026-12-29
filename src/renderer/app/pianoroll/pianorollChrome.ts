@@ -14,7 +14,7 @@ const BORDERS = 2;
 const BAR_LABEL_WIDTH = 28;
 
 /** Room the ruler keeps clear for `now` at its right end, in CSS px. */
-export const NOW_LABEL_WIDTH = 36;
+const NOW_LABEL_WIDTH = 36;
 
 /** A key name's height, in CSS px. */
 const KEY_LABEL_HEIGHT = 13;
@@ -187,6 +187,26 @@ export function rulerBars(
     return bars;
 }
 
+/** The ruler's numbered bars at `barWidth` px a bar, each reaching to the next,
+ *  short of the label `now` when the roll shows it. */
+export function rulerCells(
+    frame: RollFrame,
+    barWidth: number,
+): { label: string; left: number; width: number }[] {
+    const right =
+        frame.length * barWidth -
+        (frame.playhead === null ? NOW_LABEL_WIDTH : 0);
+    const bars = rulerBars(frame.from, right, frame.barPeriod, barWidth);
+    return bars.map((bar, i) => {
+        const left = (bar - frame.from) * barWidth;
+        const width =
+            i + 1 < bars.length
+                ? Math.min((bars[i + 1] - bar) * barWidth, right - left)
+                : right - left;
+        return { label: frame.barLabel(bar), left, width };
+    });
+}
+
 /** How far a label `labelWidth` wide slides along a cell from `left` to
  *  `left + width`: it rides the strip's left edge until the cell's end. */
 export function labelSlide(
@@ -356,22 +376,13 @@ export class PianorollChrome {
     }
 
     private layRuler(frame: RollFrame, barWidth: number): LaidCell[] {
-        const right =
-            frame.length * barWidth -
-            (frame.playhead === null ? NOW_LABEL_WIDTH : 0);
-        const bars = rulerBars(frame.from, right, frame.barPeriod, barWidth);
-        sizePool(this.barPool, bars.length, this.ruler, () =>
+        const cells = rulerCells(frame, barWidth);
+        sizePool(this.barPool, cells.length, this.ruler, () =>
             labelCell('pianoroll-bar'),
         );
         setText(this.now, frame.playhead === null ? 'now' : '');
-        return bars.map((bar, i) => {
+        return cells.map(({ label, left, width }, i) => {
             const cell = this.barPool[i];
-            const left = (bar - frame.from) * barWidth;
-            const width =
-                i + 1 < bars.length
-                    ? Math.min((bars[i + 1] - bar) * barWidth, right - left)
-                    : right - left;
-            const label = frame.barLabel(bar);
             layCell(cell, left, width, label, label);
             return { cell, hideCut: false, left, width };
         });

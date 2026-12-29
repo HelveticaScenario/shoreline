@@ -9,7 +9,7 @@ import type { EqSectionView } from './eqPanelModel';
 import { sectionIsModulated } from './eqPanelModel';
 import {
     type EqGeometry,
-    SECTION_COLORS,
+    sectionColor,
     gainToY,
     knownValues,
     nodePosition,
@@ -176,7 +176,7 @@ export function paintEq(
         }
         if (i === state.selected || i === state.hovered) {
             fillToZero(ctx, g, scratch.section);
-            ctx.fillStyle = SECTION_COLORS[i % SECTION_COLORS.length];
+            ctx.fillStyle = sectionColor(i);
             ctx.globalAlpha = i === state.selected ? 0.2 : 0.12;
             ctx.fill();
             ctx.globalAlpha = 1;
@@ -227,7 +227,7 @@ export function paintEq(
             ctx.moveTo(lp.x, lp.y);
             ctx.lineTo(gp.x, gp.y);
             ctx.setLineDash([2, 3]);
-            ctx.strokeStyle = SECTION_COLORS[i % SECTION_COLORS.length];
+            ctx.strokeStyle = sectionColor(i);
             ctx.globalAlpha = 0.5;
             ctx.lineWidth = 1;
             ctx.stroke();
@@ -246,7 +246,7 @@ export function paintEq(
         state.selected !== null ? state.sections[state.selected]?.view : null;
     const handles = sel && !sel.driven.q ? qHandles(g, sel) : null;
     if (sel && handles) {
-        const color = SECTION_COLORS[state.selected! % SECTION_COLORS.length];
+        const color = sectionColor(state.selected!);
         ctx.strokeStyle = color;
         ctx.globalAlpha = 0.45;
         ctx.lineWidth = 1;
@@ -267,8 +267,7 @@ export function paintEq(
     const ghostHandles =
         selGhost && !selGhost.driven.q ? qHandles(g, selGhost) : null;
     if (ghostHandles) {
-        ctx.strokeStyle =
-            SECTION_COLORS[state.selected! % SECTION_COLORS.length];
+        ctx.strokeStyle = sectionColor(state.selected!);
         ctx.setLineDash([2, 2]);
         ctx.globalAlpha = 0.8;
         ctx.lineWidth = 1;

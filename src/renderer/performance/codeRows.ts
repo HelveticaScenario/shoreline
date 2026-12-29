@@ -48,8 +48,20 @@ export class CodeRows {
         const last = this.lines.findLast((entry) => entry.row <= row);
         if (last === undefined) return row;
         const into = row - last.row;
-        return into < last.rows
-            ? last.line + into / last.rows
-            : last.line + 1 + (into - last.rows);
+        const line =
+            into < last.rows
+                ? last.line + into / last.rows
+                : last.line + 1 + (into - last.rows);
+        // The row of a whole line gives back that line, free of rounding error.
+        const whole = Math.round(line);
+        return Math.abs(line - whole) < 1e-6 ? whole : line;
+    }
+
+    /** The row nearest `topRow` that puts `line` in a view of `fullRows` from
+     *  there, with as much of its blocks as fits under it. */
+    topRowShowing(line: number, topRow: number, fullRows: number): number {
+        const row = this.rowOf(line);
+        const lowest = Math.min(row, this.rowOf(line + 1) - fullRows);
+        return Math.min(row, Math.max(lowest, topRow));
     }
 }

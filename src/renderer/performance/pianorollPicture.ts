@@ -8,13 +8,12 @@ import {
     CELL_PADDING,
     CHORD_STRIP_HEIGHT,
     LABEL_INSET,
-    NOW_LABEL_WIDTH,
     PIANOROLL_HEIGHT,
     RULER_HEIGHT,
     keyLabels,
     labelSlide,
     rollFacts,
-    rulerBars,
+    rulerCells,
 } from '../app/pianoroll/pianorollChrome';
 import type { RollFrame } from '../app/pianoroll/pianorollFrame';
 import { tokens } from '../design';
@@ -31,8 +30,6 @@ const KEYS_WIDTH = 34;
 const STATS_WIDTH = 148;
 const STATS_PADDING = 12;
 const STATS_ROW = 16;
-/** A roll narrower than this gives its stats' room to the notes. */
-const MIN_WIDTH_WITH_STATS = 376;
 const GRID_TOP = RULER_HEIGHT + CHORD_STRIP_HEIGHT;
 
 const { accent, bg, border, text } = tokens.color;
@@ -59,23 +56,15 @@ function paintRuler(
     frame: RollFrame,
     width: number,
 ): void {
-    const barWidth = width / frame.length;
-    const right = width - (frame.playhead === null ? NOW_LABEL_WIDTH : 0);
-    const bars = rulerBars(frame.from, right, frame.barPeriod, barWidth);
     const look = {
         color: text.secondary,
         edge: border.default,
         size: 'sm',
     } as const;
-    bars.forEach((bar, i) => {
-        const left = (bar - frame.from) * barWidth;
-        const end =
-            i + 1 < bars.length
-                ? Math.min((bars[i + 1] - frame.from) * barWidth, right)
-                : right;
-        const label = frame.barLabel(bar);
-        paintCell(ctx, label, left, end - left, RULER_HEIGHT, look);
-    });
+    const cells = rulerCells(frame, width / frame.length);
+    for (const { label, left, width: cellWidth } of cells) {
+        paintCell(ctx, label, left, cellWidth, RULER_HEIGHT, look);
+    }
     if (frame.playhead === null) {
         paintText(ctx, 'now', width - CELL_PADDING, RULER_HEIGHT / 2, {
             ...look,
@@ -177,8 +166,8 @@ export function pianorollPicture(
     return {
         height: () => PIANOROLL_HEIGHT,
         paint: (ctx, width, height) => {
-            const statsWidth = width >= MIN_WIDTH_WITH_STATS ? STATS_WIDTH : 0;
-            const gridWidth = width - KEYS_WIDTH - statsWidth;
+            const statsX = width - STATS_WIDTH;
+            const gridWidth = statsX - KEYS_WIDTH;
             const gridHeight = height - GRID_TOP;
             if (last && last.frame.length > 0) {
                 const { frame } = last;
@@ -194,13 +183,8 @@ export function pianorollPicture(
                     CHORD_STRIP_HEIGHT,
                     () => paintChords(ctx, frame, gridWidth),
                 );
-                paintWithin(
-                    ctx,
-                    width - statsWidth,
-                    0,
-                    statsWidth,
-                    height,
-                    () => paintStats(ctx, frame, def.lanes, height),
+                paintWithin(ctx, statsX, 0, STATS_WIDTH, height, () =>
+                    paintStats(ctx, frame, def.lanes, height),
                 );
             }
             if (!last || last.frame.notes.length === 0) {
@@ -216,9 +200,7 @@ export function pianorollPicture(
             ctx.fillRect(0, RULER_HEIGHT - 1, KEYS_WIDTH + gridWidth, 1);
             ctx.fillRect(0, GRID_TOP - 1, KEYS_WIDTH + gridWidth, 1);
             ctx.fillRect(KEYS_WIDTH - 1, 0, 1, height);
-            if (statsWidth > 0) {
-                ctx.fillRect(width - statsWidth, 0, 1, height);
-            }
+            ctx.fillRect(statsX, 0, 1, height);
         },
     };
 }

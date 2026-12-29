@@ -46,7 +46,11 @@ const fakes = vi.hoisted(() => {
             },
             isOpen: true,
             setCodeOpacity() {},
-            subscribe: () => () => {},
+            changed: () => {},
+            subscribe(listener: () => void) {
+                shared.output.changed = listener;
+                return () => {};
+            },
         },
     };
     return shared;
@@ -100,6 +104,7 @@ const render = (bufferPath: string | null) =>
 beforeEach(() => {
     fakes.created.length = 0;
     fakes.output.code = null;
+    fakes.output.isOpen = true;
 });
 
 test('the instance in use under StrictMode is live and holds the arguments', () => {
@@ -120,6 +125,10 @@ test('the instance in use under StrictMode is live and holds the arguments', () 
     expect(code!.bufferPath).toBe('b.mjs');
 
     expect(source.setWatched).toHaveBeenLastCalledWith(true);
+
+    fakes.output.isOpen = false;
+    fakes.output.changed();
+    expect(source.setWatched).toHaveBeenLastCalledWith(false);
 
     hook.reveal(7);
     expect(code!.revealed).toEqual([7]);

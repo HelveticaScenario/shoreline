@@ -77,6 +77,7 @@ export function KeyframesPanelView(
         drawKeyframes(canvas, geometry, {
             activeHandle,
             grid: props.grid,
+            handleGround: null,
             handles,
             hovered,
             lane,

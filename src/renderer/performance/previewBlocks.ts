@@ -11,34 +11,9 @@ import {
     PREVIEW_PADDING,
     PREVIEW_ZONE_HEIGHT,
     drawPreview,
+    paintCheckerboard,
 } from '../video/previewViews';
 import type { InlineBlock, InlineBlockSource } from './inlineBlocks';
-
-/** The side of a checkerboard square, as the editor's panels draw it. */
-const CHECK_SIZE = 6;
-
-function paintCheckerboard(
-    ctx: CanvasRenderingContext2D,
-    width: number,
-    height: number,
-): void {
-    const { muted, secondary } = tokens.color.text;
-    ctx.fillStyle = secondary;
-    ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = muted;
-    for (let row = 0; row * CHECK_SIZE < height; row++) {
-        for (let column = row % 2; column * CHECK_SIZE < width; column += 2) {
-            const x = column * CHECK_SIZE;
-            const y = row * CHECK_SIZE;
-            ctx.fillRect(
-                x,
-                y,
-                Math.min(CHECK_SIZE, width - x),
-                Math.min(CHECK_SIZE, height - y),
-            );
-        }
-    }
-}
 
 /** One preview's latest frame, drawn in its view only when it is shown. */
 class PreviewPanel {

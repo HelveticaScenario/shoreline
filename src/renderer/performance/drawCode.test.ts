@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    blockSpace,
-    type CodeLayout,
+    codeLayout,
     type CodeLook,
     expandTabs,
     spansOnLine,
@@ -82,20 +81,18 @@ describe('styledRuns', () => {
     });
 });
 
-const space = (fontPx: number, visibleColumns: number) =>
-    blockSpace(
-        { charWidth: 10, fontPx } as CodeLook,
-        { visibleColumns } as CodeLayout,
-    );
+describe('codeLayout', () => {
+    const blocksIn = (width: number) => {
+        const look = { charWidth: 10, fontPx: 28, lineHeightPx: 40 };
+        const layout = codeLayout(look as CodeLook, 1, width, 400);
+        return [layout.blockScale, layout.blockWidth];
+    };
 
-describe('blockSpace', () => {
-    it('draws blocks as large as the text where they fit', () => {
-        expect(space(28, 100)).toEqual({ scale: 2, width: 500 });
+    it('lays blocks out as large as the text where they fit', () => {
+        expect(blocksIn(1040)).toEqual([2, 500]);
     });
 
     it('shrinks blocks to fit a narrow view', () => {
-        const { scale, width } = space(28, 44);
-        expect(scale).toBe(1);
-        expect(width).toBe(440);
+        expect(blocksIn(480)).toEqual([1, 440]);
     });
 });

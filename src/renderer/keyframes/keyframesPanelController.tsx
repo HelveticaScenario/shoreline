@@ -23,8 +23,6 @@ import {
     decodeKeyframes,
     laneCount,
     viewLane,
-    viewLanes,
-    wraps,
 } from './keyframesModel';
 import {
     addKeyframe,
@@ -39,6 +37,7 @@ import {
 import {
     type KeyframesPanel,
     emptyKeyframesPanel,
+    shownKeyframes,
 } from './keyframesPanelRuntime';
 
 export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
@@ -202,15 +201,10 @@ export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
         panel.zone.root.render(
             <KeyframesPanelView
                 editable={editable(this, panel)}
-                grid={panel.grid}
-                pen={panel.pen}
-                wrap={wraps(panel.params)}
-                lane={panel.lane}
-                lanes={viewLanes(panel.params, panel.live)}
                 notice={panel.notice}
-                output={panel.live?.value[panel.lane] ?? null}
-                playhead={panel.live?.playhead[panel.lane] ?? null}
+                pen={panel.pen}
                 selected={panel.selected}
+                {...shownKeyframes(panel)}
                 {...panel.callbacks}
             />,
         );

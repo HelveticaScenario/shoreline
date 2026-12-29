@@ -118,6 +118,9 @@ export interface KeyframesDrawState {
     wrap: boolean;
     /** The edited lane's curve handles. */
     handles: CurveHandle[];
+    /** What shows inside the hollow handles, or null for whatever is behind
+     *  the canvas. */
+    handleGround: string | null;
     /** `index:kind` of the hovered or dragged handle. */
     activeHandle: string | null;
     grid: number;
@@ -218,9 +221,13 @@ function drawHandles(
         } else {
             ctx.rect(h.x - size, h.y - size, size * 2, size * 2);
         }
-        // Clear the curve inside so the handle reads as hollow.
+        // Cover the curve inside so the handle reads as hollow.
         ctx.save();
-        ctx.globalCompositeOperation = 'destination-out';
+        if (state.handleGround === null) {
+            ctx.globalCompositeOperation = 'destination-out';
+        } else {
+            ctx.fillStyle = state.handleGround;
+        }
         ctx.fill();
         ctx.restore();
         ctx.stroke();
@@ -282,8 +289,7 @@ export function drawKeyframes(
     paintKeyframes(ctx, g, state);
 }
 
-/** Paint the graph over whatever its area holds. A handle clears the area
- *  inside it. */
+/** Paint the graph over whatever its area holds. */
 export function paintKeyframes(
     ctx: CanvasRenderingContext2D,
     g: KeyframesGeometry,

@@ -28,7 +28,7 @@ export class ScopeBlocks implements InlineBlockSource {
                 this.readouts.get(key) ?? new ScopeReadouts(),
             ]),
         );
-        this.canvases.setViews([...views]);
+        this.canvases.setViews(views);
     }
 
     blocksIn(model: editor.ITextModel): InlineBlock[] {

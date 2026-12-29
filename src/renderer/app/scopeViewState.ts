@@ -31,6 +31,13 @@ export function optimisticActiveMode(mode: ScopeTriggerMode): ScopeActiveMode {
 /** The range a scope of only gates and triggers settles on when `range` is unset. */
 export const GATE_DEFAULT_RANGE: [number, number] = [0, 5];
 
+/** The range `view` starts with, `onlyGates` if all its lanes are gates or triggers. */
+export const defaultRange = (
+    view: OscilloscopeView,
+    onlyGates: boolean,
+): [number, number] =>
+    onlyGates && !view.rangeExplicit ? GATE_DEFAULT_RANGE : view.range;
+
 /**
  * Whether `state` shows the range, timebase and trigger `view` configures,
  * so the state may outlive the run that produced `view`.
@@ -39,10 +46,7 @@ export function stateFollowsView(
     state: ScopeViewState,
     view: OscilloscopeView,
 ): boolean {
-    const range =
-        !view.rangeExplicit && state.autoRange === 'gate'
-            ? GATE_DEFAULT_RANGE
-            : view.range;
+    const range = defaultRange(view, state.autoRange === 'gate');
     return (
         state.range[0] === range[0] &&
         state.range[1] === range[1] &&

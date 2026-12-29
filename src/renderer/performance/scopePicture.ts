@@ -8,9 +8,15 @@ import {
 } from '../../shared/dsl/scopeConstants';
 import { paintOscilloscope, voltageToPlotY } from '../app/oscilloscope';
 import type { ScopeCanvases } from '../app/scopeCanvases';
-import { modeLabel, modeVariant } from '../app/scopeControlState';
-import type { ScopeTriggerRole } from '../app/scopeControlState';
-import { formatVoltageTick } from '../app/scopeFormat';
+import {
+    isSingleShot,
+    modeLabel,
+    modeVariant,
+    type ScopeTriggerRole,
+    showsTriggerLevel,
+    triggerRoleOf,
+} from '../app/scopeControlState';
+import { formatTriggerLevel, formatVoltageTick } from '../app/scopeFormat';
 import type { PaneReading } from '../app/scopeReading';
 import {
     rangeOption,
@@ -22,7 +28,7 @@ import {
     ScopeSignalStabilizer,
 } from '../app/scopeSignalStabilizer';
 import {
-    GATE_DEFAULT_RANGE,
+    defaultRange,
     mergeActiveMode,
     shownActiveMode,
     shownTriggerLevel,
@@ -43,8 +49,11 @@ const TICKS_WIDTH = 46;
 const READOUT_WIDTH = 128;
 const READOUT_PADDING = 8;
 const READOUT_ROW = 13;
-/** A pane narrower than this gives its readout's room to the waveform. */
-const MIN_WIDTH_WITH_READOUT = 300;
+/** The readout of a pane too narrow for more than its mode. */
+const MODE_WIDTH = 54;
+/** The widths from which the editor's panes show the pitch and stats, and the
+ *  voltage ticks. */
+const MIN_WIDTH_WITH_STATS = 234;
 const MIN_WIDTH_WITH_TICKS = 148;
 /** Distance from a pane's edge to the middle of its top and bottom ticks. */
 const TICK_INSET = 9;
@@ -135,7 +144,7 @@ function paintTrigger(
     ctx.lineTo(0, y + 4.5);
     ctx.fill();
     // Above the line, unless that is past the top of the pane.
-    paintText(ctx, `${level.toFixed(2)}v`, 10, y < 16 ? y + 8 : y - 8, {
+    paintText(ctx, formatTriggerLevel(level), 10, y < 16 ? y + 8 : y - 8, {
         color: viz.scopeTrigger,
     });
 }
@@ -144,8 +153,24 @@ function paintReadout(
     ctx: CanvasRenderingContext2D,
     { mode, reading, role, scale, spec }: Pane,
     readouts: ScopeReadouts,
+    readoutWidth: number,
     height: number,
 ): void {
+    const paintMode = (midY: number) => {
+        const color = MODE_COLORS[modeVariant(mode, role)];
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(READOUT_PADDING + 2.5, midY, 2.5, 0, 2 * Math.PI);
+        ctx.fill();
+        paintText(ctx, modeLabel(mode, role), READOUT_PADDING + 10, midY, {
+            bold: true,
+            color,
+        });
+    };
+    if (readoutWidth < READOUT_WIDTH) {
+        paintMode(height / 2);
+        return;
+    }
     const signal = readouts.signal(spec.key).update(
         {
             chordName:
@@ -164,15 +189,14 @@ function paintReadout(
     ];
     const rows = 2 + stats.length + (scale === null ? 0 : 1);
     let y = (height - (rows - 1) * READOUT_ROW) / 2;
-    const color = MODE_COLORS[modeVariant(mode, role)];
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(READOUT_PADDING + 2.5, y, 2.5, 0, 2 * Math.PI);
-    ctx.fill();
-    paintText(ctx, modeLabel(mode, role), READOUT_PADDING + 10, y, {
-        bold: true,
-        color,
-    });
+    paintMode(y);
+    // A split scope's bar says so for all its panes.
+    if (scale !== null && isSingleShot(mode)) {
+        paintText(ctx, 'Single', READOUT_PADDING + width, y, {
+            align: 'right',
+            color: status.warning,
+        });
+    }
     y += READOUT_ROW;
     paintText(ctx, signal.text, READOUT_PADDING, y, {
         color: signal.state === 'detected' ? accent.primary : text.muted,
@@ -221,8 +245,9 @@ function paintPane(
         left += TICKS_WIDTH;
         paintTicks(ctx, range, left - 4, height);
     }
-    const right =
-        width >= MIN_WIDTH_WITH_READOUT ? width - READOUT_WIDTH : width;
+    const readoutWidth =
+        width >= MIN_WIDTH_WITH_STATS ? READOUT_WIDTH : MODE_WIDTH;
+    const right = width - readoutWidth;
     paintWithin(ctx, left, 0, right - left, height, () => {
         paintOscilloscope(
             ctx,
@@ -230,16 +255,14 @@ function paintPane(
             reading?.lanes ?? [],
             { range, triggerLevel },
         );
-        if (triggerLevel !== null && mode !== 'roll' && role !== 'follower') {
+        if (triggerLevel !== null && showsTriggerLevel(mode, role)) {
             paintTrigger(ctx, triggerLevel, range, height);
         }
     });
-    if (right < width) {
-        paintWithin(ctx, right, 0, READOUT_WIDTH, height, () => {
-            divider(0);
-            paintReadout(ctx, pane, readouts, height);
-        });
-    }
+    paintWithin(ctx, right, 0, readoutWidth, height, () => {
+        divider(0);
+        paintReadout(ctx, pane, readouts, readoutWidth, height);
+    });
 }
 
 /** The chord across the lanes of a split scope, then the scale its panes share. */
@@ -294,9 +317,7 @@ export function scopePicture(
                 read.length > 0 && read.every((r) => r.allGateOrTrig);
             const range = state?.rangeSettled
                 ? state.range
-                : onlyGates && !view.rangeExplicit
-                  ? GATE_DEFAULT_RANGE
-                  : view.range;
+                : defaultRange(view, onlyGates);
             const timebase = timebaseText(
                 state?.timebaseOverride ?? view.timebase,
                 read[0] ?? null,
@@ -322,7 +343,11 @@ export function scopePicture(
                     ['Range', rangeText(range)],
                 ];
                 if (mode !== 'roll') {
-                    facts.push(['Trigger', sourceLabel ?? 'Per lane']);
+                    const from = sourceLabel ?? 'Per lane';
+                    facts.push([
+                        'Trigger',
+                        isSingleShot(mode) ? `${from} · Single` : from,
+                    ]);
                 }
                 const chord = readouts.chord.update(
                     read[0]?.chordName ?? null,
@@ -343,14 +368,7 @@ export function scopePicture(
                         mode: shownActiveMode(state, reading?.mode ?? 'roll'),
                         range,
                         reading,
-                        role:
-                            source === null ||
-                            !isSplit ||
-                            spec.laneKeys.length !== 1
-                                ? 'self'
-                                : spec.laneKeys[0] === source
-                                  ? 'source'
-                                  : 'follower',
+                        role: triggerRoleOf(source, spec.laneKeys, isSplit),
                         scale: isSplit
                             ? null
                             : [timebase, rangeText(range)]

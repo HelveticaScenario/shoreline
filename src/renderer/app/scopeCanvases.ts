@@ -1,6 +1,6 @@
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 import type { ScopeView } from '../types/editor';
-import { BlockListeners } from '../performance/inlineBlocks';
+import { FrameFeed } from '../video/frameFeed';
 import {
     type LastPianoroll,
     PianorollCanvases,
@@ -41,7 +41,7 @@ export type ScopeCanvasRegistration =
  * engine.
  */
 export class ScopeCanvases {
-    private readonly listeners = new BlockListeners();
+    private readonly changes = new FrameFeed<void>();
     private readonly views = new ScopeViewRegistry();
     private readonly pianorolls = new PianorollCanvases();
     private readonly controls = new ScopeControls(this.views, {
@@ -57,10 +57,10 @@ export class ScopeCanvases {
     private replayScheduled = false;
 
     /** Take the running patch's views, updating piano rolls and resetting state for changed/removed scopes. */
-    setViews(views: ScopeView[]): void {
+    setViews(views: readonly ScopeView[]): void {
         this.views.setViews(views);
         this.pianorolls.setViews(views);
-        this.listeners.notify();
+        this.changes.publish();
     }
 
     /** Whether any piano roll on screen needs live module state polling. */
@@ -74,7 +74,7 @@ export class ScopeCanvases {
     }
 
     /** Calls `listener` when a view comes, goes or has something new to draw. */
-    readonly onChange = this.listeners.add;
+    readonly onChange = this.changes.subscribe;
 
     /** The live state of oscilloscope view `key`, once it has been mounted. */
     stateOf(key: string): ScopeViewState | undefined {
@@ -101,7 +101,7 @@ export class ScopeCanvases {
         moduleStates: Record<string, unknown> | null,
     ): void {
         this.pianorolls.draw(transport, moduleStates);
-        this.listeners.notify();
+        this.changes.publish();
     }
 
     /**
@@ -169,6 +169,6 @@ export class ScopeCanvases {
     draw(frames: ScopeFrames): void {
         this.lastFrames = frames;
         drawScopeFrames(this.views, frames);
-        this.listeners.notify();
+        this.changes.publish();
     }
 }

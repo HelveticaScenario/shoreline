@@ -8,7 +8,7 @@ import {
     MAX_EQ_SECTIONS,
     typeHasGain,
 } from './eqMath';
-import { SECTION_COLORS } from './eqGeometry';
+import { sectionColor } from './eqGeometry';
 import { laneLabel, TYPE_LABELS } from './eqLabels';
 import { isCodeOnly } from './eqGestures';
 import { FREQ_FIELD, GAIN_FIELD, Q_FIELD, Readout } from './EqReadout';
@@ -136,10 +136,7 @@ export function EqToolbar({
                             }
                             style={
                                 {
-                                    '--chip-color':
-                                        SECTION_COLORS[
-                                            i % SECTION_COLORS.length
-                                        ],
+                                    '--chip-color': sectionColor(i),
                                 } as React.CSSProperties
                             }
                             title={`Section ${i + 1}: ${TYPE_LABELS[s.type]}`}

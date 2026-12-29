@@ -1,11 +1,11 @@
 import type * as MonacoNamespace from 'monaco-editor';
 import { fontFamilyWithFallback, ITALIC_FONTS } from '../../shared/fonts';
 import { CodeRows } from './codeRows';
+import { placeBlock, type PlacedBlock } from './drawBlocks';
 import {
     codeLayout,
     drawCode,
     expandTabs,
-    placeBlock,
     type CodeFrame,
     type CodeLayout,
     type CodeLook,
@@ -13,7 +13,6 @@ import {
     type CodeRange,
     type CodeSelection,
     type CodeToken,
-    type PlacedBlock,
 } from './drawCode';
 import {
     lineControlsColumns,
@@ -89,8 +88,7 @@ export class PerformanceCode {
     private dirty = true;
     /** Set when a block may look different, which matters only in view. */
     private blocksStale = false;
-    /** The line and height of each block last drawn. */
-    private blockPlaces = '';
+    /** Whether a block was in view when the code was last drawn. */
     private blocksInView = false;
     private readonly blockSubscriptions: (() => void)[];
     private topLine = 0;
@@ -270,21 +268,22 @@ export class PerformanceCode {
         }
         const layout = codeLayout(look, this.lines.length, width, height);
         const blocks = this.placeBlocks(look, layout);
-        const places = blocks
-            .map(({ heightPx, line }) => `${line}:${heightPx}`)
-            .join();
+        const rows = new CodeRows(blocks);
+        const { visibleColumns, visibleRows } = layout;
+        const hasBlockInView = () => {
+            const top = rows.rowOf(this.topLine);
+            return blocks.some(
+                (block, i) =>
+                    rows.blockTops[i] < top + visibleRows + 1 &&
+                    rows.blockTops[i] + block.rows > top - 1,
+            );
+        };
         this.blocksStale = false;
-        if (!this.dirty && !this.blocksInView && places === this.blockPlaces) {
+        // The view keeps to a line, so blocks out of view never move the code
+        // in it.
+        if (!this.dirty && !this.blocksInView && !hasBlockInView()) {
             return false;
         }
-        this.blockPlaces = places;
-        const rows = new CodeRows(
-            blocks.map(({ heightPx, line }) => ({
-                line,
-                rows: heightPx / look.lineHeightPx,
-            })),
-        );
-        const { visibleColumns, visibleRows } = layout;
         const frame = this.frame(rows, blocks, visibleRows, visibleColumns);
         const easeMs = scrollEaseMs(settings.scrollSpeed);
         const ease = easeMs === 0 ? 1 : 1 - Math.exp(-elapsedMs / easeMs);
@@ -301,11 +300,7 @@ export class PerformanceCode {
             this.leftColumn = frame.leftColumn;
         }
         this.topLine = rows.lineAt(topRow);
-        this.blocksInView = blocks.some(
-            ({ heightPx }, i) =>
-                rows.blockTops[i] < topRow + visibleRows + 1 &&
-                rows.blockTops[i] + heightPx / look.lineHeightPx > topRow - 1,
-        );
+        this.blocksInView = hasBlockInView();
         drawCode(
             context,
             { ...frame, leftColumn: this.leftColumn, topRow },
@@ -440,9 +435,10 @@ export class PerformanceCode {
     }
 
     /**
-     * What to draw, with the scroll the view should reach: the editor's,
-     * moved just enough to keep the cursor, or a revealed control call and
-     * its widget, in a view of `visibleRows` by `visibleColumns`.
+     * What to draw, with the scroll the view should reach: the editor's, moved
+     * just enough to keep the cursor, or a revealed control call and its
+     * widget, in sight with the blocks under it, in a view of `visibleRows` by
+     * `visibleColumns`.
      */
     private frame(
         rows: CodeRows,
@@ -514,8 +510,7 @@ export class PerformanceCode {
         }
         if (focus !== null) {
             const fullRows = Math.max(1, Math.floor(visibleRows));
-            const row = rows.rowOf(focus.line);
-            topRow = clamp(topRow, row + 1 - fullRows, row);
+            topRow = rows.topRowShowing(focus.line, topRow, fullRows);
             leftColumn = Math.min(
                 leftColumn,
                 Math.max(0, focus.start - CURSOR_MARGIN_COLUMNS),

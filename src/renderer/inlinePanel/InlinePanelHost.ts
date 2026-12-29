@@ -13,12 +13,12 @@ import {
     type WritablePanel,
 } from './codeWriter';
 import { endLineOf } from '../app/modelAnchors';
-import {
-    BlockListeners,
-    type BlockPicture,
-    type InlineBlock,
-    type InlineBlockSource,
+import type {
+    BlockPicture,
+    InlineBlock,
+    InlineBlockSource,
 } from '../performance/inlineBlocks';
+import { FrameFeed } from '../video/frameFeed';
 import { isInMultiplayerSession } from '../session/sessionBridge';
 import type { SetModuleParam } from '../electronAPI';
 import { LivePoller } from './livePoller';
@@ -55,7 +55,7 @@ interface HostedKind<P extends WritablePanel> {
 export abstract class InlinePanelHost<P extends WritablePanel>
     implements PanelContext<P>, InlineBlockSource
 {
-    private readonly blockListeners = new BlockListeners();
+    private readonly blockChanges = new FrameFeed<void>();
     /** Whether the performance view shows the panels. */
     private watched = false;
     protected readonly panels = new Map<string, P>();
@@ -100,10 +100,10 @@ export abstract class InlinePanelHost<P extends WritablePanel>
         this.renderZone(panel);
     }
 
-    readonly onBlocksChange = this.blockListeners.add;
+    readonly onBlocksChange = this.blockChanges.subscribe;
 
     protected blocksChanged(): void {
-        this.blockListeners.notify();
+        this.blockChanges.publish();
     }
 
     blocksIn(model: editor.ITextModel): InlineBlock[] {

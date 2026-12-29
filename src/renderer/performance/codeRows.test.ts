@@ -43,4 +43,25 @@ describe('CodeRows', () => {
             expect(rows.lineAt(rows.rowOf(line))).toBeCloseTo(line, 9);
         }
     });
+
+    it('gives back a whole line exactly', () => {
+        for (let blockPx = 40; blockPx < 200; blockPx += 7) {
+            const rows = new CodeRows([{ line: 2, rows: blockPx / 27 }]);
+            for (let line = 0; line < 30; line++) {
+                expect(rows.lineAt(rows.rowOf(line))).toBe(line);
+            }
+        }
+    });
+
+    it('scrolls just far enough to show a line and its blocks', () => {
+        const rows = new CodeRows([{ line: 9, rows: 4 }]);
+        expect(rows.topRowShowing(5, 0, 10)).toBe(0);
+        expect(rows.topRowShowing(9, 0, 10)).toBe(4);
+        expect(rows.topRowShowing(5, 8, 10)).toBe(5);
+    });
+
+    it('keeps the line in view over blocks taller than the view', () => {
+        const rows = new CodeRows([{ line: 9, rows: 20 }]);
+        expect(rows.topRowShowing(9, 0, 10)).toBe(9);
+    });
 });

@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+    useEffect,
+    useEffectEvent,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react';
 import type { QueuedTrigger } from '@modular/core';
 import type { editor } from 'monaco-editor';
 import type {
@@ -36,6 +42,7 @@ import {
 import {
     NO_PATCH_UI,
     type PatchUi,
+    type RunningPatchUi,
     buildPatchUi,
     disposePatchUi,
     releaseRunningPatchUi,
@@ -138,6 +145,8 @@ export function usePatchRunner({
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
     const shownRef = useRef(NO_PATCH_UI);
+    /** UIs replaced by one that React has yet to render. */
+    const replacedRef = useRef<RunningPatchUi[]>([]);
     /** The UI of a queued update the audio thread has yet to apply, and the
      *  running buffer to point back at if it is cancelled. */
     const pendingRef = useRef<{
@@ -275,6 +284,14 @@ export function usePatchRunner({
     });
     useEffect(() => movePendingToOpen(), [buffers]);
 
+    // The performance view reads a patch's anchors on every frame, so they last
+    // until the next patch's take their place.
+    useLayoutEffect(() => {
+        for (const ui of replacedRef.current.splice(0)) {
+            releaseRunningPatchUi(ui);
+        }
+    }, [patchUi]);
+
     /** Show `ui`, from a run started when the mixer's track click count
      *  was `clickMark`. */
     const show = (ui: PatchUi, clickMark: number) => {
@@ -291,7 +308,7 @@ export function usePatchRunner({
             updateId: ui.updateId,
             videoStrips: ui.videoStrips,
         });
-        releaseRunningPatchUi(shownRef.current);
+        replacedRef.current.push(shownRef.current);
         shownRef.current = ui;
         setShownBufferId(ui.bufferId);
         setPatchUi(ui);

@@ -1,9 +1,8 @@
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { tokens as designTokens } from '../design';
 import type { CodeRows } from './codeRows';
+import { drawBlocks, type PlacedBlock } from './drawBlocks';
 import { drawLineControls, type InlineControl } from './drawControls';
-import type { InlineBlock } from './inlineBlocks';
-import { paintWithin } from './paintText';
 import type { TokenColors, TokenStyle } from './tokenColors';
 
 /** A token from Monaco's tokenizer: where it starts in its line, and its type. */
@@ -56,12 +55,6 @@ export interface CodeFrame {
     blocks: readonly PlacedBlock[];
 }
 
-/** A block at the size the view shows it. */
-export interface PlacedBlock extends InlineBlock {
-    /** Whole canvas pixels, the space around the block included. */
-    heightPx: number;
-}
-
 /** How the code is drawn, in canvas pixels. */
 export interface CodeLook {
     font: string;
@@ -92,7 +85,15 @@ export interface CodeLayout {
     visibleRows: number;
     /** Columns of text that fit. */
     visibleColumns: number;
+    /** Pixels in one unit of a block's size: blocks are as large as the text,
+     *  or smaller where the view is too narrow for all they show. */
+    blockScale: number;
+    /** How wide blocks are laid out, in their own units. */
+    blockWidth: number;
 }
+
+/** The narrowest a block is laid out. Its labels and values fit from here up. */
+const MIN_BLOCK_WIDTH = 440;
 
 export function codeLayout(
     look: CodeLook,
@@ -106,12 +107,20 @@ export function codeLayout(
         ? (String(Math.max(1, lineCount)).length + 2) * look.charWidth
         : 0;
     const textX = pad + gutter;
+    const visibleColumns = Math.max(1, (width - textX - pad) / look.charWidth);
+    const blockWidthPx = visibleColumns * look.charWidth;
+    const blockScale = Math.min(
+        look.fontPx / Number.parseFloat(designTokens.text.base),
+        blockWidthPx / MIN_BLOCK_WIDTH,
+    );
     return {
+        blockScale,
+        blockWidth: blockWidthPx / blockScale,
         gutterX: pad,
         height,
         padY,
         textX,
-        visibleColumns: Math.max(1, (width - textX - pad) / look.charWidth),
+        visibleColumns,
         visibleRows: Math.max(1, (height - 2 * padY) / look.lineHeightPx),
         width,
     };
@@ -198,66 +207,6 @@ export function styledRuns(
 
 const fontOf = (look: CodeLook, style: Pick<TokenStyle, 'bold' | 'italic'>) =>
     `${style.italic && look.italicFace ? 'italic ' : ''}${style.bold ? 'bold ' : ''}${look.fontPx}px ${fontFamilyWithFallback(look.font)}`;
-
-/** Units left clear above and below a block. */
-const BLOCK_MARGIN = 3;
-
-/** The narrowest a block is laid out. Its labels and values fit from here up. */
-const MIN_BLOCK_WIDTH = 440;
-
-/** How wide the view shows blocks, in their own units, and how many pixels a
- *  unit takes. Blocks are as large as the text, or smaller where the view is
- *  too narrow for all they show. */
-export function blockSpace(
-    look: CodeLook,
-    layout: CodeLayout,
-): { scale: number; width: number } {
-    const widthPx = Math.max(1, layout.visibleColumns * look.charWidth);
-    const scale = Math.min(
-        look.fontPx / Number.parseFloat(designTokens.text.base),
-        widthPx / MIN_BLOCK_WIDTH,
-    );
-    return { scale, width: widthPx / scale };
-}
-
-export function placeBlock(
-    block: InlineBlock,
-    look: CodeLook,
-    layout: CodeLayout,
-): PlacedBlock {
-    const { scale, width } = blockSpace(look, layout);
-    const height = block.height(width) + 2 * BLOCK_MARGIN;
-    return { ...block, heightPx: Math.ceil(height * scale) };
-}
-
-/** Draws the blocks in view, which stay put when the text scrolls sideways. */
-function drawBlocks(
-    ctx: CanvasRenderingContext2D,
-    frame: CodeFrame,
-    look: CodeLook,
-    layout: CodeLayout,
-    yOf: (row: number) => number,
-): void {
-    const { scale, width } = blockSpace(look, layout);
-    frame.blocks.forEach((block, i) => {
-        const y = yOf(frame.rows.blockTops[i]);
-        if (y >= layout.height || y + block.heightPx <= 0) return;
-        ctx.save();
-        ctx.translate(layout.textX, y);
-        ctx.scale(scale, scale);
-        const height = block.heightPx / scale - 2 * BLOCK_MARGIN;
-        paintWithin(ctx, 0, BLOCK_MARGIN, width, height, () => {
-            if (!block.hasOwnGround) {
-                ctx.globalAlpha = look.backing;
-                ctx.fillStyle = designTokens.color.bg.primary;
-                ctx.fillRect(0, 0, width, height);
-                ctx.globalAlpha = 1;
-            }
-            block.paint(ctx, width, height);
-        });
-        ctx.restore();
-    });
-}
 
 /** Draws `frame` onto a cleared, transparent canvas. */
 export function drawCode(
