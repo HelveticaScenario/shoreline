@@ -4,6 +4,16 @@ import type {
 } from '../../shared/video/videoGraph';
 import { tokens } from '../design';
 
+/** Heights of the editor's panels in pixels; the monitors need more room than
+ *  a picture. */
+export const PREVIEW_ZONE_HEIGHT = {
+    image: 112,
+    vectorscope: 152,
+    waveform: 136,
+} as const;
+/** Pixels of a panel's height left clear, half above and half below. */
+export const PREVIEW_PADDING = 8;
+
 /** Height of the waveform monitor's brightness axis, in pixels. */
 export const WAVEFORM_HEIGHT = 128;
 /** Side of the square vectorscope, in pixels. */

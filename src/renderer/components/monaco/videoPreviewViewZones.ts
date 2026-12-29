@@ -1,9 +1,13 @@
 import type { editor } from 'monaco-editor';
-import type { ModelRanges } from '../../app/modelAnchors';
+import { endLineOf, type ModelRanges } from '../../app/modelAnchors';
 import { tokens } from '../../design';
 import type { VideoPreviewZone } from '../../types/editor';
 import { previewFrames } from '../../video/previewFrames';
-import { drawPreview } from '../../video/previewViews';
+import {
+    PREVIEW_PADDING,
+    PREVIEW_ZONE_HEIGHT,
+    drawPreview,
+} from '../../video/previewViews';
 
 interface VideoPreviewViewZoneParams {
     editor: editor.IStandaloneCodeEditor;
@@ -19,21 +23,6 @@ export interface VideoPreviewViewZoneHandle {
     repositionZones: () => void;
 }
 
-/** Panel heights in pixels; the monitors need more room than a picture. */
-const ZONE_HEIGHT = { image: 112, vectorscope: 152, waveform: 136 } as const;
-const PANEL_PADDING = 8;
-
-function resolveLine(
-    decorations: ModelRanges | null,
-    decorationIndex: number | null,
-): number | null {
-    if (decorations && decorationIndex !== null) {
-        const range = decorations.getRange(decorationIndex);
-        if (range && !range.isEmpty()) return range.endLineNumber;
-    }
-    return null;
-}
-
 /**
  * Shows each `$v.preview` as a panel under its call. Frames arrive from the
  * video renderer and are drawn into the panel with the matching index.
@@ -44,13 +33,13 @@ export function createVideoPreviewViewZones({
     decorations,
 }: VideoPreviewViewZoneParams): VideoPreviewViewZoneHandle {
     const panels = zones.map((zone) => {
-        const line = resolveLine(decorations, zone.decorationIndex);
+        const line = endLineOf(decorations, zone.decorationIndex);
         if (line === null) return null;
-        const height = ZONE_HEIGHT[zone.view];
+        const height = PREVIEW_ZONE_HEIGHT[zone.view];
 
         const canvas = document.createElement('canvas');
         canvas.className = 'video-preview-canvas';
-        canvas.style.height = `${height - PANEL_PADDING}px`;
+        canvas.style.height = `${height - PREVIEW_PADDING}px`;
         canvas.style.background = tokens.color.bg.canvas;
         canvas.style.border = `1px solid ${tokens.color.viz.previewBorder}`;
         canvas.style.boxSizing = 'border-box';
@@ -101,7 +90,7 @@ export function createVideoPreviewViewZones({
         panels.forEach((panel, i) => {
             const id = ids[i];
             if (panel === null || id === null) return;
-            const line = resolveLine(decorations, panel.decorationIndex);
+            const line = endLineOf(decorations, panel.decorationIndex);
             if (line === null) {
                 removed.push(id);
                 ids[i] = null;

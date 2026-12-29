@@ -118,11 +118,7 @@ function sumResponse(
     }
 }
 
-/**
- * Draw the whole graph. A signal-driven section is drawn at its live
- * values with a dashed node; until the first live values arrive it has no
- * response or node.
- */
+/** Draw the whole graph on a canvas of its own. */
 export function drawEq(
     canvas: HTMLCanvasElement,
     g: EqGeometry,
@@ -138,7 +134,20 @@ export function drawEq(
     ctx.clearRect(0, 0, g.width, g.height);
     ctx.fillStyle = tokens.color.bg.primary;
     ctx.fillRect(0, 0, g.width, g.height);
+    paintEq(ctx, g, scratch, state);
+}
 
+/**
+ * Paint the graph over whatever its area holds. A signal-driven section is
+ * drawn at its live values with a dashed node; until the first live values
+ * arrive it has no response or node.
+ */
+export function paintEq(
+    ctx: CanvasRenderingContext2D,
+    g: EqGeometry,
+    scratch: EqScratch,
+    state: EqDrawState,
+): void {
     drawGrid(ctx, g);
 
     ctx.save();

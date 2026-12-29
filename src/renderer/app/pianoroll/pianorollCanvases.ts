@@ -9,7 +9,7 @@ import { drawPianoroll } from './drawPianoroll';
 import { chromeOf } from './pianorollChrome';
 import { type RollFrame, patternFrame, signalFrame } from './pianorollFrame';
 
-interface LastPianoroll {
+export interface LastPianoroll {
     frame: RollFrame;
     color: PianorollColor;
     beatsPerBar: number;
@@ -23,6 +23,18 @@ export class PianorollCanvases {
     private pianorolls = new Map<string, PianorollDef>();
     /** Each roll's last frame, so a roll redraws on resize or tab switch while stopped. */
     private readonly lastPianorolls = new Map<string, LastPianoroll>();
+
+    /** Whether the performance view shows the rolls, mounted or not. */
+    watched = false;
+
+    private isShown(key: string): boolean {
+        return this.watched || this.canvases.has(key);
+    }
+
+    /** The last frame of roll `key`, if it has been drawn. */
+    lastFrame(key: string): LastPianoroll | undefined {
+        return this.lastPianorolls.get(key);
+    }
 
     /** Take the running patch's piano rolls, dropping last frames of rolls that changed. */
     setViews(views: ScopeView[]): void {
@@ -73,13 +85,10 @@ export class PianorollCanvases {
         }
     }
 
-    /** Whether any mounted pianoroll canvas needs live module state polling. */
-    hasMountedRecorded(): boolean {
+    /** Whether any roll on screen needs live module state polling. */
+    hasShownRecorded(): boolean {
         for (const [key, def] of this.pianorolls) {
-            if (
-                (def.kind === 'signal' || def.trace) &&
-                this.canvases.has(key)
-            ) {
+            if ((def.kind === 'signal' || def.trace) && this.isShown(key)) {
                 return true;
             }
         }
@@ -109,8 +118,7 @@ export class PianorollCanvases {
             return;
         }
         for (const [key, def] of this.pianorolls) {
-            const canvas = this.canvases.get(key);
-            if (!canvas) {
+            if (!this.isShown(key)) {
                 continue;
             }
             // An untraced pattern roll's module is its `$cycle`, which
@@ -132,17 +140,12 @@ export class PianorollCanvases {
                 }
                 frame = signalFrame(def, live);
             }
-            const beatsPerBar = transport.timeSigNumerator;
             this.lastPianorolls.set(key, {
-                beatsPerBar,
+                beatsPerBar: transport.timeSigNumerator,
                 color: def.color,
                 frame,
             });
-            chromeOf(canvas)?.update(frame);
-            drawPianoroll(canvas, frame, {
-                beatsPerBar,
-                color: def.color,
-            });
+            this.drawLast(key);
         }
     }
 

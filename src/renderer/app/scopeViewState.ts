@@ -145,6 +145,28 @@ export function createViewState(
     };
 }
 
+/** The mode to show: the one the engine reports, or the one just picked while
+ *  the engine has yet to take it. */
+export function shownActiveMode(
+    state: ScopeViewState | undefined,
+    reported: ScopeActiveMode,
+): ScopeActiveMode {
+    return state && state.pendingControlOps > 0
+        ? optimisticActiveMode(state.triggerMode)
+        : reported;
+}
+
+/** The trigger level to show: the one the engine reports, if any, or the one
+ *  being dragged. */
+export function shownTriggerLevel(
+    state: ScopeViewState | undefined,
+    reported: number | null,
+): number | null {
+    return reported === null
+        ? null
+        : (state?.triggerThresholdOverride ?? reported);
+}
+
 export function currentTriggerThreshold(state: ScopeViewState): number {
     return state.triggerThresholdOverride ?? state.triggerThreshold;
 }

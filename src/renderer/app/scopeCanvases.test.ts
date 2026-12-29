@@ -129,7 +129,7 @@ describe('ScopeCanvases', () => {
         vi.unstubAllGlobals();
     });
 
-    test('hasMountedRecordedPianoroll tracks only mounted signal or traced rolls', () => {
+    test('hasShownRecordedPianoroll tracks only signal or traced rolls on screen', () => {
         const canvases = new ScopeCanvases();
         const sigView = signalRoll('pianoroll:0:_pianoroll-1');
         const patView = patternRoll('pianoroll:0:$cycle-1');
@@ -140,19 +140,34 @@ describe('ScopeCanvases', () => {
             canvas: patChrome.canvas,
             kind: 'pianoroll',
         });
-        expect(canvases.hasMountedRecordedPianoroll()).toBe(false);
+        expect(canvases.hasShownRecordedPianoroll()).toBe(false);
 
         canvases.setViews([sigView]);
-        expect(canvases.hasMountedRecordedPianoroll()).toBe(false);
+        expect(canvases.hasShownRecordedPianoroll()).toBe(false);
         const sigChrome = createPianorollChrome(1);
         canvases.register(sigView.key, {
             canvas: sigChrome.canvas,
             kind: 'pianoroll',
         });
-        expect(canvases.hasMountedRecordedPianoroll()).toBe(true);
+        expect(canvases.hasShownRecordedPianoroll()).toBe(true);
 
         canvases.unregister(sigView.key);
-        expect(canvases.hasMountedRecordedPianoroll()).toBe(false);
+        expect(canvases.hasShownRecordedPianoroll()).toBe(false);
+
+        canvases.setWatched(true);
+        expect(canvases.hasShownRecordedPianoroll()).toBe(true);
+    });
+
+    test('a watched roll has frames without a canvas', () => {
+        const canvases = new ScopeCanvases();
+        const view = patternRoll('pianoroll:0:$cycle-1');
+        canvases.setViews([view]);
+        canvases.drawPianorolls(TRANSPORT, null);
+        expect(canvases.lastRoll(view.key)).toBeUndefined();
+
+        canvases.setWatched(true);
+        canvases.drawPianorolls(TRANSPORT, null);
+        expect(canvases.lastRoll(view.key)?.frame.notes).not.toHaveLength(0);
     });
 
     test('remounting a roll while stopped redraws its saved frame', async () => {

@@ -1,13 +1,18 @@
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 import type { ScopeView } from '../types/editor';
-import { PianorollCanvases } from './pianoroll/pianorollCanvases';
+import { BlockListeners } from '../performance/inlineBlocks';
+import {
+    type LastPianoroll,
+    PianorollCanvases,
+} from './pianoroll/pianorollCanvases';
 import type { ScopeChrome } from './scopeChrome';
 import { ScopeControls } from './scopeControls';
 import { drawScopeFrames } from './scopeFrameRenderer';
 import type { ScopeFrames } from './scopeFrames';
 import type { ScopeGroupBar } from './scopeGroupBar';
 import { ScopeViewRegistry } from './scopeViewRegistry';
-import type { ScopeZoneHeight } from './scopeViewState';
+import { type PaneReading, readPane } from './scopeReading';
+import type { ScopeViewState, ScopeZoneHeight } from './scopeViewState';
 
 export {
     type ScopeFrames,
@@ -36,6 +41,7 @@ export type ScopeCanvasRegistration =
  * engine.
  */
 export class ScopeCanvases {
+    private readonly listeners = new BlockListeners();
     private readonly views = new ScopeViewRegistry();
     private readonly pianorolls = new PianorollCanvases();
     private readonly controls = new ScopeControls(this.views, {
@@ -54,11 +60,35 @@ export class ScopeCanvases {
     setViews(views: ScopeView[]): void {
         this.views.setViews(views);
         this.pianorolls.setViews(views);
+        this.listeners.notify();
     }
 
-    /** Whether any mounted pianoroll canvas needs live module state polling. */
-    hasMountedRecordedPianoroll(): boolean {
-        return this.pianorolls.hasMountedRecorded();
+    /** Whether any piano roll on screen needs live module state polling. */
+    hasShownRecordedPianoroll(): boolean {
+        return this.pianorolls.hasShownRecorded();
+    }
+
+    /** Whether the performance view shows the views, mounted or not. */
+    setWatched(watched: boolean): void {
+        this.pianorolls.watched = watched;
+    }
+
+    /** Calls `listener` when a view comes, goes or has something new to draw. */
+    readonly onChange = this.listeners.add;
+
+    /** The live state of oscilloscope view `key`, once it has been mounted. */
+    stateOf(key: string): ScopeViewState | undefined {
+        return this.views.getState(key);
+    }
+
+    /** What the last poll holds for the lanes `laneKeys` name. */
+    read(laneKeys: readonly string[]): PaneReading | null {
+        return this.lastFrames && readPane(laneKeys, this.lastFrames);
+    }
+
+    /** The last frame of piano roll `key`. */
+    lastRoll(key: string): LastPianoroll | undefined {
+        return this.pianorolls.lastFrame(key);
     }
 
     /**
@@ -71,6 +101,7 @@ export class ScopeCanvases {
         moduleStates: Record<string, unknown> | null,
     ): void {
         this.pianorolls.draw(transport, moduleStates);
+        this.listeners.notify();
     }
 
     /**
@@ -138,5 +169,6 @@ export class ScopeCanvases {
     draw(frames: ScopeFrames): void {
         this.lastFrames = frames;
         drawScopeFrames(this.views, frames);
+        this.listeners.notify();
     }
 }

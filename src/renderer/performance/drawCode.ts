@@ -1,6 +1,9 @@
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { tokens as designTokens } from '../design';
+import type { CodeRows } from './codeRows';
 import { drawLineControls, type InlineControl } from './drawControls';
+import type { InlineBlock } from './inlineBlocks';
+import { paintWithin } from './paintText';
 import type { TokenColors, TokenStyle } from './tokenColors';
 
 /** A token from Monaco's tokenizer: where it starts in its line, and its type. */
@@ -36,8 +39,10 @@ export interface CodeFrame {
     /** Tokens per line, or null before the code has been tokenized. */
     tokens: readonly (readonly CodeToken[])[] | null;
     tabSize: number;
-    /** The line at the top of the view, fractional while it scrolls. */
-    topLine: number;
+    /** Where the lines and the blocks between them sit. */
+    rows: CodeRows;
+    /** The row at the top of the view, fractional while it scrolls. */
+    topRow: number;
     /** The column at the left of the text, in columns with tabs expanded. */
     leftColumn: number;
     selections: readonly CodeSelection[];
@@ -47,6 +52,14 @@ export interface CodeFrame {
     brackets: readonly ColoredRange[];
     /** Widgets of the control calls, in the order of the calls. */
     controls: readonly InlineControl[];
+    /** Blocks under lines of the code, in the order `rows` has them. */
+    blocks: readonly PlacedBlock[];
+}
+
+/** A block at the size the view shows it. */
+export interface PlacedBlock extends InlineBlock {
+    /** Whole canvas pixels, the space around the block included. */
+    heightPx: number;
 }
 
 /** How the code is drawn, in canvas pixels. */
@@ -75,8 +88,8 @@ export interface CodeLayout {
     textX: number;
     /** Top edge of the first line when scrolled to the top. */
     padY: number;
-    /** Lines that fit, counting a partly shown one. */
-    visibleLines: number;
+    /** Rows of code that fit, counting a partly shown one. */
+    visibleRows: number;
     /** Columns of text that fit. */
     visibleColumns: number;
 }
@@ -99,7 +112,7 @@ export function codeLayout(
         padY,
         textX,
         visibleColumns: Math.max(1, (width - textX - pad) / look.charWidth),
-        visibleLines: Math.max(1, (height - 2 * padY) / look.lineHeightPx),
+        visibleRows: Math.max(1, (height - 2 * padY) / look.lineHeightPx),
         width,
     };
 }
@@ -186,6 +199,66 @@ export function styledRuns(
 const fontOf = (look: CodeLook, style: Pick<TokenStyle, 'bold' | 'italic'>) =>
     `${style.italic && look.italicFace ? 'italic ' : ''}${style.bold ? 'bold ' : ''}${look.fontPx}px ${fontFamilyWithFallback(look.font)}`;
 
+/** Units left clear above and below a block. */
+const BLOCK_MARGIN = 3;
+
+/** The narrowest a block is laid out. Its labels and values fit from here up. */
+const MIN_BLOCK_WIDTH = 440;
+
+/** How wide the view shows blocks, in their own units, and how many pixels a
+ *  unit takes. Blocks are as large as the text, or smaller where the view is
+ *  too narrow for all they show. */
+export function blockSpace(
+    look: CodeLook,
+    layout: CodeLayout,
+): { scale: number; width: number } {
+    const widthPx = Math.max(1, layout.visibleColumns * look.charWidth);
+    const scale = Math.min(
+        look.fontPx / Number.parseFloat(designTokens.text.base),
+        widthPx / MIN_BLOCK_WIDTH,
+    );
+    return { scale, width: widthPx / scale };
+}
+
+export function placeBlock(
+    block: InlineBlock,
+    look: CodeLook,
+    layout: CodeLayout,
+): PlacedBlock {
+    const { scale, width } = blockSpace(look, layout);
+    const height = block.height(width) + 2 * BLOCK_MARGIN;
+    return { ...block, heightPx: Math.ceil(height * scale) };
+}
+
+/** Draws the blocks in view, which stay put when the text scrolls sideways. */
+function drawBlocks(
+    ctx: CanvasRenderingContext2D,
+    frame: CodeFrame,
+    look: CodeLook,
+    layout: CodeLayout,
+    yOf: (row: number) => number,
+): void {
+    const { scale, width } = blockSpace(look, layout);
+    frame.blocks.forEach((block, i) => {
+        const y = yOf(frame.rows.blockTops[i]);
+        if (y >= layout.height || y + block.heightPx <= 0) return;
+        ctx.save();
+        ctx.translate(layout.textX, y);
+        ctx.scale(scale, scale);
+        const height = block.heightPx / scale - 2 * BLOCK_MARGIN;
+        paintWithin(ctx, 0, BLOCK_MARGIN, width, height, () => {
+            if (!block.hasOwnGround) {
+                ctx.globalAlpha = look.backing;
+                ctx.fillStyle = designTokens.color.bg.primary;
+                ctx.fillRect(0, 0, width, height);
+                ctx.globalAlpha = 1;
+            }
+            block.paint(ctx, width, height);
+        });
+        ctx.restore();
+    });
+}
+
 /** Draws `frame` onto a cleared, transparent canvas. */
 export function drawCode(
     ctx: CanvasRenderingContext2D,
@@ -198,13 +271,16 @@ export function drawCode(
     ctx.clearRect(0, 0, layout.width, layout.height);
     ctx.textBaseline = 'middle';
 
-    const first = Math.max(0, Math.floor(frame.topLine));
+    const { rows, topRow } = frame;
+    const first = Math.max(0, Math.floor(rows.lineAt(topRow)));
     const last = Math.min(
         frame.lines.length - 1,
-        Math.ceil(frame.topLine + layout.visibleLines),
+        Math.ceil(rows.lineAt(topRow + layout.visibleRows)),
     );
-    const yOf = (line: number) =>
-        layout.padY + (line - frame.topLine) * lineHeightPx;
+    // On whole pixels, so the backings of neighbouring lines meet cleanly.
+    const yOfRow = (row: number) =>
+        Math.round(layout.padY + (row - topRow) * lineHeightPx);
+    const yOf = (line: number) => yOfRow(rows.rowOf(line));
     const xOf = (column: number) =>
         layout.textX + (column - frame.leftColumn) * charWidth;
     const cursorLines = new Set(frame.selections.map((s) => s.active.line));
@@ -335,6 +411,8 @@ export function drawCode(
         }
         ctx.restore();
     }
+
+    drawBlocks(ctx, frame, look, layout, yOfRow);
 
     ctx.fillStyle = editor.cursor;
     const caret = Math.max(2, Math.round(look.fontPx * 0.08));

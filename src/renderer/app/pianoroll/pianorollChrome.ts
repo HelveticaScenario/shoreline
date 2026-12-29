@@ -5,8 +5,8 @@ import { noteName, type RollFrame } from './pianorollFrame';
 /** A roll zone's height in CSS px. */
 export const PIANOROLL_HEIGHT = 200;
 
-const RULER_HEIGHT = 18;
-const CHORD_STRIP_HEIGHT = 22;
+export const RULER_HEIGHT = 18;
+export const CHORD_STRIP_HEIGHT = 22;
 /** The zone's top and bottom border. */
 const BORDERS = 2;
 
@@ -14,16 +14,16 @@ const BORDERS = 2;
 const BAR_LABEL_WIDTH = 28;
 
 /** Room the ruler keeps clear for `now` at its right end, in CSS px. */
-const NOW_LABEL_WIDTH = 36;
+export const NOW_LABEL_WIDTH = 36;
 
 /** A key name's height, in CSS px. */
 const KEY_LABEL_HEIGHT = 13;
 
 /** A strip cell's left padding, in CSS px. */
-const CELL_PADDING = 4;
+export const CELL_PADDING = 4;
 
 /** A label's padding and border inside its cell, in CSS px. */
-const LABEL_INSET = CELL_PADDING + 1;
+export const LABEL_INSET = CELL_PADDING + 1;
 
 function div(className: string, parent: HTMLElement): HTMLDivElement {
     const el = document.createElement('div');
@@ -113,12 +113,13 @@ function slideLabels(laid: LaidCell[]): void {
     }
     laid.forEach(({ cell, left, width, hideCut }, i) => {
         const label = labels[i];
-        const slide = width - LABEL_INSET - Number(label.dataset.width ?? 0);
-        cell.toggleAttribute('data-cut', hideCut && slide < 0);
-        label.style.transform =
-            slide > 0
-                ? `translateX(${Math.min(Math.max(0, -left), slide)}px)`
-                : '';
+        const labelWidth = Number(label.dataset.width ?? 0);
+        cell.toggleAttribute(
+            'data-cut',
+            hideCut && labelWidth > width - LABEL_INSET,
+        );
+        const slide = labelSlide(left, width, labelWidth);
+        label.style.transform = slide > 0 ? `translateX(${slide}px)` : '';
     });
 }
 
@@ -184,6 +185,53 @@ export function rulerBars(
         bar = nextBar;
     }
     return bars;
+}
+
+/** How far a label `labelWidth` wide slides along a cell from `left` to
+ *  `left + width`: it rides the strip's left edge until the cell's end. */
+export function labelSlide(
+    left: number,
+    width: number,
+    labelWidth: number,
+): number {
+    return Math.max(
+        0,
+        Math.min(Math.max(0, -left), width - LABEL_INSET - labelWidth),
+    );
+}
+
+/** The voices, keys and bars a roll of `lanes` voices shows. */
+export function rollFacts(frame: RollFrame, lanes: number): string[] {
+    const length = Number(frame.length.toFixed(3));
+    const bars = `${length} ${length === 1 ? 'bar' : 'bars'}`;
+    return [
+        `${lanes} ${lanes === 1 ? 'voice' : 'voices'}`,
+        `${noteName(frame.low)}–${noteName(frame.high)}`,
+        frame.playhead === null ? `${bars} back` : bars,
+    ];
+}
+
+/**
+ * The names of the Cs beside a grid `gridHeight` tall. Each sits on top of
+ * its line, centred on its row when the row is tall enough to hold it, and
+ * only every few octaves when octaves are too short to hold one each.
+ */
+export function keyLabels(
+    low: number,
+    high: number,
+    gridHeight: number,
+): { name: string; top: number; height: number }[] {
+    const rowHeight = gridHeight / (high - low + 1);
+    const octaves = Math.ceil(KEY_LABEL_HEIGHT / (rowHeight * 12));
+    const height = Math.max(rowHeight, KEY_LABEL_HEIGHT);
+    const labels: ReturnType<typeof keyLabels> = [];
+    for (let c = Math.ceil(low / 12) * 12; c <= high; c += 12) {
+        const top = gridHeight - (c - low) * rowHeight - height;
+        if (mod(c / 12, octaves) === 0 && top >= 0) {
+            labels.push({ height, name: noteName(c), top });
+        }
+    }
+    return labels;
 }
 
 /**
@@ -276,16 +324,7 @@ export class PianorollChrome {
                 ? frame.current.notes.join(' ')
                 : '',
         );
-        const shownLength = Number(frame.length.toFixed(3));
-        const bars = `${shownLength} ${shownLength === 1 ? 'bar' : 'bars'}`;
-        setText(
-            this.facts,
-            [
-                `${this.lanes} ${this.lanes === 1 ? 'voice' : 'voices'}`,
-                `${noteName(frame.low)}–${noteName(frame.high)}`,
-                frame.playhead === null ? `${bars} back` : bars,
-            ].join('\n'),
-        );
+        setText(this.facts, rollFacts(frame, this.lanes).join('\n'));
     }
 
     private updateKeys(low: number, high: number): void {
@@ -304,20 +343,14 @@ export class PianorollChrome {
                 key.dataset.c = '';
             }
         }
-        // Each C's name sits on top of its line, centred on its row when the
-        // row is tall enough to hold it, and only every few octaves when
-        // octaves are too short to hold one each.
-        const rowHeight = this.gridHeight / (high - low + 1);
-        const octaves = Math.ceil(KEY_LABEL_HEIGHT / (rowHeight * 12));
-        const height = Math.max(rowHeight, KEY_LABEL_HEIGHT);
-        for (let c = Math.ceil(low / 12) * 12; c <= high; c += 12) {
-            const bottom = this.gridHeight - (c - low) * rowHeight;
-            if (mod(c / 12, octaves) !== 0 || bottom - height < 0) {
-                continue;
-            }
+        for (const { height, name, top } of keyLabels(
+            low,
+            high,
+            this.gridHeight,
+        )) {
             const label = div('pianoroll-key-label', this.keys);
-            label.textContent = noteName(c);
-            label.style.top = `${bottom - height}px`;
+            label.textContent = name;
+            label.style.top = `${top}px`;
             label.style.height = `${height}px`;
         }
     }

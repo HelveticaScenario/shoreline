@@ -1,12 +1,12 @@
-import type { ScopeActiveMode } from '@modular/core';
 import { type ReactNode, useSyncExternalStore } from 'react';
 import type { ScopeTriggerSource } from '../../shared/dsl/scopeConstants';
 import { Button, Select } from '../components/ui';
 import type { ScopeControlHandlers } from './scopeChromeDom';
-import type {
-    ScopeControlSnapshot,
-    ScopeControlState,
-    ScopeTriggerRole,
+import {
+    modeLabel,
+    modeVariant,
+    type ScopeControlSnapshot,
+    type ScopeControlState,
 } from './scopeControlState';
 import {
     parseRangeValue,
@@ -136,36 +136,6 @@ function RearmButton({ snapshot, getHandlers }: PartProps) {
             ↻
         </Button>
     );
-}
-
-const TRIGGERED_LABEL: Record<ScopeTriggerRole, string> = {
-    follower: 'SYNC',
-    self: 'TRIG',
-    source: 'SRC',
-};
-
-function modeLabel(mode: ScopeActiveMode, role: ScopeTriggerRole): string {
-    switch (mode) {
-        case 'single':
-            return 'HELD';
-        case 'arm':
-        case 'wait':
-            return 'WAIT';
-        case 'trig':
-            return TRIGGERED_LABEL[role];
-        default:
-            return 'ROLL';
-    }
-}
-
-function modeVariant(mode: ScopeActiveMode, role: ScopeTriggerRole) {
-    if (mode === 'roll' || (mode === 'trig' && role === 'follower')) {
-        return 'secondary';
-    }
-    const waiting = mode === 'arm' || mode === 'wait';
-    return waiting || (mode === 'trig' && role === 'source')
-        ? 'warning'
-        : 'primary-soft';
 }
 
 function ModeButton({ snapshot, getHandlers }: PartProps) {

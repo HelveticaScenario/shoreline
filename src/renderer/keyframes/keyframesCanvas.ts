@@ -279,6 +279,16 @@ export function drawKeyframes(
     const dpr = canvas.width / Math.max(1, g.width);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.width, g.height);
+    paintKeyframes(ctx, g, state);
+}
+
+/** Paint the graph over whatever its area holds. A handle clears the area
+ *  inside it. */
+export function paintKeyframes(
+    ctx: CanvasRenderingContext2D,
+    g: KeyframesGeometry,
+    state: KeyframesDrawState,
+): void {
     drawGrid(ctx, g, state.grid);
 
     ctx.lineWidth = 1.5;

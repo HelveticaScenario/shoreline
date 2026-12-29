@@ -44,7 +44,9 @@ const fakes = vi.hoisted(() => {
             setCode(code: FakeCode | null) {
                 shared.output.code = code;
             },
+            isOpen: true,
             setCodeOpacity() {},
+            subscribe: () => () => {},
         },
     };
     return shared;
@@ -68,10 +70,22 @@ const SETTINGS = {
 } as PerformanceViewSettings;
 
 const CONTROLS: never[] = [];
+const source = {
+    blocksIn: () => [],
+    onBlocksChange: () => () => {},
+    setWatched: vi.fn(),
+};
+const SOURCES = [source];
 const hook = { reveal: (_offset: number): void => {} };
 
 function Probe({ bufferPath }: { bufferPath: string | null }) {
-    const reveal = usePerformanceCode(EDITOR, bufferPath, SETTINGS, CONTROLS);
+    const reveal = usePerformanceCode(
+        EDITOR,
+        bufferPath,
+        SETTINGS,
+        CONTROLS,
+        SOURCES,
+    );
     useEffect(() => {
         hook.reveal = reveal;
     });
@@ -104,6 +118,8 @@ test('the instance in use under StrictMode is live and holds the arguments', () 
     render('b.mjs');
     expect(fakes.output.code).toBe(code);
     expect(code!.bufferPath).toBe('b.mjs');
+
+    expect(source.setWatched).toHaveBeenLastCalledWith(true);
 
     hook.reveal(7);
     expect(code!.revealed).toEqual([7]);

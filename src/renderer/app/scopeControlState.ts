@@ -5,6 +5,39 @@ import { isPresetRange, isPresetTimebase, statsToTimebase } from './scopeScale';
 /** Which pane a split scope's shared trigger comes from, seen from one pane. */
 export type ScopeTriggerRole = 'self' | 'source' | 'follower';
 
+const TRIGGERED_LABEL: Record<ScopeTriggerRole, string> = {
+    follower: 'SYNC',
+    self: 'TRIG',
+    source: 'SRC',
+};
+
+export function modeLabel(
+    mode: ScopeActiveMode,
+    role: ScopeTriggerRole,
+): string {
+    switch (mode) {
+        case 'single':
+            return 'HELD';
+        case 'arm':
+        case 'wait':
+            return 'WAIT';
+        case 'trig':
+            return TRIGGERED_LABEL[role];
+        default:
+            return 'ROLL';
+    }
+}
+
+export function modeVariant(mode: ScopeActiveMode, role: ScopeTriggerRole) {
+    if (mode === 'roll' || (mode === 'trig' && role === 'follower')) {
+        return 'secondary';
+    }
+    const waiting = mode === 'arm' || mode === 'wait';
+    return waiting || (mode === 'trig' && role === 'source')
+        ? 'warning'
+        : 'primary-soft';
+}
+
 export interface ScopeControlSnapshot {
     timebase: ScopeTimebase;
     range: [number, number];

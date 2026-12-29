@@ -66,7 +66,10 @@ class TestHost extends InlinePanelHost<Panel> {
     protected wantsLive(): boolean {
         return false;
     }
-    render(): void {}
+    protected renderZone(): void {}
+    protected picture() {
+        return { height: () => 0, paint: () => {} };
+    }
     protected newPanel(def: Panel['def']): Panel {
         return {
             ...blankPanel(),

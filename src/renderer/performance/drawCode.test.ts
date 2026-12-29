@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { expandTabs, spansOnLine, styledRuns } from './drawCode';
+import {
+    blockSpace,
+    type CodeLayout,
+    type CodeLook,
+    expandTabs,
+    spansOnLine,
+    styledRuns,
+} from './drawCode';
 
 describe('expandTabs', () => {
     it('expands each tab to the next tab stop and maps characters to columns', () => {
@@ -72,5 +79,23 @@ describe('styledRuns', () => {
             { bracket: '#ffd700', from: 7, to: 8, token: 2 },
             { bracket: null, from: 8, to: 10, token: 2 },
         ]);
+    });
+});
+
+const space = (fontPx: number, visibleColumns: number) =>
+    blockSpace(
+        { charWidth: 10, fontPx } as CodeLook,
+        { visibleColumns } as CodeLayout,
+    );
+
+describe('blockSpace', () => {
+    it('draws blocks as large as the text where they fit', () => {
+        expect(space(28, 100)).toEqual({ scale: 2, width: 500 });
+    });
+
+    it('shrinks blocks to fit a narrow view', () => {
+        const { scale, width } = space(28, 44);
+        expect(scale).toBe(1);
+        expect(width).toBe(440);
     });
 });

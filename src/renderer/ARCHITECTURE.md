@@ -93,7 +93,9 @@ What a patch shows inside its code has two parts:
   you type around it.
 - **View zones.** These gaps between lines hold scopes, piano rolls, video
   previews and panels (`components/monaco/scopeViewZones.ts`,
-  `inlinePanel/zoneHost.ts`), and follow their anchors.
+  `inlinePanel/zoneHost.ts`), and follow their anchors. The Performance Window
+  draws its own pictures of them all
+  ([video](video/ARCHITECTURE.md#the-performance-window)).
 
 Playing pattern steps are decorations too
 (`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
