@@ -76,11 +76,8 @@ export function registerBufferHooks(
                 runInGesture(uri, isContinuation, write);
             }
         },
-        runHistory: (uri, command) => {
-            const bufferId = uriToBufferId(uri, idByUri());
-            if (bufferId) {
-                binding[command](bufferId);
-            }
+        runHistory: (bufferId, command) => {
+            binding[command](bufferId);
         },
         stopUndoCapturing: (uri) => {
             const bufferId = uriToBufferId(uri, idByUri());

@@ -319,9 +319,8 @@ export class MixerSourceEdits {
      * Does nothing once the tracks' buffer is closed.
      */
     runHistoryUnseen(command: HistoryCommand): void {
-        const model = this.tracksModel();
-        if (model) {
-            runBufferHistory(model.uri, command);
+        if (this.tracksBufferPath) {
+            runBufferHistory(this.tracksBufferPath, command);
         }
     }
 

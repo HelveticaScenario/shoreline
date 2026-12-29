@@ -84,7 +84,7 @@ export function mixerOn(source: string, outputs: VuMeterDef[]) {
     } as unknown as editor.IStandaloneCodeEditor);
     mixer.edits.setCodeStyle(CODE_STYLE);
     mixer.edits.setVisibleBuffer(SOURCE_ID);
-    mixer.commit(outputs, anchors, SOURCE_ID);
+    mixer.commit(outputs, anchors, SOURCE_ID, null, model.uri.toString());
     return {
         ...document,
         calls: setModuleParam.mock.calls,

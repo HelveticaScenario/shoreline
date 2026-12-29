@@ -36,7 +36,7 @@ interface BufferGestureHook {
     ): void;
     land(uri: BufferUri): void;
     formatInGesture(uri: BufferUri, fn: () => void): void;
-    runHistory(uri: BufferUri, command: 'undo' | 'redo'): void;
+    runHistory(bufferId: string, command: 'undo' | 'redo'): void;
     stopUndoCapturing(uri: BufferUri): void;
 }
 
@@ -77,12 +77,15 @@ export function formatInBufferGesture(uri: BufferUri, fn: () => void): void {
     }
 }
 
-/** Undo or redo the local user's last edit in the buffer, shown or not. */
+/**
+ * Undo or redo the local user's last edit in the buffer, shown or not. Does
+ * nothing for a closed buffer.
+ */
 export function runBufferHistory(
-    uri: BufferUri,
+    bufferId: string,
     command: 'undo' | 'redo',
 ): void {
-    bufferGestureHook?.runHistory(uri, command);
+    bufferGestureHook?.runHistory(bufferId, command);
 }
 
 export function stopBufferUndoCapturing(uri: BufferUri): void {

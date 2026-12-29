@@ -251,6 +251,8 @@ export function useControlGesture({
             return;
         }
         e.preventDefault();
+        // The release of a held key would commit its value over the reset.
+        endBy('key');
         if (isJumpGesture(e)) {
             revert();
         } else {

@@ -326,6 +326,21 @@ test('right-click resets, and with Ctrl or Cmd reverts the code', () => {
     expect(target.revert).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+    ['a reset', {}, target.reset],
+    ['a revert', { metaKey: true }, target.revert],
+] as const)('a held key is committed before %s', (_, init, action) => {
+    const slider = show();
+    key(slider, 'keydown', 'ArrowUp');
+    pointer(slider, 'contextmenu', 0, init);
+    key(slider, 'keyup', 'ArrowUp');
+    expect(target.commit.mock.calls).toEqual([[0.1, false]]);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action.mock.invocationCallOrder[0]).toBeGreaterThan(
+        target.commit.mock.invocationCallOrder[0],
+    );
+});
+
 test('tells a screen reader its name, value and scale', () => {
     const slider = show({ value: 9, valueText: '+9' });
     expect(slider.getAttribute('aria-label')).toBe('bass: Pan');
