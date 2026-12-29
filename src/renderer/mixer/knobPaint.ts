@@ -1,3 +1,5 @@
+import type { PointerPress } from './useControlGesture';
+
 /** The knob's sweep: 135° either side of straight up. */
 const SWEEP_DEGREES = 135;
 /** The knob's centre and radius in its SVG's units. */
@@ -12,6 +14,17 @@ export interface KnobRange {
      *  bottom of a send dial. */
     origin: number;
 }
+
+/** Vertical drag pixels across a knob's whole range. */
+const DRAG_PIXELS = 100;
+
+/** The value a vertical drag of a knob has reached, before rounding. */
+export const knobDragValue = (
+    { clientY }: { clientY: number },
+    press: PointerPress,
+    { min, max }: Pick<KnobRange, 'min' | 'max'>,
+): number =>
+    press.value + ((press.clientY - clientY) * (max - min)) / DRAG_PIXELS;
 
 /** A point on the knob's arc at `degrees` clockwise from straight up. */
 function arcPoint(degrees: number): string {

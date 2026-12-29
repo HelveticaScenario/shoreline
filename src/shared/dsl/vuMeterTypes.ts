@@ -82,8 +82,8 @@ export interface VuMeterDef {
     /** Whether this track is a bus's, which the mixer shows beside the main. */
     isBus?: boolean;
     /**
-     * Whether the track's label labels a `.track(...)` made elsewhere (in a
-     * helper or a const), whose options the mixer cannot rewrite.
+     * Whether the label's value is a `.track(...)` that the label's own code
+     * does not show, so the mixer cannot rewrite its options.
      */
     fromTrack?: boolean;
     /**
@@ -94,11 +94,11 @@ export interface VuMeterDef {
 }
 
 /**
- * Code-side control values that diverge from the running audio after a
+ * Code-side control values that diverge from the running patch after a
  * Ctrl/Cmd (code-only) panel gesture. Renderer-only: a missing property
- * means code and audio agree for that control. Cleared per control when a
+ * means code and patch agree for that control. Cleared per control when a
  * plain gesture writes both sides, and wholesale when a patch update
- * applies (the compiled source re-syncs audio to code).
+ * applies (the compiled source re-syncs what plays to the code).
  */
 export interface VuMeterGhost {
     mute?: boolean;

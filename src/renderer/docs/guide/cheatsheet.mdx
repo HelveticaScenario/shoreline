@@ -3,19 +3,21 @@
 These are your own shortcuts, so if you change one in `keybindings.json`
 (same format as VS Code's), this page shows your keys.
 
-| Keys                                            | Does                            |
-| ----------------------------------------------- | ------------------------------- |
-| <Key command="shoreline.updatePatch" />         | update on the next bar          |
-| <Key command="shoreline.updatePatchNextBeat" /> | update on the next beat         |
-| <Key command="shoreline.cancelQueuedUpdate" />  | cancel a waiting update         |
-| <Key command="shoreline.stop" />                | stop                            |
-| <Key command="shoreline.newFile" />             | new file                        |
-| <Key command="shoreline.save" />                | save                            |
-| <Key command="shoreline.openWorkspace" />       | open a folder as your workspace |
-| <Key command="shoreline.toggleMixer" />         | show or hide the mixer          |
-| <Key command="shoreline.showCommandPalette" />  | command palette                 |
-| <Key command="editor.action.formatDocument" />  | format the patch                |
-| <Key command="shoreline.openSettings" />        | settings                        |
+| Keys                                                | Does                                 |
+| --------------------------------------------------- | ------------------------------------ |
+| <Key command="shoreline.updatePatch" />             | update on the next bar               |
+| <Key command="shoreline.updatePatchNextBeat" />     | update on the next beat              |
+| <Key command="shoreline.cancelQueuedUpdate" />      | cancel a waiting update              |
+| <Key command="shoreline.stop" />                    | stop                                 |
+| <Key command="shoreline.newFile" />                 | new file                             |
+| <Key command="shoreline.save" />                    | save                                 |
+| <Key command="shoreline.openWorkspace" />           | open a folder as your workspace      |
+| <Key command="shoreline.toggleMixer" />             | show or hide the mixer               |
+| <Key command="shoreline.toggleVideoMixer" />        | show or hide the video mixer         |
+| <Key command="shoreline.togglePerformanceWindow" /> | open or close the Performance Window |
+| <Key command="shoreline.showCommandPalette" />      | command palette                      |
+| <Key command="editor.action.formatDocument" />      | format the patch                     |
+| <Key command="shoreline.openSettings" />            | settings                             |
 
 ## Track labels
 
@@ -30,11 +32,11 @@ These are your own shortcuts, so if you change one in `keybindings.json`
 
 ## Names
 
-| Write                      | Means                                 |
-| -------------------------- | ------------------------------------- |
-| `` const seq = $`c e` ``   | a name any track can use |
+| Write                      | Means                            |
+| -------------------------- | -------------------------------- |
+| `` const seq = $`c e` ``   | a name any track can use         |
 | `` $sine(seq := $`c e`) `` | a name for use in the same track |
-| `$sine(seq: Pattern := …)` | the same, with a type                 |
+| `$sine(seq: Pattern := …)` | the same, with a type            |
 
 ## Pitches
 
@@ -66,3 +68,15 @@ These are your own shortcuts, so if you change one in `keybindings.json`
 | `.range(low, high)`            | rescales a signal between two values  |
 | `.scope()`                     | draws an oscilloscope beside the line |
 | `.track({ gain, pan, sends })` | sets the track's place in the mix     |
+
+## Pictures
+
+| Write                        | Means                                |
+| ---------------------------- | ------------------------------------ |
+| `back: $v.osc(3, $v.time)`   | a picture on the screen              |
+| `trail$1:`                   | draws into picture 1, off the screen |
+| `$v.src(1)`                  | picture 1, one frame ago             |
+| `dot$shapes:`                | into the group `shapes: $v.group()`  |
+| `.mask($v.shape(0.2))`       | cuts a shape out of a picture        |
+| `.track({ opacity, blend })` | fades a picture and picks its blend  |
+| `$v.setMainOpacity(0.5)`     | fades the whole screen               |

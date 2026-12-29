@@ -759,16 +759,13 @@ describe('the label of an edit', () => {
         ["x: $v.video('a').audio.range(0, 5)", '0', '1', 'range.outMin'],
         ["x: $v.video('a')._playhead.range(0, 5)", '0', '1', 'range.outMin'],
         ['x: $v.toCV(a).range(0, 2)', '2', '3', 'range.outMax'],
-        ['x: $scopeXY(a).range(1, 2)', '2', '3', 'range.max'],
+        ['x: $v.scopeXY(a).range(1, 2)', '2', '3', 'range.max'],
         ['x: $v.time.range(0, 1)', '0', '0.5', 'range.min'],
         ['x: $v.time.hsv(1)', '1', '2', 'hsv.saturation'],
-        ['x: trail.read({ zoom: 1 }).scale(2)', '2', '3', 'scale.zoom'],
-        ['x: $v.buffer().write(pen)', 'pen', 'ink', 'write.signal'],
         ["x: $`0`.trans('0 2')", '0 2', '0 3', 'trans.rhs'],
         ["x: $`0`.trans.in('0 2')", '0 2', '0 3', 'in.rhs'],
         ['x: $`0`.shift(2)', '2', '3', 'shift.volts'],
         ["x: $`0`.shift.out('0 2')", '0 2', '0 3', 'out.volts'],
-        ['x: pen.hsv(1).write(trails)', 'trails', 'echo', 'write.buffer'],
         ["x: $`0`.trans.out('4').range(1, 5)", '5', '6', 'range.outMax'],
         ["x: $`0`.trans.mix('4')", '4', '5', 'mix.rhs'],
         ['x: pen.mix(film, 0.5)', '0.5', '1', 'mix.amount'],
@@ -787,7 +784,7 @@ describe('the label of an edit', () => {
         ['x = $cycle(a, { lanes: 2 })', '2', '3', 'cycle.lanes'],
         // A name of the patch's is what a method that only one kind has says.
         ['x: pic.hsv(1).scale(2)', '2', '3', 'scale.zoom'],
-        ['x: pic.scale(2).out()', '2', '3', 'scale.zoom'],
+        ['x: pic.scale(2).preview()', '2', '3', 'scale.zoom'],
         ['x: lfo.range(0, 1).lpf(2)', '0', '3', 'range.outMin'],
         ['x: osc.lpf(400).range(1, 5)', '(1', '(2', 'range.outMin'],
         ['x: osc._gate.range(0, 5)', '0', '1', 'range.outMin'],
@@ -845,9 +842,7 @@ describe('the label of an edit', () => {
         ['x: saw(1, 2)', '2', '3', 'saw argument'],
         ['x: a.lpf(Math.exp(1))', 'exp(1)', 'exp(2)', 'exp argument'],
         ['x: $saw(1).lpf(1)', '$saw(1)', 'b', 'source'],
-        // The two kinds of signal each have their own `scale` and `range`, and
-        // a video signal and a buffer their own `write`.
-        ['x: trails.write(pen)', 'pen', 'ink', 'write argument'],
+        // The two kinds of signal each have their own `scale` and `range`.
         ['x: pic.scale(2)', '2', '3', 'scale argument'],
         ['x: pic.range(0, 1)', '0', '0.5', 'range argument'],
         ['x: voice(1).scale(2)', '2', '3', 'scale argument'],
@@ -918,6 +913,13 @@ describe('semanticFacets edge cases', () => {
         expect(diff.map((f) => f.facetKey)).toEqual([
             'setTimeSignature.numerator',
         ]);
+        expect(
+            diffSlotFacets(
+                '$v.setMainOpacity(0.5)',
+                '$v.setMainOpacity(1)',
+                'setting:$v.setMainOpacity',
+            ).map((f) => f.facetKey),
+        ).toEqual(['v.setMainOpacity.opacity']);
     });
 });
 

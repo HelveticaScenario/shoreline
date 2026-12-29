@@ -82,14 +82,21 @@ function factsReader(checker: Checker): (type: Type) => Promise<TypeFacts> {
             facts.symbol = symbol?.name;
             facts.name = named && (await nameOf(named));
         };
-        const readTrack = async () => {
-            facts.output =
-                (await checker.getPropertyOfType(type, 'track')) !== undefined;
-        };
+        const has = async (member: string) =>
+            (await checker.getPropertyOfType(type, member)) !== undefined;
         const readMembers = async () => {
             Object.assign(facts, await membersOf(type));
         };
-        await Promise.all([readName(), readTrack(), readMembers()]);
+        const [mixes, isPicture] = await Promise.all([
+            has('track'),
+            has('__videoSignal'),
+            readName(),
+            readMembers(),
+        ]);
+        facts.output =
+            mixes &&
+            !isPicture &&
+            (facts.union?.every(({ output }) => output) ?? true);
         return facts;
     };
     return factsOf;

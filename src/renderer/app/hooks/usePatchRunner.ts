@@ -27,7 +27,12 @@ import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getBufferId, isUntitledId } from '../buffers';
-import { syncControls, syncOutput, syncedModuleIds } from '../engineSync';
+import {
+    syncControls,
+    syncOutput,
+    syncVideoStrip,
+    syncedModuleIds,
+} from '../engineSync';
 import {
     NO_PATCH_UI,
     type PatchUi,
@@ -134,7 +139,7 @@ export function usePatchRunner({
         buffersRef.current = buffers;
     }, [buffers]);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
-    /** Bumped by each show and stop, so a `getModuleParams` reply for an
+    /** Bumped by each show and stop, so what the engine answers for an
      *  earlier show is ignored. */
     const syncGenRef = useRef(0);
     /** Whether a run or a stop has settled what this window shows. */
@@ -208,20 +213,42 @@ export function usePatchRunner({
         }
     }
 
+    /** Show the blends and levels the engine has for `ui`'s video tracks,
+     *  unless another UI than the one of `gen` shows by then. */
+    const syncVideo = ({ updateId, videoStrips }: PatchUi, gen: number) => {
+        if (videoStrips.length === 0 || updateId === undefined) {
+            return;
+        }
+        void electronAPI.synthesizer
+            .getVideoMix(updateId)
+            .then((mix) => {
+                if (!mix || syncGenRef.current !== gen) {
+                    return;
+                }
+                for (const initial of videoStrips) {
+                    mixer.store.updateVideoStrip(initial.key, (current) =>
+                        syncVideoStrip(current, initial, mix),
+                    );
+                }
+            })
+            .catch(() => {});
+    };
+
     /** Show `ui`, from a run started when the mixer's track click count
      *  was `clickMark`. */
     const show = (ui: PatchUi, clickMark: number) => {
         const gen = ++syncGenRef.current;
         eqController.commit(ui.eqPanels);
         keyframesController.commit(ui.keyframesPanels);
-        mixer.commit(
-            ui.vuOutputs,
-            ui.vuAnchors,
-            ui.sourceId,
+        mixer.commit({
+            anchors: ui.mixerAnchors,
+            bufferPath: ui.bufferId,
             clickMark,
-            ui.bufferId,
-            ui.mixerGates,
-        );
+            gates: ui.mixerGates,
+            outputs: ui.vuOutputs,
+            sourceId: ui.sourceId,
+            videoStrips: ui.videoStrips,
+        });
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
         setShownBufferId(ui.bufferId);
@@ -231,6 +258,7 @@ export function usePatchRunner({
         }
         // Control edits made while the run compiled or waited for its bar are
         // in the engine but missing from `ui`.
+        syncVideo(ui, gen);
         const ids = syncedModuleIds(ui);
         if (ids.length === 0) {
             return;

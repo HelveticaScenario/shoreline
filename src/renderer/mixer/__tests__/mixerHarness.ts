@@ -9,9 +9,12 @@ import {
     type TrackStatement,
 } from '@shoreline/lang';
 import type { VuMeterDef } from '../../../shared/dsl/vuMeterTypes';
+import type { VideoStripEdit } from '@modular/core';
+import type { VideoStripDef } from '../../../shared/video/videoMix';
 import { CODE_STYLE } from '../../../lang/edits/__tests__/codeStyle';
 import { createModelAnchors } from '../../app/modelAnchors';
 import { MixerController } from '../MixerController';
+import { allStrips } from '../mixerStore';
 
 /** The buffer the harness's tracks are built from. */
 export const SOURCE_ID = 'buffer-1';
@@ -39,6 +42,12 @@ export function track(key: string, over: Partial<VuMeterDef> = {}): VuMeterDef {
     };
 }
 
+/** What a mixer shows of a patch that no editor holds. */
+export const unplaced = (
+    outputs: VuMeterDef[],
+    videoStrips: VideoStripDef[] = [],
+) => ({ anchors: null, outputs, sourceId: null, videoStrips });
+
 /** Where the label naming track `name` starts in `model`, or null. */
 function labelPosition(model: editor.ITextModel, name: string) {
     const stmt = parseShoreline(model.getValue()).program.body.find(
@@ -53,38 +62,52 @@ function labelPosition(model: editor.ITextModel, name: string) {
 }
 
 /**
- * A mixer showing `outputs`, built from `source` in an editor that shows
+ * A mixer showing `outputs` and `videoStrips`, built from `source` in an editor that shows
  * that buffer. `calls` records the engine's `setModuleParam` calls,
  * `muteSoloCalls` its `setMixerMuteSolo` calls, which resolve to
- * `engine.gates`, and `text()` reads the tracks' buffer. `showOther` switches
+ * `engine.gates`, `videoCalls` its `setVideoStrip` calls, and `text()` reads the tracks' buffer. `showOther` switches
  * the editor to the buffer `other`.
  */
-export function mixerOn(source: string, outputs: VuMeterDef[]) {
+export function mixerOn(
+    source: string,
+    outputs: VuMeterDef[],
+    videoStrips: VideoStripDef[] = [],
+) {
     const document = boundTextModel(source);
     const { model } = document;
     const other = boundTextModel(OTHER_SOURCE, 'file:///other.sl');
     let shown = model;
     const anchors = createModelAnchors(
         model,
-        outputs.map(({ key }) => labelPosition(model, key)),
+        allStrips({ outputs, videoStrips }).map(({ key }) =>
+            labelPosition(model, key),
+        ),
     );
     const setModuleParam = vi.fn(
         (_moduleId: string, _moduleType: string, _params: object) =>
             Promise.resolve(),
     );
-    const engine = { gates: {} as Record<string, boolean> };
+    const engine = { gates: {} as Record<string, boolean> | null };
     const setMixerMuteSolo = vi.fn(
         (_key: string, _mute?: boolean, _solo?: boolean) =>
             Promise.resolve(engine.gates),
     );
-    const mixer = new MixerController({ setMixerMuteSolo, setModuleParam });
+    const setVideoStrip = vi.fn(
+        (_key: string | null, _edit: VideoStripEdit, _rampSeconds?: number) =>
+            Promise.resolve(),
+    );
+    const mixer = new MixerController({
+        setMixerMuteSolo,
+        setModuleParam,
+        setVideoStrip,
+    });
     mixer.edits.attachEditor({
         getModel: () => shown,
         getSelections: () => null,
     } as unknown as editor.IStandaloneCodeEditor);
     mixer.edits.setCodeStyle(CODE_STYLE);
     mixer.edits.setVisibleBuffer(SOURCE_ID);
-    mixer.commit(outputs, anchors, SOURCE_ID);
+    mixer.commit({ anchors, outputs, sourceId: SOURCE_ID, videoStrips });
     return {
         ...document,
         calls: setModuleParam.mock.calls,
@@ -96,5 +119,6 @@ export function mixerOn(source: string, outputs: VuMeterDef[]) {
             shown = other.model;
             mixer.edits.setVisibleBuffer('buffer-2');
         },
+        videoCalls: setVideoStrip.mock.calls,
     };
 }

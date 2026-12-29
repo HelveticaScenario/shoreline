@@ -1,0 +1,31 @@
+/* The surface both mixers stand on. */
+.mixer-panel {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-1-5);
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    padding: var(--space-2) var(--space-2) var(--space-1-5);
+    background: var(--bg-primary);
+    font-family: var(--font-mono);
+}
+
+/* Track strips scroll horizontally; what stands beside them stays pinned right. */
+.mixer-panel-scroll {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-1-5);
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.mixer-panel-empty {
+    align-self: center;
+    margin: 0 auto;
+    color: var(--text-secondary);
+    font-size: var(--text-md);
+}

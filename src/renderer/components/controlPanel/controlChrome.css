@@ -1,0 +1,8 @@
+/* Marks a control the running patch does not match */
+.control-unsynced {
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: var(--radius-pill);
+    background: var(--status-warning);
+}

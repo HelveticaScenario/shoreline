@@ -132,6 +132,30 @@ c: $sine('g4')
         );
     });
 
+    test.each([
+        '3',
+        '[]',
+        `$sine('c4')`,
+        '$bus()',
+        '$group()',
+        `$sine('c4')['track']({})`,
+        '$v.osc(1)',
+        `$v.osc(1)['track']()`,
+    ])('.track rejects %s in place of the options', (value) => {
+        expect(() => runPatch(`a: $sine('c4').track(${value})`)).toThrow(
+            /\.track takes an options object/,
+        );
+    });
+
+    test.each(['Object.create({ pan: 1 })', 'new (class { pan = 1 })()'])(
+        '.track takes the options in %s',
+        (options) => {
+            const strip = (given: string) =>
+                runPatch(`a: $sine('c4').track(${given})`).patch;
+            expect(strip(options)).toEqual(strip('{ pan: 1 }'));
+        },
+    );
+
     test('a mono track takes no pan', () => {
         expect(() => runPatch(`a$0m: $sine('c4').track({ pan: 1 })`)).toThrow(
             /mono/,

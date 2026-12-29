@@ -53,6 +53,8 @@ import type {
     TraceOptions,
     TraceResult,
     TransportSnapshot,
+    VideoMixState,
+    VideoStripEdit,
 } from '@modular/core';
 import type { ScopeTimebase } from './dsl/scopeConstants';
 import type schemas from '@modular/core/schemas.json';
@@ -69,6 +71,7 @@ import type {
     VideoShaderUpdate,
     VideoUniformUpdate,
 } from './video/videoGraph';
+import type { VideoMixUpdate, VideoStripDef } from './video/videoMix';
 
 export type {
     PatchGraph,
@@ -241,8 +244,8 @@ export interface DSLExecuteResult {
     /** What it plays of the text sent, when a session had built its patch
      *  ahead: that text, with each control moved since the patch was built. */
     source?: string;
-    /** Whether each mixer track of the update's patch is heard, by key, as
-     *  the engine gates it from every track's mute and solo. */
+    /** Whether each track of the update's patch is heard or shown, by key, as
+     *  the engine decides from every track's mute and solo. */
     mixerGates?: Record<string, boolean>;
     /** The line each call ends on, by the offset of its `PatchLocation`. */
     callEndLines?: Record<number, number>;
@@ -254,6 +257,8 @@ export interface DSLExecuteResult {
     keyframesPanels?: KeyframesPanelDef[];
     /** One entry per `$v.preview` call, in the order the shader draws them */
     videoPreviews?: VideoPreviewSite[];
+    /** The video mixer's strips in line order, then Main */
+    videoStrips?: VideoStripDef[];
 }
 
 /**
@@ -401,6 +406,8 @@ export const IPC_CHANNELS = {
     SYNTH_IS_STOPPED: 'modular:synth:is-stopped',
     SYNTH_SET_MODULE_PARAM: 'modular:synth:set-module-param',
     SYNTH_SET_MIXER_MUTE_SOLO: 'modular:synth:set-mixer-mute-solo',
+    SYNTH_SET_VIDEO_STRIP: 'modular:synth:set-video-strip',
+    SYNTH_GET_VIDEO_MIX: 'modular:synth:get-video-mix',
     SYNTH_COMMIT_LIVE_CONTROL: 'modular:synth:commit-live-control',
     SYNTH_GET_TRANSPORT_STATE: 'modular:synth:get-transport-state',
     SYNTH_ENABLE_LINK: 'modular:synth:enable-link',
@@ -471,6 +478,7 @@ export const IPC_CHANNELS = {
     VIDEO_GET_SHADER: 'modular:video:get-shader',
     VIDEO_ON_SHADER: 'modular:video:on-shader',
     VIDEO_ON_UNIFORM: 'modular:video:on-uniform',
+    VIDEO_ON_MIX: 'modular:video:on-mix',
     VIDEO_PULL: 'modular:video:pull',
     VIDEO_REQUEST_CAMERA: 'modular:video:request-camera',
     VIDEO_SCREEN_SOURCE: 'modular:video:screen-source',
@@ -540,6 +548,7 @@ export const MENU_CHANNELS = {
     TOGGLE_RECORDING: 'modular:menu:toggle-recording',
     TOGGLE_MIXER: 'modular:menu:toggle-mixer',
     TOGGLE_PERFORMANCE_WINDOW: 'modular:menu:toggle-performance-window',
+    TOGGLE_VIDEO_MIXER: 'modular:menu:toggle-video-mixer',
     UPDATE_PATCH: 'modular:menu:update-patch',
     UPDATE_PATCH_NEXT_BEAT: 'modular:menu:update-patch-next-beat',
 } as const;
@@ -619,13 +628,34 @@ export interface IPCHandlers
         ops: ParamOp[],
     ) => void;
 
-    /** Sets a mixer track's mute and solo (each left out keeps its value) and
-     *  returns whether each track of the playing patch is heard, by key. */
+    /** Sets the mute and solo (each left out keeps its value) of a mixer
+     *  track in the patch of buffer `sourceId`. Returns whether each track of
+     *  the playing patch is heard or shown, by key, or null when another
+     *  buffer's patch plays or none does. */
     [IPC_CHANNELS.SYNTH_SET_MIXER_MUTE_SOLO]: (
+        sourceId: string | null,
         key: string,
         mute?: boolean,
         solo?: boolean,
-    ) => Record<string, boolean>;
+    ) => Record<string, boolean> | null;
+
+    /** Moves the blend and levels of video track `key`, or the opacity of the
+     *  finished screen when `key` is null, in the patch of buffer `sourceId`,
+     *  unless another buffer's plays. The levels glide over `rampSeconds`.
+     *  Rejects when the playing patch lacks the control, or a signal or a
+     *  slider sets it. */
+    [IPC_CHANNELS.SYNTH_SET_VIDEO_STRIP]: (
+        sourceId: string | null,
+        key: string | null,
+        edit: VideoStripEdit,
+        rampSeconds?: number,
+    ) => void;
+
+    /** How the video tracks of update `updateId`'s patch mix, with every click
+     *  and move it has taken, or null once the engine lacks that patch. */
+    [IPC_CHANNELS.SYNTH_GET_VIDEO_MIX]: (
+        updateId: number,
+    ) => VideoMixState | null;
 
     /** Records a control edit the engine applied live (a mute, a slider,
      *  a `$toggleBtn`, a panel) to the patch of buffer `sourceId` as part of
@@ -759,6 +789,7 @@ export interface IPCHandlers
     ) => Promise<{ id: string } | { error: string }>;
     [IPC_CHANNELS.VIDEO_ON_UNIFORM]: (updates: VideoUniformUpdate[]) => void;
     [IPC_CHANNELS.VIDEO_ON_SHADER]: (update: VideoShaderUpdate) => void;
+    [IPC_CHANNELS.VIDEO_ON_MIX]: (update: VideoMixUpdate) => void;
 
     // Syphon window output (macOS)
     [IPC_CHANNELS.SYPHON_TOGGLE]: () => SyphonToggleResult;

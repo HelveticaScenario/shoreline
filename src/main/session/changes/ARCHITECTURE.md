@@ -271,8 +271,9 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   not parse, both tell its parts as they were when it last did.
 - **What a control changed.** `moments.ts` works out the moves from the
   statements that play. Where a control adds an option or a call that someone has
-  typed but not played, `adding.ts` has their update leave the added one out. It
-  also holds the buffer as it was when each update was asked for, and types what
+  typed but not played, `adding.ts` has their update leave the added one out. So
+  it does with an option of a sound's track that someone made a picture, and the
+  reverse. `moments.ts` also holds the buffer as it was when each update was asked for, and types what
   came after on top once it lands, with what one performer went on typing in one
   place as one edit if that leaves the text as it is.
 

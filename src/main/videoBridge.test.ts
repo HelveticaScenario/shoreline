@@ -1,8 +1,10 @@
+import type { VideoMixState } from '@modular/core';
 import { describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS } from '../shared/ipcTypes';
 import type { CompiledVideoShader } from '../shared/video/videoGraph';
+import { stripState } from '../shared/video/__tests__/stripState';
 
-const shader = { hasOutput: true } as CompiledVideoShader;
+const shader = {} as CompiledVideoShader;
 
 /** The bridge with none of the state an earlier test left behind. */
 async function freshBridge() {
@@ -21,12 +23,12 @@ const window = () => ({ isDestroyed: () => false, send: vi.fn() });
 describe('isLiveVideoUpdate', () => {
     it('accepts CV updates only for the shader currently live on the engine', async () => {
         const bridge = await freshBridge();
-        bridge.updateVideoShader(shader, 1);
+        bridge.updateVideoShader(shader, 1, null);
         expect(bridge.isLiveVideoUpdate(1, 0)).toBe(false);
         expect(bridge.isLiveVideoUpdate(1, 1)).toBe(true);
 
         // A quantized update is queued; the older shader stays live until the engine applies update 2.
-        bridge.updateVideoShader(shader, 2);
+        bridge.updateVideoShader(shader, 2, null);
         expect(bridge.isLiveVideoUpdate(1, 1)).toBe(true);
         expect(bridge.isLiveVideoUpdate(2, 1)).toBe(false);
 
@@ -37,19 +39,19 @@ describe('isLiveVideoUpdate', () => {
 
     it('drops CV updates once a null shader replaces the live one', async () => {
         const bridge = await freshBridge();
-        bridge.updateVideoShader(shader, 1);
+        bridge.updateVideoShader(shader, 1, null);
         expect(bridge.isLiveVideoUpdate(1, 1)).toBe(true);
 
-        bridge.updateVideoShader(null, 2);
+        bridge.updateVideoShader(null, 2, null);
         expect(bridge.isLiveVideoUpdate(1, 2)).toBe(false);
     });
 
     it('tracks the latest shader when engine update numbering restarts', async () => {
         const bridge = await freshBridge();
-        bridge.updateVideoShader(shader, 5);
+        bridge.updateVideoShader(shader, 5, null);
         expect(bridge.isLiveVideoUpdate(5, 5)).toBe(true);
 
-        bridge.updateVideoShader(shader, 6);
+        bridge.updateVideoShader(shader, 6, null);
         // Engine restarted with applied < lastApplied.
         expect(bridge.isLiveVideoUpdate(5, 1)).toBe(false);
         expect(bridge.isLiveVideoUpdate(6, 1)).toBe(true);
@@ -81,7 +83,7 @@ describe('pullVideo', () => {
             sampleRate: () => 48000,
         });
         bridge.setVideoTarget(() => null);
-        bridge.updateVideoShader(shaderReadingTap(0), 1);
+        bridge.updateVideoShader(shaderReadingTap(0), 1, null);
 
         expect(bridge.pullVideo()).toEqual({
             applied: 1,
@@ -108,7 +110,11 @@ describe('pullVideo', () => {
             updates: () => ({ applied: 1, cancelled: 0 }),
             sampleRate: () => 48000,
         });
-        bridge.updateVideoShader({ histories: [], uniforms: [] } as never, 1);
+        bridge.updateVideoShader(
+            { histories: [], uniforms: [] } as never,
+            1,
+            null,
+        );
         expect(bridge.pullVideo()).toEqual({
             applied: 1,
             cancelled: 0,
@@ -135,9 +141,9 @@ describe('across patch updates', () => {
             updates: () => ({ applied: 1, cancelled: 0 }),
         });
         bridge.setVideoTarget(() => null);
-        bridge.updateVideoShader(shaderReadingTap(0), 1);
+        bridge.updateVideoShader(shaderReadingTap(0), 1, null);
         bridge.pullVideo('all');
-        bridge.updateVideoShader(shaderReadingTap(3), 2);
+        bridge.updateVideoShader(shaderReadingTap(3), 2, null);
 
         read.mockClear();
         bridge.pullVideo('all');
@@ -158,10 +164,10 @@ describe('across patch updates', () => {
             updates: () => ({ applied, cancelled: 0 }),
         });
         bridge.setVideoTarget(() => null);
-        bridge.updateVideoShader(shaderReadingTap(1), 10);
+        bridge.updateVideoShader(shaderReadingTap(1), 10, null);
         bridge.pullVideo('all');
-        bridge.updateVideoShader(shaderReadingTap(2), 11);
-        bridge.updateVideoShader(shaderReadingTap(3), 12);
+        bridge.updateVideoShader(shaderReadingTap(2), 11, null);
+        bridge.updateVideoShader(shaderReadingTap(3), 12, null);
 
         read.mockClear();
         bridge.pullVideo('all');
@@ -190,7 +196,7 @@ describe('across patch updates', () => {
             },
         });
         bridge.setVideoTarget(() => null);
-        bridge.updateVideoShader(shaderReadingTap(0), 2);
+        bridge.updateVideoShader(shaderReadingTap(0), 2, null);
         order.length = 0;
 
         bridge.pullVideo('all');
@@ -213,7 +219,7 @@ describe('a fresh pull', () => {
             sampleRate: () => 48000,
         });
         bridge.setVideoTarget(() => null);
-        bridge.updateVideoShader(shaderReadingTap(0), 1);
+        bridge.updateVideoShader(shaderReadingTap(0), 1, null);
 
         bridge.pullVideo('all');
         expect(read).toHaveBeenLastCalledWith(0, undefined);
@@ -233,8 +239,9 @@ describe('delivery to the editor window', () => {
         const target = window();
         bridge.setVideoTarget(() => target as never);
         const drawn = { histories: [], uniforms: [] } as never;
-        bridge.updateVideoShader(drawn, 7);
+        bridge.updateVideoShader(drawn, 7, null);
         expect(target.send).toHaveBeenCalledWith(IPC_CHANNELS.VIDEO_ON_SHADER, {
+            mix: null,
             shader: drawn,
             updateId: 7,
         });
@@ -257,6 +264,7 @@ describe('delivery to the editor window', () => {
                 ],
             } as never,
             1,
+            null,
         );
         target.send.mockClear();
 
@@ -287,9 +295,13 @@ describe('delivery to the editor window', () => {
                 { kind: 'control', moduleId: 'knob', slot: 5, value: 0 },
             ],
         };
-        bridge.updateVideoShader(live as never, 20);
+        bridge.updateVideoShader(live as never, 20, null);
         bridge.pullVideo();
-        bridge.updateVideoShader({ histories: [], uniforms: [] } as never, 21);
+        bridge.updateVideoShader(
+            { histories: [], uniforms: [] } as never,
+            21,
+            null,
+        );
         target.send.mockClear();
 
         bridge.setVideoControl('knob', 0.5);
@@ -300,9 +312,45 @@ describe('delivery to the editor window', () => {
         expect(live.uniforms[0].value).toBe(0.5);
     });
 
+    it('sends the video mix of a mixer edit with its ramp, and keeps it for a window that asks later', async () => {
+        const bridge = await freshBridge();
+        const target = window();
+        bridge.setVideoTarget(() => target as never);
+        const mixOf = (updateId: number, muted: boolean): VideoMixState => ({
+            strips: [stripState('back', { readable: !muted, shown: !muted })],
+            updateId,
+        });
+        bridge.updateVideoShader(shader, 3, mixOf(3, false));
+        target.send.mockClear();
+
+        const mixes = [mixOf(2, true), mixOf(3, true)];
+        const update = { mixes, rampSeconds: 0.08 };
+        bridge.setVideoMix(update);
+        expect(target.send.mock.calls).toEqual([
+            [IPC_CHANNELS.VIDEO_ON_MIX, update],
+        ]);
+        expect(bridge.getVideoShader()).toEqual({
+            mix: mixOf(3, true),
+            shader,
+            updateId: 3,
+        });
+
+        // A click in a patch before the latest leaves the latest as it is.
+        bridge.setVideoMix({ mixes: [mixOf(2, false)] });
+        expect(bridge.getVideoShader().mix).toEqual(mixOf(3, true));
+    });
+
+    it('sends nothing for an edit that reaches no video track', async () => {
+        const bridge = await freshBridge();
+        const target = window();
+        bridge.setVideoTarget(() => target as never);
+        bridge.setVideoMix({ mixes: [] });
+        expect(target.send).not.toHaveBeenCalled();
+    });
+
     it('does nothing while there is no window to draw in', async () => {
         const bridge = await freshBridge();
         bridge.setVideoTarget(() => null);
-        expect(() => bridge.updateVideoShader(null, 1)).not.toThrow();
+        expect(() => bridge.updateVideoShader(null, 1, null)).not.toThrow();
     });
 });

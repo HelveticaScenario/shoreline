@@ -438,7 +438,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     },
 
     'Track labels': {
-        definition: '[_ | S_ | S__]name[$channel | $channelm | $group]: signal',
+        definition:
+            '[_ | S_ | S__]name[$channel | $channelm | $group | $picture]: signal',
         description:
             'A label in front of a top-level statement sends its signal to the mixer as a track. ' +
             "The name is the track's name in the mixer, with underscores shown as spaces, and reads as the track's final signal in the rest of the patch " +
@@ -446,6 +447,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'Because of the prefix, a name cannot start with `_`, `s_` or `S_`. Format Document writes every prefix as `_`, `S_` or `S__`. ' +
             '`name$2` plays the track in stereo on channels 2 and 3, and `name$2m` in mono on channel 2; without a suffix a track plays in stereo on channels 0 and 1. ' +
             '`name$drums` plays the track into the group track `drums` instead of the output: a group is a track whose value is `$group()`, and it alone reaches the output, through its own suffix. ' +
+            'A label on a picture, such as `back: $v.osc(10)`, shows it on the screen: each covers the pictures labelled above it, except where it is transparent. `_`, `S_` and `S__` hide and solo pictures, apart from the sounds. `name$1` to `name$15` play a picture into the picture of that number, which is not on the screen but can be read with `$v.src(1)`, and is transparent where none of its tracks covers it; a solo there hides only the tracks of that number. A picture plays into a group whose value is `$v.group()`, and has no mono. Its `.track()` sets its opacity, blend, place and colors. Its name reads as its picture, empty while the track is muted, and tracks can read each other in any order but a loop. ' +
             'Names are unique, and any other label is an error. An unlabelled statement is not heard.',
         examples: [
             "lead: $saw('c3')                 // Stereo on channels 0 and 1",
@@ -453,9 +455,20 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             'S_click$4m: $noise()             // Soloed, mono on channel 4',
             'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp())  // Both drums through one compressor',
             "kick: $tr808.kick($`x ~ x ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))  // Ducks under the kick",
+            'back: $v.osc(10, $v.time).hsv()\nshape: $v.hsv(0.6).mask($v.polygon(5))  // Over the stripes',
+            'back: $v.osc(10, $v.time).hsv()\nglow: back.blur().mask($v.shape(0.3, 0.2))  // Blurs the track back in a circle',
+            'loop$1: $v.src(1).scale(1.03).mult(0.95).add($v.shape(0.1))  // Picture 1, which builds on its last frame\nshow: $v.src(1).hsv()',
+            'back: $v.osc(10, $v.time).hsv()\nring$shapes: $v.hsv(0.1).mask($v.polygon(6, 0.3))\ndot$shapes: $v.hsv(0.6).mask($v.shape(0.1)).track({ x: 0.2 })\nshapes: $v.group((mix) => mix.bloom()).track({ opacity: 0.8 })  // Both shapes glow and fade as one picture',
         ],
         name: 'Track labels',
-        seeAlso: ['TrackOptions', 'Collection'],
+        seeAlso: [
+            'TrackOptions',
+            'Collection',
+            'VideoSignal',
+            'VideoTrackOptions',
+            'VideoTrackTap',
+            'VideoGroup',
+        ],
     },
 
     TrackOptions: {
@@ -489,9 +502,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
 };
 
 /** Where the docs of a name lie in another entry: a type's helper or
- *  variant, a helper namespace a type documents, or a video name's alias. */
+ *  variant, or a helper namespace a type documents. */
 export interface DocsAlias {
-    symbolType: 'type' | 'module' | 'namespace' | 'global' | 'video';
+    symbolType: 'type' | 'module' | 'namespace' | 'global';
     name: string;
 }
 
@@ -500,7 +513,6 @@ const type = (name: DslTypeName): DocsAlias => ({ name, symbolType: 'type' });
 /** Lib names documented under another entry. */
 export const DOCS_ALIASES: Readonly<Record<string, DocsAlias>> = {
     $phase: type('PhaseWarp'),
-    $scopeXY: { name: '$v.scopeXY', symbolType: 'video' },
     '$enosc.scale': type('EnoscScale'),
     Accidental: type('Note'),
     AlignmentMode: type('Pattern'),

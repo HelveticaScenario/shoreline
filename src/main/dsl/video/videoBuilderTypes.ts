@@ -7,6 +7,7 @@ import {
     type VideoSourceDef,
     type VideoValue,
 } from '../../../shared/video/videoGraph';
+import type { FrameEdge } from '../../../shared/video/videoMix';
 import {
     type AnyCollection,
     BaseCollection,
@@ -15,7 +16,9 @@ import {
     type ModuleOutput,
 } from '../GraphBuilder';
 import type { Channels } from '../../../shared/dsl/channels';
+import { VideoGroup } from './VideoGroup';
 import { VideoOutput } from './VideoOutput';
+import { VideoTrack } from './VideoTrack';
 
 /** An audio signal a video input reads: its lanes, which the engine sums to one. */
 export type AudioSignal = AnyCollection;
@@ -25,6 +28,12 @@ export type AudioSignal = AnyCollection;
  * module output), whose live value drives an input.
  */
 export type VideoSource = number | VideoOutput | AudioSignal;
+
+/** What a frame delay holds for the next frame, and where the patch stores it. */
+export interface StoredDelay {
+    input: VideoValue;
+    sourceLocation: PatchLocation | undefined;
+}
 
 /** What the builder needs from the patch it is building inside. */
 export interface VideoGraphHost {
@@ -66,6 +75,10 @@ export interface VideoGraphHost {
     mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
     /** Where the patch script is calling from, as V8 reports it. */
     sourceLocation(): PatchLocation | undefined;
+    /** The top-level binding running now, or null between bindings. */
+    bindingName(): string | null;
+    /** Runs `fn` as a part of the top-level binding `binding`. */
+    withBinding<T>(binding: string, fn: () => T): T;
     /** Captures the active top-level binding so lazy getters run under it. */
     captureBinding?(): <T>(fn: () => T) => T;
     /**
@@ -148,17 +161,9 @@ export interface VideoRampConfig {
     shiftY?: VideoSource;
 }
 
-export interface VideoFeedbackConfig {
-    /** Magnification of the previous frame about the center (default 1). */
-    zoom?: VideoSource;
-    /** Turns per frame (default 0). */
-    rotate?: VideoSource;
-    /** Horizontal move, as a fraction of frame width per frame (default 0). */
-    shiftX?: VideoSource;
-    /** Vertical move, as a fraction of frame height per frame (default 0). */
-    shiftY?: VideoSource;
+export interface VideoPictureConfig {
     /** What lies beyond the frame border (default 'clamp'). */
-    edge?: 'clamp' | 'repeat' | 'mirror';
+    edge?: FrameEdge;
 }
 
 export interface VideoNoiseConfig extends VideoPositionConfig {
@@ -189,14 +194,17 @@ export interface VideoShapeConfig extends VideoEdgeConfig {
 
 export type VideoInputs = Record<string, VideoValue>;
 
-/** A node's options and the buffer, audio history row or media it uses. */
-export type VideoNodeExtra = Pick<
-    VideoNode,
-    'params' | 'buffer' | 'history' | 'source' | 'scope'
->;
+/** A node's options and the texture it reads. */
+export type VideoNodeExtra = Pick<VideoNode, 'params' | 'resource'>;
 
 export function describe(value: unknown): string {
     if (value instanceof VideoOutput) return 'a video signal';
+    if (value instanceof VideoTrack) {
+        return "what .track() gives, which is only for a track's whole value";
+    }
+    if (value instanceof VideoGroup) {
+        return "what $v.group() gives, which is only for a track's whole value";
+    }
     if (value instanceof BaseCollection) {
         return 'an audio signal';
     }
@@ -234,6 +242,16 @@ export interface VideoCore {
     ): VideoOutput;
     /** The index of `def` among the media the graph samples, adding it on first use. */
     sourceIndex(def: VideoSourceDef): number;
+    /**
+     * Names this call among the calls of `kind` in the top-level binding it
+     * runs in. The name is the same in the next patch update, wherever that
+     * binding has moved, which is how stored frames and trails carry over.
+     */
+    callKey(kind: 'delay' | 'scope'): string;
+    /** Makes frame delay `key` store `input` for the next frame. */
+    storeDelay(key: string, input: VideoValue): void;
+    /** Notes where the patch reads the finished picture `picture`. */
+    notePictureRead(picture: number): void;
     /** Whether a workspace file exists. */
     mediaExists(path: string): boolean;
     /** The audio of a workspace video, as an audio signal. */

@@ -68,3 +68,45 @@ describe('deleting tracks and undoing that gives back whose they are', () => {
         expect(sim.claimOwners()).toEqual({});
     });
 });
+
+describe('a group of pictures', () => {
+    const DOT = 'dot: $v.shape(0.1)';
+    const SHAPES = 'shapes: $v.group((mix) => mix.bloom())';
+
+    it('loses the track that someone moved into it once they undo that, and no edit of another', async () => {
+        await begin(linesOf(DOT, SHAPES));
+        makeAll(
+            [
+                ['ann', 'dot||:', '$shapes'],
+                ['ben', 'shape(|0.1|)', '0.2'],
+            ],
+            true,
+        );
+        const moved = 'dot$shapes: $v.shape(0.2)';
+        expect(sim.docText()).toBe(linesOf(moved, SHAPES));
+        makeAll([ANN_UNDOES], false);
+        expect(sim.docText()).toBe(linesOf(DOT.replace('0.1', '0.2'), SHAPES));
+    });
+
+    it('gets its name back in the label of each of its tracks', async () => {
+        const patch = linesOf(
+            'dot$shapes: $v.shape(0.1)',
+            'ring$shapes: $v.polygon(6)',
+            SHAPES,
+        );
+        await begin(patch);
+        makeAll(
+            [
+                ['ann', 'dot$|shapes|:', 'glow'],
+                ['ann', 'ring$|shapes|:', 'glow'],
+                ['ann', '\n|shapes|:', 'glow'],
+                ['ben', 'polygon(|6|)', '5'],
+            ],
+            false,
+        );
+        const edited = patch.replace('polygon(6)', 'polygon(5)');
+        expect(sim.docText()).toBe(edited.replaceAll('shapes', 'glow'));
+        makeAll([ANN_UNDOES], false);
+        expect(sim.docText()).toBe(edited);
+    });
+});

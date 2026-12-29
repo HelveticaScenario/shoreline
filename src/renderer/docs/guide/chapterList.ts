@@ -50,6 +50,11 @@ export const GUIDE_CHAPTERS: readonly GuideChapter[] = [
         title: 'Mixing & routing',
     },
     {
+        id: 'video',
+        lede: 'Pictures behind your code, layered, looped and moved by your sound.',
+        title: 'Video',
+    },
+    {
         id: 'language',
         lede: 'TypeScript, naming values as you go, and tracks as names.',
         title: 'The Shoreline language',

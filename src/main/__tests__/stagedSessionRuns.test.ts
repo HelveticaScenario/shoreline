@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
+import type { DSLExecuteResult } from '../../shared/ipcTypes';
 import { sliderText } from './playedRunsFixture';
 import { slotRunsHarness } from './slotRunsHarness';
 
@@ -31,6 +33,13 @@ async function playing(sourceId = SONG) {
     };
 }
 
+/** The strips `result` gives the mixers, each with its mute and solo. */
+const strips = (result: DSLExecuteResult) =>
+    [
+        ...((result.appliedPatch?.vuMeters ?? []) as VuMeterDef[]),
+        ...(result.videoStrips ?? []),
+    ].map(({ key, mute, solo }) => ({ key, mute, solo }));
+
 describe('a run whose patch a session staged ahead of it', () => {
     it('plays a control moved since, and says so', async () => {
         const { moveCut, played, runStaged, stage } = await playing();
@@ -62,6 +71,60 @@ describe('a run whose patch a session staged ahead of it', () => {
         await runStaged(sine(1));
 
         expect(played()).toBe(sine(3).join('\n'));
+    });
+
+    it('shows the mutes and solos clicked since, of sounds and pictures', async () => {
+        const { engine, runStaged, stage } = await playing();
+        const patch = ['bass: $sine(1)', 'back: $v.osc(9)', 'top: $v.osc(5)'];
+        await stage(patch);
+        const { staged } = engine;
+        const picture = {
+            blend: 'normal',
+            isGroup: false,
+            levels: {},
+            picture: 0,
+        } as const;
+        const gates = { back: false, bass: false, top: true };
+        engine.mixerGates = (updateId) => (updateId === staged ? gates : null);
+        engine.mixerSpec = (updateId) =>
+            updateId === staged
+                ? {
+                      strips: [
+                          {
+                              key: 'bass',
+                              kind: 'track',
+                              mute: true,
+                              muteModuleId: '__vuMute_bass',
+                              solo: false,
+                          },
+                      ],
+                      video: {
+                          strips: [
+                              {
+                                  ...picture,
+                                  key: 'back',
+                                  mute: true,
+                                  solo: false,
+                              },
+                              {
+                                  ...picture,
+                                  key: 'top',
+                                  mute: false,
+                                  solo: true,
+                              },
+                          ],
+                      },
+                  }
+                : null;
+
+        const result = await runStaged(patch);
+
+        expect(strips(result).filter(({ key }) => key in gates)).toEqual([
+            { key: 'bass', mute: true, solo: false },
+            { key: 'back', mute: true, solo: false },
+            { key: 'top', mute: false, solo: true },
+        ]);
+        expect(result.mixerGates).toEqual(gates);
     });
 
     it('leaves out a move made before that settles after', async () => {

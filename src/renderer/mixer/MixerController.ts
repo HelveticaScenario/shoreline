@@ -1,4 +1,4 @@
-import { UNITY_OUT_GAIN, type VuMeterDef } from '../../shared/dsl/vuMeterTypes';
+import { UNITY_OUT_GAIN } from '../../shared/dsl/vuMeterTypes';
 import { setSmoothValue } from '../../shared/paramOps';
 import type { MixerControlAction } from '../../shared/sessionTypes';
 import type { ModelAnchors } from '../app/modelAnchors';
@@ -11,15 +11,31 @@ import { MixerKnobs } from './mixerKnobs';
 import { MixerMeters } from './mixerMeters';
 import type { MixerEngine } from './mixerParts';
 import { MixerSourceEdits } from './mixerSourceEdits';
-import { MixerStore } from './mixerStore';
+import { allStrips, MixerStore, type PatchStrips } from './mixerStore';
 import { MixerTrackState } from './mixerTrackState';
+import { MixerVideo } from './mixerVideo';
+
+/** An applied patch, as the mixers show it. */
+interface MixerPatch extends PatchStrips {
+    /** On the strips' labels, index-aligned with `allStrips`. */
+    anchors: ModelAnchors | null;
+    /** The buffer the patch was built from. */
+    sourceId: string | null;
+    bufferPath?: string | null;
+    /** The store's `trackClickMark` when the patch's run started. */
+    clickMark?: number | null;
+    /** Whether the engine lets each track be heard or shown, by key. */
+    gates?: Readonly<Record<string, boolean>>;
+}
 
 /**
- * The mixer of the running patch, built around one store and one engine.
- * Its parts are its API: `store` holds the tracks' state, `meters` paints
- * them, `edits` places them in the source, and `gain`, `knobs` and `tracks`
- * are the gestures that set them. Every gesture follows one contract: a
- * plain one changes the running audio and the DSL source together, and a
+ * The mixers of the running patch, one for its sound and one for its
+ * pictures, built around one store and one engine. Its parts are its API:
+ * `store` holds the tracks' state, `meters` paints them, `edits` places them
+ * in the source, and `gain`, `knobs`, `video` and `tracks` are the gestures that
+ * set them. `gain` and `knobs` move the sound, `video` moves the pictures, and
+ * `tracks` mutes and solos a track of either. Every gesture follows one contract:
+ * a plain one changes the running patch and the DSL source together, and a
  * code-only (Ctrl/Cmd) one changes the source alone, leaving a ghost of the
  * code-side value until a patch update applies it.
  */
@@ -30,6 +46,7 @@ export class MixerController {
     readonly gain: MixerGain;
     readonly knobs: MixerKnobs;
     readonly tracks: MixerTrackState;
+    readonly video: MixerVideo;
     private readonly engine: MixerEngine;
 
     constructor(engine: MixerEngine) {
@@ -43,39 +60,46 @@ export class MixerController {
         this.gain = new MixerGain(parts);
         this.knobs = new MixerKnobs(parts);
         this.tracks = new MixerTrackState(parts);
+        this.video = new MixerVideo(parts);
     }
 
-    /** Show an applied patch's tracks, built from buffer `sourceId` with
-     *  `anchors` on their labels, and `gates`, the engine's for that patch.
-     *  The anchors are index-aligned with `outputs`, so the two always
-     *  change together, here. Within the same buffer, each track's mute or
-     *  solo clicked after `clickMark` keeps the value it shows and refreshes
-     *  the gates from the engine. */
-    commit(
-        outputs: VuMeterDef[],
-        anchors: ModelAnchors | null,
-        sourceId: string | null,
-        clickMark: number | null = null,
-        bufferPath?: string | null,
-        gates: Readonly<Record<string, boolean>> = {},
-    ): void {
+    /** Show an applied patch's strips. The anchors are index-aligned with the
+     *  strips, so the two always change together, here. Within the same buffer,
+     *  each track's mute or solo clicked after `clickMark` keeps the value it
+     *  shows and refreshes the gates from the engine. */
+    commit({
+        anchors,
+        bufferPath,
+        clickMark = null,
+        gates,
+        sourceId,
+        ...strips
+    }: MixerPatch): void {
         const sameSource =
             sourceId === null ||
             this.edits.sourceId === null ||
             sourceId === this.edits.sourceId;
         this.edits.setSource(anchors, sourceId, bufferPath);
-        if (this.store.commit(outputs, sameSource ? clickMark : null, gates)) {
-            this.tracks.reconcileGates(outputs, this.store.outputs);
+        if (this.store.commit(strips, sameSource ? clickMark : null, gates)) {
+            this.tracks.reconcileGates(allStrips(strips), this.store.strips);
         }
     }
 
     /** Apply a live mixer change received from a remote multiplayer peer. */
     applyRemote(key: string, action: MixerControlAction, live = false): void {
+        if (action.type === 'state') {
+            this.tracks.play(key, action.prop, action.value);
+            return;
+        }
+        const rampSeconds = live ? REMOTE_LIVE_RAMP_S : REMOTE_SETTLE_RAMP_S;
+        if (action.type === 'video' || action.type === 'blend') {
+            this.video.playRemote(key, action, rampSeconds);
+            return;
+        }
         const output = this.store.output(key);
         if (!output) {
             return;
         }
-        const rampSeconds = live ? REMOTE_LIVE_RAMP_S : REMOTE_SETTLE_RAMP_S;
         if (action.type === 'gain') {
             if (!output.gain.moduleId) {
                 return;
@@ -133,23 +157,6 @@ export class MixerController {
                 ),
             }));
             this.store.setGhostProp(key, `send:${action.target}`, undefined);
-            return;
-        }
-        if (action.type === 'state') {
-            if (
-                output.main ||
-                output.muteModuleId == null ||
-                (action.prop === 'solo' && output.isBus)
-            ) {
-                return;
-            }
-            this.store.markTrackClick(key, action.prop);
-            this.tracks.setLive(output, { [action.prop]: action.value });
-            this.store.setGhostProp(key, action.prop, undefined);
-            this.store.updateOutput(key, (o) => ({
-                ...o,
-                [action.prop]: action.value,
-            }));
         }
     }
 }

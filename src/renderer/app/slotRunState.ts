@@ -245,6 +245,7 @@ function controlIdentity(intent: SemanticControlIntent): unknown {
                 action.type,
                 action.type === 'state' ? action.prop : undefined,
                 'target' in action ? action.target : undefined,
+                'level' in action ? action.level : undefined,
             ];
         }
         case 'eq':

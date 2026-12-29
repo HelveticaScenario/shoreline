@@ -120,6 +120,28 @@ describe('recordSlotRun', () => {
         );
     });
 
+    it('keeps each level of a video track that moved while it waited', () => {
+        const source = 'back: $v.osc(9).track({ x: 0, zoom: 1 })\n';
+        play(source);
+        const waiting = begin(source);
+        for (const [level, value] of [
+            ['x', 0.25],
+            ['zoom', 2],
+            ['x', 0.5],
+        ] as const) {
+            syncCommittedControlIntent(BUFFER, {
+                action: { fromTrack: true, level, type: 'video', value },
+                bufferPath: BUFFER,
+                kind: 'mixer',
+                trackKey: 'back',
+            });
+        }
+        recordSlotRun(waiting);
+        expect(getSlotRunState().source).toBe(
+            'back: $v.osc(9).track({ x: 0.5, zoom: 2 })\n',
+        );
+    });
+
     it('keeps controls moved while a later, refused run compiled', () => {
         play(SOURCE);
         const waiting = begin(SOURCE);

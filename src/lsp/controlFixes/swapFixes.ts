@@ -10,6 +10,7 @@ import {
     type ScopeIndex,
     type ShorelineNode,
 } from '@shoreline/lang';
+import { pictureLevelOf } from '../pictureLevels';
 import { asLiteral } from './callNodes';
 import type { ParamLiteral } from './controlChoices';
 import { replacement, type ControlFix } from './controlFix';
@@ -48,8 +49,24 @@ export function liftText(
 }
 
 /**
+ * What stands for `value` where the slider `call` was: the number itself as a
+ * level of a picture, where a signal takes the place of the mixer's control, and
+ * else a `$c` of it, which chains as the slider does.
+ */
+function sliderValue(
+    call: ShorelineNode,
+    { text, value }: ParamLiteral,
+    scopes: ScopeIndex,
+): string {
+    return typeof value === 'number' &&
+        pictureLevelOf(call, scopes)?.isPart === false
+        ? text
+        : `$c(${text})`;
+}
+
+/**
  * The fixes that turn the control call at the cursor into something else: a
- * slider into a `$c` of its value as written, a button into a toggle and back.
+ * slider into its value as written, a button into a toggle and back.
  * A slider's `.range(outMin, outMax)` maps from its own min and max where a
  * `$c`'s takes the input range too, and calls the swap leaves behind are the
  * user's to adjust.
@@ -57,6 +74,7 @@ export function liftText(
 export function swapFixes(
     { call, kind }: ControlCall,
     source: string,
+    scopes: ScopeIndex,
 ): ControlFix[] {
     const args = callArguments(call);
     if (args.some((a) => a.type === 'SpreadElement')) {
@@ -66,16 +84,12 @@ export function swapFixes(
     const [label] = args;
     switch (kind) {
         case '$slider': {
-            const value = isNode(args[1]) && asLiteral(args[1], source);
-            return value
-                ? [
-                      replacement(
-                          call,
-                          `$c(${value.text})`,
-                          `Replace $slider with $c(${value.text})`,
-                      ),
-                  ]
-                : [];
+            const literal = isNode(args[1]) && asLiteral(args[1], source);
+            if (!literal) {
+                return [];
+            }
+            const value = sliderValue(call, literal, scopes);
+            return [replacement(call, value, `Replace $slider with ${value}`)];
         }
         case '$btn': {
             const group = args[GROUP_ARG_INDEX.$btn];

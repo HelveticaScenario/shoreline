@@ -56,4 +56,6 @@ export const GLOBAL_SETTING_CALLEES: ReadonlySet<string> = new Set([
     '$setTimeSignature',
     '$setGroove',
     '$setEndOfChainCb',
+    '$v.setMainOpacity',
+    '$v.setEndOfChainCb',
 ]);

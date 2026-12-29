@@ -53,7 +53,7 @@ const MISREAD_CODES: ReadonlySet<string> = new Set([
 interface ReadError {
     item: Diagnostic;
     span: SourceSpan;
-    /** The span is around the mistake, which another error may be on. */
+    /** The span is around the mistake, which an error inside it may say. */
     isVague: boolean;
 }
 
@@ -124,15 +124,22 @@ export class TscDiagnosticReader {
                                 earlier.item.message === item.message,
                         ) &&
                     (!isVague ||
-                        !found.some(
-                            (other) =>
-                                !other.isVague &&
-                                other.item.severity ===
-                                    DiagnosticSeverity.Error &&
-                                containsSpan(span, other.span),
-                        )),
+                        (!this.hasOwnErrorIn(span) &&
+                            !found.some(
+                                (other) =>
+                                    (!other.isVague ||
+                                        !isSameSpan(span, other.span)) &&
+                                    other.item.severity ===
+                                        DiagnosticSeverity.Error &&
+                                    containsSpan(span, other.span),
+                            ))),
             )
             .map(({ item }) => item);
+    }
+
+    /** Whether one of the patch's own errors is in `span`. */
+    private hasOwnErrorIn(span: SourceSpan): boolean {
+        return this.ownErrors.some((own) => containsSpan(span, own));
     }
 
     private readOne(item: Diagnostic): ReadError[] {

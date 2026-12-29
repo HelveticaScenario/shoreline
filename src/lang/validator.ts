@@ -29,6 +29,7 @@ import {
     type AnalyzedBinding,
     type HoistResolution,
 } from './hoistAnalysis';
+import { missingMemberErrors } from './missingMembers';
 import { oncePer } from './oncePer';
 import type { ParseResult } from './parser';
 import {
@@ -38,9 +39,13 @@ import {
     importError,
     namedValueError,
 } from './patchSyntax';
+import { pictureReadErrors } from './pictureReads';
 import { templateBody } from './prettierQuotes';
 import { buildScopes, type Binding, type ScopeIndex } from './scope';
+import { suffixError } from './suffixErrors';
 import { labelTargetMessage, parseTrackLabel } from './trackLabels';
+import { trackKindOf } from './trackKinds';
+import { pictureNumberError } from './videoErrors';
 import { walkAst, type AncestorStep } from './walk';
 
 /** The `` $`...` `` that a `$'...'` or `$"..."` stands for. */
@@ -109,11 +114,22 @@ function declaredNames(scopes: ScopeIndex): Set<string> {
     return names;
 }
 
-function misplacedLabelMessage({ body, label }: LabeledStatement): string {
+function misplacedLabelMessage(
+    { body, label }: LabeledStatement,
+    scopes: ScopeIndex,
+): string {
     const { name } = label;
     const parsed = parseTrackLabel(name);
     if ('error' in parsed) {
-        return parsed.error;
+        // A channel that no sound can have is a number that no picture has.
+        const isNumbered = /\$\d+m?$/.test(name);
+        return (
+            (isNumbered &&
+                body.type === 'ExpressionStatement' &&
+                trackKindOf(body.expression, scopes) === 'video' &&
+                pictureNumberError(name)) ||
+            parsed.error
+        );
     }
     if (body.type !== 'ExpressionStatement') {
         return labelTargetMessage(name);
@@ -126,9 +142,10 @@ function misplacedLabelMessage({ body, label }: LabeledStatement): string {
 /** The patch's top-level tracks by name, in source order. */
 function readTopLevelTracks(
     program: Program,
-    declared: ReadonlySet<string>,
+    scopes: ScopeIndex,
     report: Report,
 ): Map<string, TrackStatement> {
+    const declared = declaredNames(scopes);
     const tracks = new Map<string, TrackStatement>();
     for (const statement of program.body) {
         if (isTrackStatement(statement)) {
@@ -152,46 +169,11 @@ function readTopLevelTracks(
             report(
                 'TRACK_LABEL',
                 statement.label,
-                misplacedLabelMessage(statement),
+                misplacedLabelMessage(statement, scopes),
             );
         }
     }
     return tracks;
-}
-
-/** Reports groups that no track declares, and groups inside themselves. */
-function checkGroups(
-    tracks: ReadonlyMap<string, TrackStatement>,
-    report: Report,
-): void {
-    for (const { label, name, suffix } of tracks.values()) {
-        const { group } = label.parsed;
-        if (!suffix || group === null) {
-            continue;
-        }
-        if (!tracks.has(group)) {
-            report(
-                'TRACK_LABEL',
-                suffix,
-                `\`${label.raw}\`: there is no track named ${group}`,
-            );
-            continue;
-        }
-        const visited = new Set<string>([name.value]);
-        let cursor: string | null = group;
-        while (cursor !== null) {
-            if (visited.has(cursor)) {
-                report(
-                    'TRACK_LABEL',
-                    suffix,
-                    `\`${label.raw}\`: ${name.value} plays back into ${cursor} (group cycle)`,
-                );
-                break;
-            }
-            visited.add(cursor);
-            cursor = tracks.get(cursor)?.label.parsed.group ?? null;
-        }
-    }
 }
 
 function analyzeBinding(
@@ -415,12 +397,24 @@ export const validateShorelineAst = oncePer(
         for (const error of bindingUseErrors(program, bindings)) {
             report('INLINE_BINDING', error, error.message);
         }
-        const validTrackByName = readTopLevelTracks(
-            program,
-            declaredNames(scopes),
-            report,
+        const validTrackByName = readTopLevelTracks(program, scopes, report);
+        for (const track of validTrackByName.values()) {
+            const error = suffixError(track, validTrackByName, scopes);
+            if (error !== null) {
+                report('TRACK_LABEL', track.suffix ?? track.label, error);
+            }
+        }
+        const missing = missingMemberErrors(program, scopes);
+        // Its error says to label what it shows, which can be on the screen.
+        const showsMore = missing.some(
+            ({ name }) => name === 'out' || name === '$scopeXY',
         );
-        checkGroups(validTrackByName, report);
+        for (const error of [
+            ...missing,
+            ...pictureReadErrors(program, scopes, showsMore),
+        ]) {
+            report('VIDEO', error, error.message);
+        }
         diagnostics.sort((a, b) => a.start - b.start || a.end - b.end);
 
         return {

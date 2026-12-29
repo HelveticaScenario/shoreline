@@ -58,7 +58,6 @@ const BUILTIN_CALL_PARAMS: ParamTable = {
     'phase.pulsar': ['amount', 'next'],
     'phase.pwm': ['width', 'next'],
     'phase.sync': ['ratio', 'next'],
-    scopeXY: ['signal', 'config'],
     setEndOfChainCb: ['cb'],
     setGroove: ['template'],
     setMainGain: ['gain'],
@@ -74,7 +73,7 @@ const BUILTIN_CALL_PARAMS: ParamTable = {
 
 /**
  * Positional parameter names of the methods that are not modules, as their
- * declarations name them: those of signals, patterns and video buffers.
+ * declarations name them: those of signals and patterns.
  */
 const BUILTIN_METHOD_PARAMS: ParamTable = {
     beat: ['t', 'div'],
@@ -92,7 +91,6 @@ const BUILTIN_METHOD_PARAMS: ParamTable = {
     pipeMix: ['pipeFn', 'mix'],
     playhead: ['playhead'],
     range: ['outMin', 'outMax', 'inMin', 'inMax'],
-    read: ['config'],
     ribbon: ['offset', 'length'],
     scale: ['scale'],
     scope: ['config'],
@@ -106,7 +104,6 @@ const BUILTIN_METHOD_PARAMS: ParamTable = {
     trans: ['rhs'],
     velocity: ['velocity'],
     wet: ['mix'],
-    write: ['signal'],
 };
 
 /** A pattern method with an alignment mode, which takes what it does bare. */

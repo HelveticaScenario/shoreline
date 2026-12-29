@@ -4,12 +4,16 @@ import { Check, ChevronDown } from 'lucide-react';
 import {
     type FocusEventHandler,
     type InputHTMLAttributes,
+    type MouseEventHandler,
     type PointerEventHandler,
     type ReactNode,
     useRef,
     useState,
 } from 'react';
-import { useClosePanel } from '../../keybindings/surfaceCommands';
+import {
+    focusInEditor,
+    useClosePanel,
+} from '../../keybindings/surfaceCommands';
 import { classNames } from './classNames';
 
 export function TextInput({
@@ -53,6 +57,18 @@ function SelectItem({ option }: { option: SelectOption }) {
         <BaseSelect.Item
             value={toBaseValue(option.value)}
             className="ui-select-item"
+            // macOS turns a Ctrl-click into a context menu and sends no click.
+            onContextMenu={(e) => {
+                if (e.ctrlKey) {
+                    e.preventDefault();
+                    e.currentTarget.dispatchEvent(
+                        new MouseEvent('click', {
+                            bubbles: true,
+                            ctrlKey: true,
+                        }),
+                    );
+                }
+            }}
         >
             <BaseSelect.ItemText className="ui-select-item-text">
                 {option.label}
@@ -64,15 +80,24 @@ function SelectItem({ option }: { option: SelectOption }) {
     );
 }
 
+/** The keys held during a pick. */
+interface ModifierKeys {
+    ctrlKey: boolean;
+    metaKey: boolean;
+}
+
 export interface SelectProps {
     value: string;
     options: readonly SelectItemSpec[];
-    onChange: (value: string) => void;
+    /** Hears each pick of another option, and whether Ctrl or Cmd was held. */
+    onChange: (value: string, keys: ModifierKeys) => void;
+    /** `onChange` hears a pick of the option already selected as well. */
+    reportsReselect?: boolean;
     disabled?: boolean;
     size?: 'xs' | 'sm' | 'md';
     /**
-     * Opened with the pointer, the menu gives the focus back to what had it
-     * before the press, so a dropdown beside the code never takes the typing.
+     * Opened with the pointer, the menu gives the focus back to the code editor
+     * when that had it, so a dropdown beside the code never takes the typing.
      */
     returnFocusAfterPress?: boolean;
     className?: string;
@@ -80,6 +105,8 @@ export interface SelectProps {
     title?: string;
     onPointerEnter?: PointerEventHandler<HTMLButtonElement>;
     onFocus?: FocusEventHandler<HTMLButtonElement>;
+    /** A right-click on the closed menu. */
+    onContextMenu?: MouseEventHandler<HTMLButtonElement>;
     'aria-label'?: string;
     'aria-labelledby'?: string;
 }
@@ -88,6 +115,7 @@ export function Select({
     value,
     options,
     onChange,
+    reportsReselect = false,
     disabled = false,
     size = 'md',
     returnFocusAfterPress = false,
@@ -95,6 +123,7 @@ export function Select({
     title,
     onPointerEnter,
     onFocus,
+    onContextMenu,
     'aria-label': ariaLabel,
     'aria-labelledby': ariaLabelledBy,
 }: SelectProps) {
@@ -102,8 +131,8 @@ export function Select({
     // Register on the panel stack so `shoreline.closePanel` (Escape) closes
     // only this popup rather than an enclosing Dialog.
     useClosePanel(open, () => setOpen(false));
-    /** What had the focus before the press that opened the menu. */
-    const focusBeforePress = useRef<Element | null>(null);
+    /** What the press that opened the menu took the focus from in the editor. */
+    const focusBeforePress = useRef<HTMLElement | null>(null);
 
     const flatItems = options
         .flatMap((entry) => (isOptionGroup(entry) ? entry.options : [entry]))
@@ -131,10 +160,15 @@ export function Select({
             disabled={disabled}
             open={open}
             onOpenChange={setOpen}
-            onValueChange={(next) => {
+            onValueChange={(next, { event }) => {
                 // Base UI also reports a press on the selected option.
-                if (typeof next === 'string' && next !== baseValue) {
-                    onChange(fromBaseValue(next));
+                if (
+                    typeof next === 'string' &&
+                    (reportsReselect || next !== baseValue)
+                ) {
+                    const { ctrlKey = false, metaKey = false } =
+                        event as Partial<ModifierKeys>;
+                    onChange(fromBaseValue(next), { ctrlKey, metaKey });
                 }
             }}
         >
@@ -142,7 +176,7 @@ export function Select({
                 className={triggerClasses}
                 onPointerDown={() => {
                     if (!open) {
-                        focusBeforePress.current = document.activeElement;
+                        focusBeforePress.current = focusInEditor();
                     }
                 }}
                 onKeyDown={() => {
@@ -150,6 +184,7 @@ export function Select({
                 }}
                 onPointerEnter={onPointerEnter}
                 onFocus={onFocus}
+                onContextMenu={onContextMenu}
                 title={title}
                 aria-label={ariaLabel ?? (ariaLabelledBy ? undefined : title)}
                 aria-labelledby={ariaLabelledBy}
@@ -167,14 +202,11 @@ export function Select({
                 >
                     <BaseSelect.Popup
                         className="ui-select-popup"
-                        finalFocus={() => {
-                            const before = focusBeforePress.current;
-                            return returnFocusAfterPress &&
-                                before instanceof HTMLElement &&
-                                before !== document.body
-                                ? before
-                                : true;
-                        }}
+                        finalFocus={() =>
+                            (returnFocusAfterPress &&
+                                focusBeforePress.current) ||
+                            true
+                        }
                     >
                         <BaseSelect.List className="ui-select-list">
                             {options.map((entry) =>

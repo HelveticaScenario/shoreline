@@ -73,7 +73,6 @@ export function createSessionSim(options: {
         assetStore: {} as HostAssetStore,
         bridge,
         controlQueue: {
-            clearBuffer: () => {},
             drain: () => Promise.resolve(),
         } as unknown as HostControlCommitQueue,
         docs,

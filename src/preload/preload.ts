@@ -31,6 +31,7 @@ import type {
     VideoShaderUpdate,
     VideoUniformUpdate,
 } from '../shared/video/videoGraph';
+import type { VideoMixUpdate } from '../shared/video/videoMix';
 import { type InvokeAPI, invokeAPI, invoker } from './invokeApi';
 
 /** The API beside `InvokeAPI`: the platform, event subscriptions, and calls that return nothing. */
@@ -70,6 +71,7 @@ interface PushAPI {
     onMenuCloseBuffer: (callback: () => void) => () => void;
     onMenuToggleRecording: (callback: () => void) => () => void;
     onMenuToggleMixer: (callback: () => void) => () => void;
+    onMenuToggleVideoMixer: (callback: () => void) => () => void;
     onMenuOpenSettings: (callback: () => void) => () => void;
     onMenuOpenEngineHealth: (callback: () => void) => () => void;
     onMenuOpenModuleProfile: (callback: () => void) => () => void;
@@ -81,6 +83,7 @@ interface PushAPI {
         onUniform: (
             callback: (updates: VideoUniformUpdate[]) => void,
         ) => () => void;
+        onMix: (callback: (update: VideoMixUpdate) => void) => () => void;
     };
     config: {
         onChange: (callback: (config: AppConfig) => void) => () => void;
@@ -179,6 +182,7 @@ const pushAPI: PushAPI = {
     onMenuCloseBuffer: menuEventHandler(MENU_CHANNELS.CLOSE_BUFFER),
     onMenuToggleRecording: menuEventHandler(MENU_CHANNELS.TOGGLE_RECORDING),
     onMenuToggleMixer: menuEventHandler(MENU_CHANNELS.TOGGLE_MIXER),
+    onMenuToggleVideoMixer: menuEventHandler(MENU_CHANNELS.TOGGLE_VIDEO_MIXER),
     onMenuTogglePerformanceWindow: menuEventHandler(
         MENU_CHANNELS.TOGGLE_PERFORMANCE_WINDOW,
     ),
@@ -197,6 +201,7 @@ const pushAPI: PushAPI = {
         onUniform: menuEventHandler<[VideoUniformUpdate[]]>(
             IPC_CHANNELS.VIDEO_ON_UNIFORM,
         ),
+        onMix: menuEventHandler<[VideoMixUpdate]>(IPC_CHANNELS.VIDEO_ON_MIX),
     },
     config: {
         onChange: menuEventHandler(IPC_CHANNELS.CONFIG_ON_CHANGE),

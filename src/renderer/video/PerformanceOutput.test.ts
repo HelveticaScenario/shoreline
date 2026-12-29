@@ -146,6 +146,26 @@ describe('PerformanceOutput', () => {
         );
     });
 
+    it('shows no picture once cleared, until the next frame', () => {
+        const output = new PerformanceOutput();
+        output.open();
+        const source = document.createElement('canvas');
+        source.width = 1400;
+        source.height = 800;
+        output.show(source);
+        tick(0);
+        made.draw.mockClear();
+        const composites = vi.fn();
+        output.onComposite(composites);
+        output.clear();
+        tick(16);
+        expect(composites).toHaveBeenCalledTimes(1);
+        expect(made.draw).not.toHaveBeenCalled();
+        output.show(source);
+        tick(32);
+        expect(made.draw).toHaveBeenCalledTimes(1);
+    });
+
     it('composites only when something changed', () => {
         const output = new PerformanceOutput();
         output.open();

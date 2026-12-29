@@ -8,6 +8,7 @@ import {
 import { isPatternTag } from '../astLiterals';
 import { namePath } from '../moduleNames';
 import { dotMember, unwrapAssertions } from '../nodeQueries';
+import { givesVideo } from '../videoNames';
 import {
     MODULE_GROUPS,
     type FacetParamResolver,
@@ -138,14 +139,6 @@ function stepKeys(): (name: string) => string {
     };
 }
 
-/** Whether the function `name` gives a video signal. */
-const givesVideo = (name: string) =>
-    name === 'scopeXY' ||
-    (name.startsWith('v.') && !/^v\.(toCV|buffer)$/.test(name));
-
-/** Whether the method `name` gives a video signal, whatever it is called on. */
-const isVideoMethod = (name: string) => name === 'read' || name === 'write';
-
 /** Whether the member `name` of a video signal is an audio signal. */
 const isAudioOfVideo = (name: string) =>
     name === 'toCV' || name === 'audio' || name.startsWith('_');
@@ -230,9 +223,7 @@ function methodParams(
                 : on === 'video'
                   ? video
                   : signal;
-        if (isVideoMethod(name)) {
-            on = 'video';
-        } else if (isAudioOfVideo(name)) {
+        if (isAudioOfVideo(name)) {
             on = 'signal';
         }
         return params;

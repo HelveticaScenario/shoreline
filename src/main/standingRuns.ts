@@ -1,7 +1,10 @@
 import type { Synthesizer } from '@modular/core';
 import type { StandingRun, StandingRunsRequest } from '../shared/ipcTypes';
-import type { VuMeterDef } from '../shared/dsl/vuMeterTypes';
-import { executeResultOf } from './executeResult';
+import {
+    executeResultOf,
+    type MixerReader,
+    withMixerState,
+} from './executeResult';
 import type { LspSupervisor } from './languageService/supervisor';
 import type { SubmittedRuns } from './submittedRuns';
 
@@ -18,7 +21,7 @@ export function createStandingRunsReader({
 }: {
     lspSupervisor: Pick<LspSupervisor, 'updateRunRecords'>;
     submittedRuns: SubmittedRuns;
-    synth: Pick<Synthesizer, 'getTransportState' | 'mixerFlags' | 'mixerGates'>;
+    synth: MixerReader & Pick<Synthesizer, 'getTransportState'>;
 }): (request: StandingRunsRequest) => StandingRun[] {
     return ({ editor }) => {
         const { lastAppliedUpdateId, lastCancelledUpdateId } =
@@ -46,21 +49,8 @@ export function createStandingRunsReader({
                 queued: held && waiting,
                 updateId,
             });
-            const flags = synth.mixerFlags(updateId) ?? {};
-            const meters = (result.appliedPatch?.vuMeters ??
-                []) as VuMeterDef[];
             return {
-                result: {
-                    ...result,
-                    appliedPatch: result.appliedPatch && {
-                        ...result.appliedPatch,
-                        vuMeters: meters.map((meter) => ({
-                            ...meter,
-                            ...flags[meter.key],
-                        })),
-                    },
-                    mixerGates: synth.mixerGates(updateId) ?? undefined,
-                },
+                result: withMixerState(synth, result),
                 source,
                 sourceId,
             };

@@ -6,8 +6,8 @@ import {
 } from '../../shared/video/videoGraph';
 import { alignWindow } from './alignWindow';
 import { HistoryTexture } from './HistoryTexture';
-import type { ShaderProgram } from './ShaderProgram';
 import { TapClock, TapStream } from './TapStream';
+import type { VideoProgram } from './VideoProgram';
 
 /**
  * The audio signals a shader reads, each played back against the display
@@ -128,7 +128,7 @@ export class AudioInputs {
     }
 
     /** Whether every signal `program` reads is playing. */
-    ready(program: ShaderProgram): boolean {
+    ready(program: VideoProgram): boolean {
         const has = (tap: number) => this.streams.get(tap)?.playing === true;
         return (
             program.tapSlots.every(({ tap }) => has(tap)) &&
@@ -149,7 +149,7 @@ export class AudioInputs {
      * slots of `program` it feeds, and its recent samples into the history
      * rows that show them.
      */
-    update(program: ShaderProgram): void {
+    update(program: VideoProgram): void {
         for (const { slot, tap } of program.tapSlots) {
             program.setSlot(slot, this.streams.get(tap)?.value() ?? 0);
         }

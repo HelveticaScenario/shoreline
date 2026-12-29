@@ -60,7 +60,7 @@ function makeRunner({
             onRunStarting,
             prepareSessionPatch: hostPrepare,
         },
-        controlQueue: { clearBuffer: vi.fn(), drain: () => Promise.resolve() },
+        controlQueue: { drain: () => Promise.resolve() },
         docs: { getContent },
         files: { refreshWorkspace: () => Promise.resolve() },
         isDisposed: () => disposed,

@@ -24,7 +24,7 @@ test('chain modules and .wet type on outputs, collections and named outputs', as
                 `out: $saw('c3').delay(0.25, { feedback: 2 }).wet(2)`,
                 `out: $saw($spread(0, 5, 3)).setLanes(2, { mode: 'average' })`,
                 `out: $saw('c3').addHz(2).mulHz(1.5)`,
-                `$v.osc(8).hsv().kaleid(5).wet(0.5).out()`,
+                `pic: $v.osc(8).hsv().kaleid(5).wet(0.5)`,
             ),
         ),
     ).toEqual([]);

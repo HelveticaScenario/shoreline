@@ -216,6 +216,7 @@ describe('panel writeback through a text model', () => {
         const mixer = new MixerController({
             setMixerMuteSolo: () => Promise.resolve({}),
             setModuleParam: noopParam,
+            setVideoStrip: () => Promise.resolve(),
         });
         mixer.edits.attachEditor({
             getModel: () => model,
@@ -223,7 +224,12 @@ describe('panel writeback through a text model', () => {
         } as unknown as editor.IStandaloneCodeEditor);
         mixer.edits.setCodeStyle(CODE_STYLE);
         mixer.edits.setVisibleBuffer(SOURCE_ID);
-        mixer.commit(outputs, anchors, SOURCE_ID);
+        mixer.commit({
+            anchors,
+            outputs,
+            sourceId: SOURCE_ID,
+            videoStrips: [],
+        });
 
         mixer.gain.change('kick', -6, false);
         mixer.gain.commit('kick', false);

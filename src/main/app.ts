@@ -92,6 +92,7 @@ import {
     isLiveVideoUpdate,
     pullVideo,
     setVideoControl,
+    setVideoMix,
     setVideoTapSource,
     setVideoTarget,
 } from './videoBridge';
@@ -120,6 +121,7 @@ import {
 } from './performanceWindow';
 import { PlayedRuns } from './playedRuns';
 import { createSlotRuns } from './slotRuns';
+import { withMixerState } from './executeResult';
 import { createStandingRunsReader } from './standingRuns';
 import { SubmittedRuns } from './submittedRuns';
 import { PatchRuns } from './dsl/patchRuns';
@@ -1156,7 +1158,6 @@ const {
     startSlotRun,
     tryCommitStagedSessionPatch,
     validatePlaybackCandidate,
-    withMixerGates,
 } = createSlotRuns({
     activeWorkspaceRoot,
     appliedPatch,
@@ -1183,7 +1184,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
     const stagedCommit = tryCommitStagedSessionPatch(request);
     if (stagedCommit) {
         patchRuns.cancel();
-        return withMixerGates(stagedCommit);
+        return withMixerState(synth, stagedCommit);
     }
     const started = startSlotRun(request);
     try {
@@ -1209,7 +1210,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
         }
         const result = await run;
         return result
-            ? withMixerGates(result)
+            ? withMixerState(synth, result)
             : { cancelled: true, success: false };
     } catch (error) {
         return {
@@ -1382,8 +1383,31 @@ registerIPCHandler(
     },
 );
 
-registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (key, mute, solo) =>
-    synth.setMixerMuteSolo(key, mute, solo),
+registerIPCHandler('SYNTH_SET_MIXER_MUTE_SOLO', (sourceId, key, mute, solo) => {
+    // Another buffer's patch can have a track of the same name.
+    if (!playedRuns.takesEdits(sourceId)) {
+        return null;
+    }
+    const { gates, video } = synth.setMixerMuteSolo(key, mute, solo);
+    setVideoMix({ mixes: video });
+    return gates;
+});
+
+registerIPCHandler(
+    'SYNTH_SET_VIDEO_STRIP',
+    (sourceId, key, edit, rampSeconds) => {
+        // Another buffer's patch can have a track of the same name.
+        if (playedRuns.takesEdits(sourceId)) {
+            setVideoMix({
+                mixes: synth.setVideoStrip(key, edit),
+                rampSeconds,
+            });
+        }
+    },
+);
+
+registerIPCHandler('SYNTH_GET_VIDEO_MIX', (updateId) =>
+    synth.videoMix(updateId),
 );
 
 registerIPCHandler(
@@ -2810,6 +2834,20 @@ const createMenu = (): void => {
                         'CmdOrCtrl+Shift+M',
                     ),
                     label: 'Toggle Mixer',
+                },
+                {
+                    click: () => {
+                        if (mainWindow && !mainWindow.isDestroyed()) {
+                            mainWindow.webContents.send(
+                                MENU_CHANNELS.TOGGLE_VIDEO_MIXER,
+                            );
+                        }
+                    },
+                    ...menuShortcut(
+                        'shoreline.toggleVideoMixer',
+                        'CmdOrCtrl+Shift+B',
+                    ),
+                    label: 'Toggle Video Mixer',
                 },
                 // Publish the window as a Syphon source (macOS 14+ only; hidden
                 // elsewhere so the helper never crash-loops on an unsupported OS).

@@ -158,25 +158,41 @@ export declare class Synthesizer {
    */
   getModuleParams(moduleIds: Array<string>): Record<string, any>
   /**
-   * Set mixer strip `key`'s mute and solo (each left out keeps its value)
-   * in the playing patch and any queued one, and in a patch update still
-   * compiling once it arrives, and send the mute modules whose gates
-   * change. Returns whether each strip of the playing patch is heard, by
-   * key.
+   * Set the mute and solo of mixer strip `key`, sound or picture (each left
+   * out keeps its value), in the playing patch and any queued one, and in a
+   * patch update still compiling once it arrives, and send the mute modules
+   * whose gates change. Returns which strips are then heard or shown.
    */
-  setMixerMuteSolo(key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): Record<string, boolean>
+  setMixerMuteSolo(key: string, mute?: boolean | undefined | null, solo?: boolean | undefined | null): MixerClick
   /**
-   * Whether each mixer strip of update `update_id`'s patch is heard, by
-   * key, with every mute and solo click it has taken. `null` when that
-   * patch has no mixer or has been replaced.
+   * Move the blend and levels of video track `key`, or the opacity of the
+   * finished screen when `key` is `null`, in the playing patch and any
+   * queued one, and in a patch update still compiling once it arrives.
+   * Returns how the pictures of each patch reached then mix, the playing
+   * one first. Throws, changing nothing, when the playing patch lacks the
+   * track or the control, a signal or a slider sets that level, or a number
+   * is not finite.
+   */
+  setVideoStrip(key: string | undefined | null, edit: VideoStripEdit): Array<VideoMixState>
+  /**
+   * Whether each mixer strip of update `update_id`'s patch is heard or
+   * shown, by key, with every mute and solo click it has taken. `null` when that
+   * patch has no mixer or has been replaced, cancelled or stopped.
    */
   mixerGates(updateId: number): Record<string, boolean> | null
   /**
-   * The mute and solo of each mixer strip of update `update_id`'s patch,
-   * by key, with every click it has taken. `null` when that patch has no
-   * mixer or has been replaced.
+   * The mixer of update `update_id`'s patch, with every click and move it
+   * has taken. `null` when that patch has no mixer or has been
+   * replaced, cancelled or stopped.
    */
-  mixerFlags(updateId: number): Record<string, MixerFlags> | null
+  mixerSpec(updateId: number): PatchMixerSpec | null
+  /**
+   * Which video tracks of update `update_id`'s patch show, and how each
+   * mixes, with every click and move it has taken. An update still
+   * waiting for its bar or beat answers too. `null` when that patch has no
+   * video track or has been replaced, cancelled or stopped.
+   */
+  videoMix(updateId: number): VideoMixState | null
   startRecording(path?: string | undefined | null): string
   stopRecording(): RecordingResult | null
   isRecording(): boolean
@@ -531,10 +547,15 @@ export interface MidiInputInfo {
 /** Shortest history a piano roll takes, in bars. */
 export const MIN_PIANOROLL_HISTORY: number
 
-/** Whether a mixer strip is muted and whether it is soloed. */
-export interface MixerFlags {
-  mute: boolean
-  solo: boolean
+/** What a mute or solo click leaves playing. */
+export interface MixerClick {
+  /** Whether each strip of the playing patch is heard or shown, by key. */
+  gates: Record<string, boolean>
+  /**
+   * The pictures of each patch the click reached that has video tracks:
+   * the playing one, then the one waiting for its bar or beat.
+   */
+  video: Array<VideoMixState>
 }
 
 /**
@@ -857,6 +878,43 @@ export interface ValidationError {
 /** Samples of history each video tap keeps. */
 export const VIDEO_HISTORY_LEN: number
 
+/** The state of every video track of update `update_id`'s patch. */
+export interface VideoMixState {
+  updateId: number
+  /** In source order: the lowest layer first. */
+  strips: Array<VideoStripState>
+  /** The opacity of the finished screen, or `None` when a signal sets it. */
+  mainOpacity?: number
+}
+
+/**
+ * The controls one move sets. What is left out, `levels` as a whole or any
+ * one of them, stays as it is.
+ */
+export interface VideoStripEdit {
+  blend?: VideoBlend
+  /** Each a finite number. The renderer holds it in its range. */
+  levels?: VideoLevels
+}
+
+/** How one video track mixes, and what its mute and solo come to. */
+export interface VideoStripState {
+  key: string
+  blend: VideoBlend
+  levels: VideoLevels
+  /**
+   * The track's layer shows in its group, or in its picture without one,
+   * after its mute and the solos. The groups around it have their own.
+   */
+  shown: boolean
+  /**
+   * The track's name gives its picture to the tracks that read it. Only
+   * its own mute empties it, unless it is soloed too. A solo elsewhere never
+   * does, so a soloed track keeps the pictures it reads.
+   */
+  readable: boolean
+}
+
 /** New samples of a video tap, with the count to pass back as `since`. */
 export interface VideoTapChunk {
   head: number
@@ -950,7 +1008,7 @@ export interface DocTableSchema {
   rows: Array<Array<string>>
 }
 
-/** One track, group, or bus channel strip in [`PatchMixerSpec`]. */
+/** One track, group, or bus channel strip of sound in [`PatchMixerSpec`]. */
 export interface MixerStripSpec {
   key: string
   kind: string
@@ -1105,9 +1163,12 @@ export interface PatchGraph {
   mixer?: PatchMixerSpec
 }
 
-/** Every strip of a patch's mixer, in source order. */
+/** Every strip of a patch's mixer. */
 export interface PatchMixerSpec {
+  /** The strips of sound, in source order. */
   strips: Array<MixerStripSpec>
+  /** The patch's pictures. `None` when it has no video track. */
+  video?: VideoMixerSpec
 }
 
 export interface PositionalArg {
@@ -1373,6 +1434,70 @@ export type StereoMode = /**
 export type StripKind =  'track'|
 'group'|
 'bus';
+
+/** How a video track's picture covers the ones under it. */
+export type VideoBlend =  'normal'|
+'add'|
+'screen'|
+'multiply'|
+'difference'|
+'lighten'|
+'darken'|
+'overlay'|
+'softLight'|
+'hardLight'|
+'colorDodge'|
+'colorBurn';
+
+/**
+ * What the numeric options of a video track are set to, as the patch or the
+ * mixer writes them. In a patch, `None` is an option that a sound signal or a
+ * slider sets, whose value only the renderer knows; in an edit, one that stays
+ * as it is. The renderer holds each value in its range.
+ */
+export interface VideoLevels {
+  /** 0 is unseen, 1 is the picture as it is. */
+  opacity?: number
+  /** How far the picture moves right, in widths of the frame. */
+  x?: number
+  /** How far the picture moves up, in heights of the frame. */
+  y?: number
+  /** The size of the picture about its center. 1 fills the frame. */
+  zoom?: number
+  /** Turns added to every hue. */
+  hue?: number
+  /** 0 is gray, 1 is the picture's own colors. */
+  saturation?: number
+}
+
+/** The video tracks of a patch, in source order: the lowest layer first. */
+export interface VideoMixerSpec {
+  strips: Array<VideoStripSpec>
+  /**
+   * The opacity of the finished screen, over black. `None` when a sound
+   * signal or a slider sets it.
+   */
+  mainOpacity?: number
+}
+
+/** One video track in [`VideoMixerSpec`]. */
+export interface VideoStripSpec {
+  /** The track's key, which no sound strip of the patch shares. */
+  key: string
+  /**
+   * The number of the picture this track shows in, through the groups around
+   * it, up to 15. 0 is the screen.
+   */
+  picture: number
+  /** The key of the group's strip this track plays into. */
+  group?: string
+  /** Other tracks can play into this one. */
+  isGroup: boolean
+  mute: boolean
+  solo: boolean
+  blend: VideoBlend
+  levels: VideoLevels
+}
 
 /** One VU meter's loudness snapshot, joined to its `VuMeterSpec` by `module_id`. */
 export interface VuMeterFrame {

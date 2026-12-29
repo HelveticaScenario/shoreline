@@ -26,6 +26,7 @@ import { FILE_START } from './lspHelpers';
 import { groupCompletions } from './groupCompletions';
 import { midiStringCompletions, midiValueCompletions } from './midiCompletions';
 import { moduleLabels } from './moduleItems';
+import { readPictures } from './pictureCompletions';
 import type { RequestContext, ServerServices } from './serverServices';
 import { askTsc } from './tscQuery';
 
@@ -61,6 +62,10 @@ function directCompletions(
         return devices
             ? { items: devices, only: true }
             : (assetCompletions(services, doc, string) ?? NONE);
+    }
+    const pictures = readPictures(doc, offset);
+    if (pictures) {
+        return { items: pictures, only: true };
     }
     const devices = midiValueCompletions(services, doc, offset);
     return devices

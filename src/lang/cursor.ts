@@ -11,14 +11,25 @@ import { linkBefore, NAME_PART, unwrapExpression } from './nodeQueries';
 import type { ParseResult } from './parser';
 import { nodesAround, nodesAt } from './walk';
 
+/** The expression that `statement` has a label for, whether or not it is right. */
+function labelledValue(statement: ShorelineNode): ShorelineNode | null {
+    if (isTrackStatement(statement)) {
+        return statement.body;
+    }
+    return statement.type === 'LabeledStatement' &&
+        statement.body.type === 'ExpressionStatement'
+        ? statement.body.expression
+        : null;
+}
+
 /**
  * The word that starts the top-level statement at `offset`, when it is all the
- * statement has or is followed by a `:`.
+ * statement has or is followed by a `:`, with the value it labels.
  */
 export function leadingWord(
     { body }: Program,
     offset: number,
-): (SourceSpan & { isLabel: boolean }) | null {
+): (SourceSpan & { isLabel: boolean; value: ShorelineNode | null }) | null {
     const statement = body.find(
         ({ end, start }) => start < offset && offset <= end,
     );
@@ -34,7 +45,12 @@ export function leadingWord(
           ? statement.expression
           : null;
     return word && word.start === statement.start && offset <= word.end
-        ? { end: word.end, isLabel, start: word.start }
+        ? {
+              end: word.end,
+              isLabel,
+              start: word.start,
+              value: labelledValue(statement),
+          }
         : null;
 }
 

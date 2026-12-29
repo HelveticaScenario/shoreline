@@ -39,6 +39,18 @@ describe('API methods and functions', () => {
         );
     });
 
+    test('the main opacity of the video has its documented range', async () => {
+        const { fixes } = await fixesAt(`$v.setMainOpacity(0.|5)`);
+        expect(await apply(wrapFix(fixes))).toBe(
+            `$v.setMainOpacity($slider('opacity', 0.5, 0, 1))`,
+        );
+    });
+
+    test('the number of a picture takes no control', async () => {
+        const { fixes } = await fixesAt(`$v.src(1|)`);
+        expect(fixes).toEqual([]);
+    });
+
     test('.super takes the same controls as $super', async () => {
         const { fixes } = await fixesAt('$`c3 e3`.super((f) => $saw(f)|)');
         expect(await apply(addFix(fixes, 'detune'))).toBe(
@@ -123,9 +135,9 @@ describe('API methods and functions', () => {
 
 describe('video', () => {
     test('video functions and chains resolve', async () => {
-        const direct = await fixesAt(`$v.out($v.osc(4|, $v.time))`);
+        const direct = await fixesAt(`back: $v.osc(4|, $v.time)`);
         expect(await apply(wrapFix(direct.fixes))).toBe(
-            `$v.out($v.osc($slider('freq', 4, 0, 5), $v.time))`,
+            `back: $v.osc($slider('freq', 4, 0, 5), $v.time)`,
         );
         const chain = await fixesAt(`$v.time.osc(0.|1)`);
         expect(await apply(wrapFix(chain.fixes))).toBe(
@@ -139,7 +151,7 @@ describe('video', () => {
 
     test('a video config takes member defaults from `@param config.*`', async () => {
         const { fixes } = await fixesAt(
-            `$v.out($v.ramp('angular', { rotate: 0.125, | }))`,
+            `back: $v.ramp('angular', { rotate: 0.125, | })`,
         );
         expect(addTitles(fixes)).toEqual([
             `Add slider for 'zoom'`,
@@ -147,20 +159,20 @@ describe('video', () => {
             `Add slider for 'shiftY'`,
         ]);
         expect(await apply(addFix(fixes, 'zoom'))).toBe(
-            `$v.out($v.ramp('angular', { rotate: 0.125, zoom: $slider('zoom', 1, 0, 5) }))`,
+            `back: $v.ramp('angular', { rotate: 0.125, zoom: $slider('zoom', 1, 0, 5) })`,
         );
         const wrap = await fixesAt(
-            `$v.out($v.ramp('angular', { rotate: 0.1|25 }))`,
+            `back: $v.ramp('angular', { rotate: 0.1|25 })`,
         );
         expect(await apply(wrapFix(wrap.fixes))).toBe(
-            `$v.out($v.ramp('angular', { rotate: $slider('rotate', 0.125, 0, 5) }))`,
+            `back: $v.ramp('angular', { rotate: $slider('rotate', 0.125, 0, 5) })`,
         );
     });
 
     test('a video config is created when the call has none', async () => {
-        const { fixes } = await fixesAt(`$v.out($v.ramp('radial'|))`);
+        const { fixes } = await fixesAt(`back: $v.ramp('radial'|)`);
         expect(await apply(addFix(fixes, 'zoom'))).toBe(
-            `$v.out($v.ramp('radial', { zoom: $slider('zoom', 1, 0, 5) }))`,
+            `back: $v.ramp('radial', { zoom: $slider('zoom', 1, 0, 5) })`,
         );
     });
 
@@ -181,7 +193,7 @@ describe('video', () => {
         );
     });
 
-    test('chain-only functions and buffers document their own defaults', async () => {
+    test('chain-only functions document their own defaults', async () => {
         const scroll = await fixesAt(`$v.time.scroll(0.1|)`);
         expect(await apply(addFix(scroll.fixes, 'y'))).toBe(
             `$v.time.scroll(0.1, $slider('y', 0, 0, 5))`,
@@ -190,45 +202,63 @@ describe('video', () => {
         expect(await apply(addFix(tint.fixes, 'saturation'))).toBe(
             `$v.time.tint(0.3, $slider('saturation', 1, 0, 5))`,
         );
-        const read = await fixesAt(`$v.buffer().read({ | })`);
-        expect(await apply(addFix(read.fixes, 'zoom'))).toBe(
-            `$v.buffer().read({ zoom: $slider('zoom', 1, 0, 5) })`,
-        );
     });
 
     test('a video input without a numeric default is wrapped, never added', async () => {
-        const { fixes } = await fixesAt(`$v.out($v.noise(4, 0, { | }))`);
+        const { fixes } = await fixesAt(`back: $v.noise(4, 0, { | })`);
         expect(addTitles(fixes)).toEqual([]);
     });
 
     test('a video input written as a number wraps', async () => {
-        const { fixes } = await fixesAt(`$v.out($v.noise(4, 0, { mapX: 2| }))`);
+        const { fixes } = await fixesAt(`back: $v.noise(4, 0, { mapX: 2| })`);
         expect(await apply(wrapFix(fixes))).toBe(
-            `$v.out($v.noise(4, 0, { mapX: $slider('mapX', 2, 0, 5) }))`,
+            `back: $v.noise(4, 0, { mapX: $slider('mapX', 2, 0, 5) })`,
         );
     });
 
     test('a video receiver takes the video member of a shared name', async () => {
-        const range = await fixesAt(`$v.out($v.osc(4).range(0.|2, 1))`);
+        const range = await fixesAt(`back: $v.osc(4).range(0.|2, 1)`);
         expect(await apply(wrapFix(range.fixes))).toBe(
-            `$v.out($v.osc(4).range($slider('min', 0.2, 0, 5), 1))`,
+            `back: $v.osc(4).range($slider('min', 0.2, 0, 5), 1)`,
         );
-        const fold = await fixesAt(`$v.out($v.osc(4).fold(2|))`);
+        const fold = await fixesAt(`back: $v.osc(4).fold(2|)`);
         expect(wrapFix(fold.fixes).title).toBe(`Wrap 'gain' in $slider`);
         expect(addTitles(fold.fixes)).toEqual([]);
-        const mult = await fixesAt(`$v.out($v.osc(4).mult(2|))`);
+        const mult = await fixesAt(`back: $v.osc(4).mult(2|)`);
         expect(wrapFix(mult.fixes).title).toBe(`Wrap 'b' in $slider`);
     });
 
     test('the family follows consts, channels, and video values', async () => {
-        const bound = await fixesAt(`const o = $v.osc(4)\n$v.out(o.fold(2|))`);
+        const bound = await fixesAt(`const o = $v.osc(4)\nback: o.fold(2|)`);
         expect(wrapFix(bound.fixes).title).toBe(`Wrap 'gain' in $slider`);
-        const channel = await fixesAt(
-            `$v.out($v.time.osc(0.1).r.range(0|, 1))`,
-        );
+        const channel = await fixesAt(`back: $v.time.osc(0.1).r.range(0|, 1)`);
         expect(wrapFix(channel.fixes).title).toBe(`Wrap 'min' in $slider`);
-        const value = await fixesAt(`$v.out($v.time.range(0|, 1))`);
+        const track = await fixesAt(`glow: back.range(0|, 1)\nback: $v.osc(4)`);
+        expect(wrapFix(track.fixes).title).toBe(`Wrap 'min' in $slider`);
+        const value = await fixesAt(`back: $v.time.range(0|, 1)`);
         expect(wrapFix(value.fixes).title).toBe(`Wrap 'min' in $slider`);
+    });
+
+    test("a picture's track options have their documented ranges", async () => {
+        const added: Record<string, string | undefined> = {};
+        for (const name of ['opacity', 'x', 'y', 'hue', 'saturation']) {
+            const { fixes } = await fixesAt(
+                `pic: $v.osc(4).track({ zoom: 0.5, | })`,
+            );
+            const text = await apply(addFix(fixes, name));
+            added[name] = /\$slider\([^)]*\)/.exec(text)?.[0];
+        }
+        expect(added).toEqual({
+            hue: `$slider('hue', 0, -0.5, 0.5)`,
+            opacity: `$slider('opacity', 1, 0, 1)`,
+            saturation: `$slider('saturation', 1, 0, 2)`,
+            x: `$slider('x', 0, -1, 1)`,
+            y: `$slider('y', 0, -1, 1)`,
+        });
+        const zoom = await fixesAt(`pic: $v.osc(4).track({ zoom: 0.|5 })`);
+        expect(await apply(wrapFix(zoom.fixes))).toBe(
+            `pic: $v.osc(4).track({ zoom: $slider('zoom', 0.5, 0, 4) })`,
+        );
     });
 
     test('a video call returning audio leaves the video family', async () => {

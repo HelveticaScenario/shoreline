@@ -328,7 +328,6 @@ export function finalizeEdits(
     source: string,
     nextSource: string,
     edits: SourceEdit[],
-    extra?: { dropsTrack?: boolean },
 ): ComputedControlCommit {
     const nonEmpty = edits.filter(
         (e) => e.start !== e.end || e.text.length > 0,
@@ -342,9 +341,6 @@ export function finalizeEdits(
     return {
         edits: nonEmpty,
         nextSource,
-        result: {
-            applied: true,
-            ...(extra?.dropsTrack ? { dropsTrack: true } : {}),
-        },
+        result: { applied: true },
     };
 }

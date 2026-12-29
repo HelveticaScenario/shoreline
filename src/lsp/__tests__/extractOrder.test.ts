@@ -378,3 +378,62 @@ extracts('A name nothing else has', [
         },
     ],
 ]);
+
+extracts('No constant past a call that sets what the patch has one of', [
+    [
+        'the main gain',
+        'const result = [$setMainGain(2), «$setMainGain(1)»]',
+        {
+            function: [
+                'function extractedFn() {',
+                '  return $setMainGain(1)',
+                '}',
+                'const result = [$setMainGain(2), extractedFn()]',
+            ],
+        },
+    ],
+    [
+        'the main opacity of the video',
+        'const result = [$v.setMainOpacity(1), «$v.setMainOpacity(0)»]',
+        {
+            function: [
+                'function extractedFn() {',
+                '  return $v.setMainOpacity(0)',
+                '}',
+                'const result = [$v.setMainOpacity(1), extractedFn()]',
+            ],
+        },
+    ],
+    [
+        'the main opacity, set through a name',
+        [
+            'const v = $v',
+            'const result = [v.setMainOpacity(1), «v.setMainOpacity(0)»]',
+        ],
+        {
+            function: [
+                'const v = $v',
+                'function extractedFn() {',
+                '  return v.setMainOpacity(0)',
+                '}',
+                'const result = [v.setMainOpacity(1), extractedFn()]',
+            ],
+        },
+    ],
+    [
+        'the main function of the video',
+        [
+            'const f = (mix: VideoSignal) => mix.hue(0.5)',
+            'const result = [$v.setMainOpacity(1), «$v.setEndOfChainCb(f)»]',
+        ],
+        {
+            function: [
+                'const f = (mix: VideoSignal) => mix.hue(0.5)',
+                'function extractedFn() {',
+                '  return $v.setEndOfChainCb(f)',
+                '}',
+                'const result = [$v.setMainOpacity(1), extractedFn()]',
+            ],
+        },
+    ],
+]);

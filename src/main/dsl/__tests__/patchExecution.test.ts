@@ -72,12 +72,20 @@ describe('a patch that is refused', () => {
         },
     );
 
-    it('is one that never finishes', async () => {
-        const { errors } = await refused(
-            ['const spin = (() => { while (true) {} })()', 'lead: $sine("g4")'],
-            { executionTimeoutMs: 200 },
-        );
-        expect(errors).toEqual([expect.stringMatching(/timed out/)]);
+    it.each([
+        ['itself', 'const spin = (() => { while (true) {} })()'],
+        ['in $setEndOfChainCb', '$setEndOfChainCb(() => { while (true) {} })'],
+        [
+            'in $v.setEndOfChainCb',
+            'back: $v.osc(4)\n$v.setEndOfChainCb(() => { while (true) {} })',
+        ],
+    ])('is one that never finishes %s', async (_where, line) => {
+        const { errors } = await refused([line, 'lead: $sine("g4")'], {
+            executionTimeoutMs: 200,
+        });
+        expect(errors).toEqual([
+            expect.stringMatching(/timed out after 0\.2s/),
+        ]);
     });
 
     it('is one whose compiled code has an error, marked in the source', async () => {

@@ -1,7 +1,6 @@
 /**
  * The DSL's global functions: their TypeScript declarations and docs, which
  * the generated Monaco typings and the Docs panel's Globals page both read.
- * `$scopeXY` is documented with the video namespace (`videoDocs.ts`).
  */
 import type { FunctionDoc, ReferenceEntry } from './referenceDocs';
 import { functionToReferenceEntry } from './referenceDocs';
@@ -554,7 +553,7 @@ export const GLOBALS: FunctionDoc[] = [
         docs: {
             categories: ['mixer'],
             description:
-                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays.',
+                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays. Pictures group with `$v.group`.',
             examples: [
                 {
                     code: 'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp()).track({ gain: 4 })',

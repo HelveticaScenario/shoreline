@@ -126,5 +126,7 @@ drums: $group((mix) => mix.comp())
 bass: $saw($`c2*8`).lpf('c4').comp({ sidechain: drums, ratio: 4 })
 ```
 
+The name of a group of pictures, from `$v.group()`, reads the same way.
+
 A track's name can't be given a new value, and a label only declares a track
 at the top level of the patch, outside any block.

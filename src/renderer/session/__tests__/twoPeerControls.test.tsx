@@ -3,8 +3,8 @@
 /**
  * Every control a peer moves plays and shows on the other peer as it moves,
  * not only once it lands in the shared doc: sliders and mixer faders during
- * the drag, toggles and momentary buttons on press and release, and mute and
- * solo on click. A momentary button held by a peer that leaves is released.
+ * the drag, toggles and momentary buttons on press and release, and mute, solo
+ * and blend on click. A momentary button held by a peer that leaves is released.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +21,9 @@ vi.mock('../../components/monaco/languageServer/formatStatement', () => ({
 
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import type { SliderDefinition } from '../../../shared/dsl/sliderTypes';
+import { mixerControlLockId } from '../../../shared/controlLockIds';
+import { videoTrack } from '../../../shared/video/__tests__/stripState';
+import { VIDEO_MAIN_KEY } from '../../../shared/video/videoMix';
 import { startSession } from './sessionFixture';
 import { waitFor, type Peer } from './sessionPeers';
 
@@ -31,6 +34,7 @@ const MAIN = [
     "const hit = $btn('hit')",
     "const drone = $toggleBtn('drone', false)",
     "bass: $saw('c2').lpf(cutoff).mul(hit).mul(drone)",
+    'trail$1: $v.src(1)',
     '',
 ].join('\n');
 
@@ -203,6 +207,232 @@ describe('controls in a session reach every peer live', () => {
                 guest.engine.muteSolo.get('bass')?.mute === false,
             'the unmute on the guest',
         );
+    });
+
+    it('solos a picture on the other peer at once, in its engine and its code', async () => {
+        const { host, guest } = await running();
+        for (const peer of [host, guest]) {
+            peer.showVideoTrack('main.sl', 'trail', 1);
+        }
+        guest.run(() => guest.mixer.tracks.toggle('trail', 'solo', false));
+        await waitFor(
+            () =>
+                host.mixer.store.strip('trail')?.solo === true &&
+                host.engine.muteSolo.get('trail')?.solo === true,
+            'the solo on the host',
+        );
+        await waitFor(
+            () => host.mixer.store.getSnapshot().gates.get('trail') === true,
+            "the host's gates",
+        );
+        const soloed = MAIN.replace('trail$1', 'S_trail$1');
+        await waitFor(
+            () =>
+                host.text('main.sl') === soloed &&
+                guest.text('main.sl') === soloed,
+            'the solo in the code of both',
+        );
+    });
+
+    /** Both peers show the mixer of the picture `trail`. */
+    const withPictures = async () => {
+        const peers = await running();
+        for (const peer of [peers.host, peers.guest]) {
+            peer.showVideoTrack('main.sl', 'trail', 1);
+        }
+        return peers;
+    };
+    const opacity = (peer: Peer, key = 'trail') =>
+        peer.mixer.store.videoStrip(key)?.levels.opacity;
+    /** Waits until both peers have `text` in their editors. */
+    const bothRead = ({ guest, host }: Record<string, Peer>, text: string) =>
+        waitFor(
+            () => [host, guest].every((peer) => peer.text('main.sl') === text),
+            `both to read ${text}`,
+        );
+    const withOptions = (options: string) =>
+        MAIN.replace('$v.src(1)', `$v.src(1).track({ ${options} })`);
+
+    it("moves a picture's fader on the other peer during the drag, and locks it there", async () => {
+        const { host, guest } = await withPictures();
+        const lock = mixerControlLockId('trail', 'opacity');
+        const isLocked = () =>
+            host.snapshot().controlLocks?.['main.sl']?.[lock] !== undefined;
+        guest.run(() => {
+            guest.mixer.edits.setControlLock('trail', 'opacity', true);
+            guest.mixer.video.change('trail', 'opacity', 0.5, false);
+        });
+        await waitFor(() => opacity(host) === 0.5, 'the drag on the host');
+        expect(host.engine.videoMoves).toEqual([
+            {
+                edit: { levels: { opacity: 0.5 } },
+                key: 'trail',
+                rampSeconds: 0.08,
+            },
+        ]);
+        await waitFor(isLocked, "the lock in the host's mixer");
+        guest.run(() =>
+            guest.mixer.video.commit('trail', 'opacity', 0.25, false),
+        );
+        await bothRead({ guest, host }, withOptions('opacity: 0.25'));
+        await waitFor(() => opacity(host) === 0.25, 'the release on the host');
+        await waitFor(() => !isLocked(), 'the lock to go');
+    });
+
+    it('fades the finished screen on the other peer', async () => {
+        const { host, guest } = await withPictures();
+        host.run(() =>
+            host.mixer.video.commit(VIDEO_MAIN_KEY, 'opacity', 0.5, false),
+        );
+        await waitFor(
+            () => opacity(guest, VIDEO_MAIN_KEY) === 0.5,
+            'the fade on the guest',
+        );
+        expect(guest.engine.videoMoves.at(-1)?.key).toBeNull();
+        await bothRead({ guest, host }, `${MAIN}$v.setMainOpacity(0.5)\n`);
+    });
+
+    it('blends a picture on the other peer at once, and both ways', async () => {
+        const { host, guest } = await withPictures();
+        const blend = (peer: Peer) =>
+            peer.mixer.store.videoStrip('trail')?.blend;
+        guest.run(() => guest.mixer.video.setBlend('trail', 'screen', false));
+        await waitFor(() => blend(host) === 'screen', 'the blend on the host');
+        await bothRead({ guest, host }, withOptions("blend: 'screen'"));
+        host.run(() => host.mixer.video.setBlend('trail', 'normal', false));
+        await waitFor(
+            () => blend(guest) === 'normal',
+            'the plain blend on the guest',
+        );
+        await bothRead({ guest, host }, MAIN);
+    });
+
+    it("lets a peer solo a track in a group while the other moves the group's fader", async () => {
+        const source = [
+            'dot$shapes: $v.shape(0.1)',
+            'shapes: $v.group((mix) => mix.bloom())',
+            '',
+        ].join('\n');
+        const peers = await startSession({ 'main.sl': source }, 'main.sl');
+        cleanup = peers.dispose;
+        const { host, guest } = peers;
+        for (const peer of [host, guest]) {
+            peer.showStrips(
+                'main.sl',
+                [],
+                [
+                    videoTrack('dot', { group: 'shapes' }),
+                    videoTrack('shapes', { isGroup: true }),
+                ],
+            );
+        }
+        guest.run(() => {
+            guest.mixer.edits.setControlLock('shapes', 'opacity', true);
+            guest.mixer.video.change('shapes', 'opacity', 0.75, false);
+        });
+        await waitFor(() => opacity(host, 'shapes') === 0.75, 'the drag');
+        host.run(() => host.mixer.tracks.toggle('dot', 'solo', false));
+        await waitFor(
+            () => guest.mixer.store.strip('dot')?.solo === true,
+            'the solo on the guest',
+        );
+        guest.run(() =>
+            guest.mixer.video.commit('shapes', 'opacity', 0.5, false),
+        );
+        await bothRead(
+            { guest, host },
+            [
+                'S_dot$shapes: $v.shape(0.1)',
+                'shapes: $v.group((mix) => mix.bloom()).track({ opacity: 0.5 })',
+                '',
+            ].join('\n'),
+        );
+        expect(opacity(host, 'shapes')).toBe(0.5);
+    });
+
+    it.each([true, false])(
+        "writes a peer's move after the other's took the last option out (code-only: %s)",
+        async (codeOnly) => {
+            const faded = withOptions('opacity: 0.5');
+            const peers = await startSession({ 'main.sl': faded }, 'main.sl');
+            cleanup = peers.dispose;
+            const { host, guest } = peers;
+            for (const peer of [host, guest]) {
+                peer.showVideoTrack('main.sl', 'trail', 1);
+            }
+            const drag = (peer: Peer, value: number, only: boolean) =>
+                peer.run(() => {
+                    const { edits, video } = peer.mixer;
+                    edits.setControlLock('trail', 'opacity', true);
+                    video.change('trail', 'opacity', value, only);
+                    video.commit('trail', 'opacity', value, only);
+                });
+            await bothRead({ guest, host }, faded);
+            drag(guest, 1, codeOnly);
+            await bothRead({ guest, host }, MAIN);
+            drag(host, 0.25, false);
+            await bothRead({ guest, host }, withOptions('opacity: 0.25'));
+            await host.run(() =>
+                host.api.session.playbackRun('main.sl', 'Immediate' as never),
+            );
+            await waitFor(() => guest.playbacks.length > 0, 'the run');
+            expect(guest.playbacks.at(-1)).toMatchObject({
+                source: withOptions('opacity: 0.25'),
+            });
+        },
+    );
+
+    it('keeps a code-only move from playing on either peer', async () => {
+        const { host, guest } = await withPictures();
+        guest.run(() =>
+            guest.mixer.video.commit('trail', 'opacity', 0.5, true),
+        );
+        await bothRead({ guest, host }, withOptions('opacity: 0.5'));
+        expect([host.engine.videoMoves, guest.engine.videoMoves]).toEqual([
+            [],
+            [],
+        ]);
+        expect([opacity(host), opacity(guest)]).toEqual([1, 1]);
+        expect(guest.mixer.store.ghost('trail')).toEqual({ opacity: 0.5 });
+    });
+
+    it('goes on with a drag through a run, and lands it at its release', async () => {
+        const { host, guest } = await withPictures();
+        const { video, edits } = guest.mixer;
+        const runs = (peer: Peer) =>
+            peer.playbacks.flatMap((cmd) =>
+                cmd.kind === 'run' ? [cmd.source] : [],
+            );
+        const run = async (peer: Peer, count: number) => {
+            await peer.run(() =>
+                peer.api.session.playbackRun('main.sl', 'Immediate' as never),
+            );
+            await waitFor(
+                () => [host, guest].every((p) => runs(p).length === count),
+                `run ${count} on both`,
+            );
+        };
+        guest.run(() => {
+            edits.setControlLock('trail', 'opacity', true);
+            video.change('trail', 'opacity', 0.5, false);
+        });
+        await waitFor(() => opacity(host) === 0.5, 'the drag on the host');
+        await run(host, 1);
+        // A run of the performer who drags lands the drag first.
+        guest.run(() => edits.flush());
+        await run(guest, 2);
+        guest.run(() => video.change('trail', 'opacity', 0.3, false));
+        await waitFor(() => opacity(host) === 0.3, 'the drag going on');
+        guest.run(() => video.commit('trail', 'opacity', 0.2, false));
+        await bothRead({ guest, host }, withOptions('opacity: 0.2'));
+        await waitFor(() => opacity(host) === 0.2, 'the release on the host');
+        await run(host, 3);
+        expect(runs(guest)).toEqual([
+            MAIN,
+            withOptions('opacity: 0.5'),
+            withOptions('opacity: 0.2'),
+        ]);
+        expect(runs(host)).toEqual(runs(guest));
     });
 
     it("moves a mixer fader on the other peer's engine during the drag", async () => {

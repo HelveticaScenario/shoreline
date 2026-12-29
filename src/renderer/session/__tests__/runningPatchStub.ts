@@ -2,6 +2,7 @@
  * A peer's running patch and audio engine, standing in for an evaluated
  * patch: the controls it plays and every engine call made on it.
  */
+import type { VideoStripEdit } from '@modular/core';
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import type { SliderDefinition } from '../../../shared/dsl/sliderTypes';
 import type { RunningPatchUi } from '../../app/patchUi';
@@ -19,6 +20,12 @@ export class RunningPatchStub {
     readonly params: EngineCall[] = [];
     /** Each track's mute and solo as the engine holds them, by key. */
     readonly muteSolo = new Map<string, { mute: boolean; solo: boolean }>();
+    /** Every `setVideoStrip` call, oldest first. */
+    readonly videoMoves: {
+        key: string | null;
+        edit: VideoStripEdit;
+        rampSeconds?: number;
+    }[] = [];
     private readonly listeners = new Set<() => void>();
 
     readonly subscribe = (listener: () => void): (() => void) => {
@@ -51,6 +58,14 @@ export class RunningPatchStub {
         ops: unknown,
     ): Promise<void> => {
         this.params.push({ moduleId, ops, type });
+    };
+
+    readonly setVideoStrip = async (
+        key: string | null,
+        edit: VideoStripEdit,
+        rampSeconds?: number,
+    ): Promise<void> => {
+        this.videoMoves.push({ edit, key, rampSeconds });
     };
 
     /** Applies a track's mute and solo and reports every track heard unless muted or another is soloed. */

@@ -527,7 +527,7 @@ test.describe('vu meter panel', () => {
         await expect(bus.locator('.vu-btn-solo')).toHaveCount(0);
         await expect(bus.locator('.vu-btn-gap')).toHaveCount(1);
         await expect(
-            window.locator('.vu-meter-scroll .vu-meter[data-vu-key="dry"]'),
+            window.locator('.mixer-panel-scroll .vu-meter[data-vu-key="dry"]'),
         ).toHaveCount(1);
         await window.screenshot({ path: testInfo.outputPath('buses.png') });
         await expect
@@ -594,8 +594,9 @@ test.describe('vu meter panel', () => {
         await window.mouse.move(x, y + 60, { steps: 5 });
         await window.mouse.up();
         await expect.poll(source).toMatch(/^lead: \$sine\(\$hzToV\(440\)\)$/m);
+        // The meter takes many seconds to fall this far.
         await expect
-            .poll(() => rmsFor(window, '__vuTap_fx'), { timeout: 10_000 })
+            .poll(() => rmsFor(window, '__vuTap_fx'), { timeout: 30_000 })
             .toBeLessThan(0.001);
     });
 
@@ -686,7 +687,9 @@ test.describe('vu meter panel', () => {
             ),
         ).toHaveCount(1);
         await expect(
-            window.locator('.vu-meter-scroll > .vu-meter[data-vu-key="lead"]'),
+            window.locator(
+                '.mixer-panel-scroll > .vu-meter[data-vu-key="lead"]',
+            ),
         ).toHaveCount(1);
         await window.screenshot({ path: testInfo.outputPath('groups.png') });
 
@@ -720,7 +723,7 @@ test.describe('vu meter panel', () => {
             window.__TEST_API__!.setMixerVisible(true);
         });
 
-        await expect(window.locator('.vu-meter-empty')).toBeVisible();
+        await expect(window.locator('.mixer-panel-empty')).toBeVisible();
     });
 
     test('a clipping track turns its bars and readout red', async ({

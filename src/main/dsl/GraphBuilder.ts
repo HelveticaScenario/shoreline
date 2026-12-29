@@ -8,6 +8,7 @@ import type {
     ScopeLane,
     ScopeMode,
     ScopeSplit,
+    VideoMixerSpec,
 } from '@modular/core';
 import {
     type ControlRange,
@@ -72,9 +73,13 @@ import { isPatternPayload, patternSignal } from './patterns';
 import { mixerSpecOf } from './mixerSpec';
 import { isPlainObject } from './plainObject';
 import {
+    NOT_TRACK_OPTIONS_MESSAGE,
+    PICTURE_AS_SOUND_MESSAGE,
     type PatchLocation,
+    soundInPictureGroupMessage,
     type TrackLabel,
     trackNameKey,
+    trackOptionMessage,
 } from '@shoreline/lang';
 import type { SourceLocationInfo } from '../../shared/ipcTypes';
 import {
@@ -83,6 +88,7 @@ import {
     isSignalGroupLike,
 } from './signalGroups';
 import type { TrackTapSources, PendingTrackTap, TrackTap } from './trackTap';
+import { isPicture } from './video/isPicture';
 import {
     type Channels,
     collectionChannels,
@@ -349,7 +355,7 @@ interface OutGroupVuState {
     /** Location of the track's label in the DSL source */
     sourceLocation?: PatchLocation;
     scopes: TrackScope[];
-    /** Whether the label's value was a `.track(...)` result. */
+    /** Whether the label's value is a `.track(...)` its code does not show. */
     fromTrack: boolean;
     /** The group track this track plays into instead of output channels. */
     group: string | null;
@@ -580,6 +586,24 @@ export class Group {
 }
 
 /**
+ * Whether `value`, given to `.track()`, can be its options: any object but a
+ * list or a value of the DSL.
+ */
+export function canBeTrackOptions(
+    value: unknown,
+): value is Record<string, unknown> {
+    return (
+        typeof value === 'object' &&
+        value !== null &&
+        !Array.isArray(value) &&
+        !isPicture(value) &&
+        ![BaseCollection, Bus, Group, Track].some(
+            (kind) => value instanceof kind,
+        )
+    );
+}
+
+/**
  * A signal with the options it mixes into the mixer with. It is not
  * a signal: a track is heard by labelling it, and only `.scope()` chains on
  * it, drawing the track's mixdown.
@@ -590,19 +614,16 @@ export class Track {
     readonly scopes: TrackScope[] = [];
 
     constructor(source: unknown, options: TrackOptions) {
-        if (
-            options === null ||
-            typeof options !== 'object' ||
-            Array.isArray(options)
-        ) {
-            throw new Error('.track takes an options object');
+        if (!canBeTrackOptions(options)) {
+            throw new Error(NOT_TRACK_OPTIONS_MESSAGE);
         }
         for (const key of Object.keys(options)) {
             if (!TRACK_OPTION_NAMES.has(key)) {
-                throw new Error(
-                    `.track has no \`${key}\` option: it takes gain, pan, spread and sends, and the track's label sets its name, mute, solo and channels`,
-                );
+                throw new Error(trackOptionMessage(key, 'sound'));
             }
+        }
+        for (const level of [options.gain, options.pan, options.spread]) {
+            [level].flat(Infinity).forEach((part) => refusePicture(part));
         }
         this.source = source;
         this.options = options;
@@ -1583,6 +1604,7 @@ export class GraphBuilder implements ChainHost {
      * @param gain - Signal value for main gain (5, unity, is the default; 12 dB per step of 1)
      */
     setMainGain(gain: PolySignal): void {
+        [gain].flat(Infinity).forEach((part) => refusePicture(part));
         this.mainGain = gain;
     }
 
@@ -1658,6 +1680,7 @@ export class GraphBuilder implements ChainHost {
             if (value instanceof BaseCollection) {
                 return value.items;
             }
+            refusePicture(value);
             if (
                 typeof value !== 'object' ||
                 value === null ||
@@ -1673,12 +1696,12 @@ export class GraphBuilder implements ChainHost {
     }
 
     /**
-     * Build the final PatchGraph
+     * Build the final PatchGraph, with the patch's video tracks as `video`.
      *
      * Note: Uses factory functions for signal/mix modules for consistency,
      * which adds overhead from lane count derivation on every patch build.
      */
-    toPatch(): PatchGraph {
+    toPatch(video?: VideoMixerSpec): PatchGraph {
         // A send carries its track's final signal through the mixer stage of
         // every group it plays into, so sends are added once every track's
         // stage is built, and the buses are finalized after.
@@ -1976,8 +1999,18 @@ export class GraphBuilder implements ChainHost {
                     if (group.group !== null) {
                         const target = this.groupsByName.get(group.group);
                         if (!target) {
+                            const isPictureGroup = video?.strips.some(
+                                ({ isGroup, key: name }) =>
+                                    isGroup && name === group.group,
+                            );
                             throw new Error(
-                                `track ${group.label} cannot play into ${group.group}, which is not a group. A group is a track whose value is $group()${lineSuffix(group.sourceLocation)}`,
+                                (isPictureGroup
+                                    ? soundInPictureGroupMessage(
+                                          `${group.label}$${group.group}`,
+                                          group.group,
+                                      )
+                                    : `track ${group.label} cannot play into ${group.group}, which is not a group. A group is a track whose value is $group()`) +
+                                    lineSuffix(group.sourceLocation),
                             );
                         }
                         target.addMember(outputSignals);
@@ -2159,8 +2192,13 @@ export class GraphBuilder implements ChainHost {
         for (const { label, tap, sourceLocation } of this.trackTaps) {
             const out = outsByLabel.get(trackNameKey(label));
             if (!out) {
+                const picture = video?.strips.find(
+                    ({ key }) => trackNameKey(key) === trackNameKey(label),
+                );
                 throw new Error(
-                    `$trackTap: no track is named "${label}"${lineSuffix(sourceLocation)}`,
+                    picture
+                        ? `$trackTap: "${label}" is a picture. Read it by its name: ${picture.key}${lineSuffix(sourceLocation)}`
+                        : `$trackTap: no track is named "${label}"${lineSuffix(sourceLocation)}`,
                 );
             }
             let sources = outSources.get(trackNameKey(label));
@@ -2235,11 +2273,11 @@ export class GraphBuilder implements ChainHost {
         }
 
         const ret: PatchGraph = {
-            mixer: mixerSpecOf(vuMeters),
+            mixer: mixerSpecOf(vuMeters, video),
             modules: Array.from(this.modules.values()).map((m) => {
                 // First replace signals (ModuleOutput -> cable objects)
                 const replacedParams = replaceDeferred(
-                    replaceSignals(m.params),
+                    replaceSignals(m.params, this.sourceLocationMap.get(m.id)),
                     this.deferredOutputs,
                 );
                 // Then replace any deferred strings with resolved strings
@@ -2509,12 +2547,14 @@ export class GraphBuilder implements ChainHost {
 
     /**
      * Register the track a label declares, from the labelled value: a
-     * signal, a bus or group, or the `.track()` of one.
+     * signal, a bus or group, or the `.track()` of one. `callsTrack` says the
+     * labelled code itself ends with that call.
      */
     addTrack(
         declaration: TrackLabel,
         value: unknown,
         sourceLocation?: PatchLocation,
+        callsTrack = false,
     ): void {
         if (this.processingEndOfChain) {
             throw new Error(
@@ -2528,6 +2568,7 @@ export class GraphBuilder implements ChainHost {
         const ownGroup = labelled instanceof Group ? labelled : undefined;
         const source = (bus ?? ownGroup)?.played ?? labelled;
         const options = track?.options ?? {};
+        refusePicture(source);
         if (
             mono &&
             (options.pan !== undefined || options.spread !== undefined)
@@ -2581,7 +2622,7 @@ export class GraphBuilder implements ChainHost {
         }
         const state = {
             displayName: declaration.displayName,
-            fromTrack: track !== undefined,
+            fromTrack: track !== undefined && !callsTrack,
             group: declaration.group,
             isGroup: ownGroup !== undefined,
             isBus: bus !== undefined,
@@ -2882,7 +2923,14 @@ export class ModuleNode {
     }
 
     _setParam(paramName: string, value: unknown): this {
-        this.builder.setParam(this.id, paramName, replaceSignals(value));
+        this.builder.setParam(
+            this.id,
+            paramName,
+            replaceSignals(
+                value,
+                this.builder.getSourceLocationMap().get(this.id),
+            ),
+        );
         return this;
     }
 
@@ -3234,12 +3282,32 @@ function collectionValue(
         : value.items;
 }
 
-export function replaceSignals(input: unknown): unknown {
+/**
+ * Throws where `value`, wanted as a sound, is a picture. The error names the
+ * line of `location`, or else of the call that runs.
+ */
+function refusePicture(value: unknown, location?: PatchLocation): void {
+    if (isPicture(value)) {
+        throw new Error(
+            PICTURE_AS_SOUND_MESSAGE +
+                lineSuffix(location ?? captureSourceLocation()),
+        );
+    }
+}
+
+/**
+ * `input` with a cable for each signal in it. `location` is where the patch
+ * gives it, for errors.
+ */
+export function replaceSignals(
+    input: unknown,
+    location: PatchLocation | undefined,
+): unknown {
     return replaceValues(input, (key, value) => {
         if (value instanceof BaseCollection) {
             return collectionValue(key, value, valueToSignal);
         }
-
+        refusePicture(value, location);
         return valueToSignal(value);
     });
 }

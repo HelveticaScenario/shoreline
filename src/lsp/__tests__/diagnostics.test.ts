@@ -30,8 +30,24 @@ test('allows non-erasable TypeScript and untyped parameters', async () => {
     expect(await found('const fn = (x) => $saw(x)\nkick: fn(220)')).toEqual([]);
 });
 
+test('allows numbered pictures, and settings of the finished screen', async () => {
+    expect(
+        await found(
+            [
+                "loop$1: $v.src(1, { edge: 'repeat' }).scale(1.02).add($v.shape(0.1))",
+                "show: $v.src(1).track({ blend: 'add' })",
+                '$v.setMainOpacity(0.5)',
+                "$v.setMainOpacity($slider('Fade', 1, 0, 1))",
+                '$v.setEndOfChainCb((mix) => mix.add($v.src(0)).add(show))',
+            ].join('\n'),
+        ),
+    ).toEqual([]);
+});
+
 describe('Shoreline errors', () => {
-    const LABEL = 'a track label goes before a signal or a $bus';
+    const LABEL = 'a track label goes before a signal, a picture or a $bus';
+    const NEEDS_NUMBER =
+        '`$v.src` needs the number of a picture, 0 to 15, written in place, as in `$v.src(1)`';
     test.each<[name: string, patch: string, errors: Found[]]>([
         [
             'a pattern in single quotes',
@@ -308,6 +324,59 @@ describe('Shoreline errors', () => {
                     'SL2004',
                     'kick',
                     'kick is not a group. A group is a track whose value is $group()',
+                ],
+            ],
+        ],
+        [
+            'a picture that plays into a group of sounds',
+            'drums: $group()\npic$drums: $v.osc(1)',
+            [
+                [
+                    'SL1002',
+                    'drums',
+                    '`pic$drums`: drums is a group of sounds, from $group(). Only a sound can play into it: a picture plays into a $v.group()',
+                ],
+            ],
+        ],
+        [
+            'a picture without a number',
+            'back: $v.osc(1)\nshow: $v.src()',
+            [['SL1009', 'src', NEEDS_NUMBER]],
+        ],
+        [
+            'a picture by a number worked out elsewhere',
+            'const n: number = 1\nloop$1: $v.osc(1)\nshow: $v.src(n)',
+            [['SL1009', 'n', NEEDS_NUMBER]],
+        ],
+        [
+            'a picture by a text',
+            "loop$1: $v.osc(1)\nshow: $v.src('1')",
+            [['SL1009', "'1'", NEEDS_NUMBER]],
+        ],
+        [
+            'a picture by a list spread out',
+            'loop$1: $v.osc(1)\nconst n = [1]\nshow: $v.src(...n)',
+            [['SL1009', '...n', NEEDS_NUMBER]],
+        ],
+        [
+            'a picture by a number that none has',
+            'show: $v.src(16)',
+            [
+                [
+                    'SL1009',
+                    '16',
+                    '`$v.src` takes the number of a picture, a whole number from 0 to 15, got 16',
+                ],
+            ],
+        ],
+        [
+            'a picture that no track plays into',
+            'show: $v.src(2)',
+            [
+                [
+                    'SL1009',
+                    '2',
+                    'No track plays into picture 2. End the label of a picture in `$2`, as in `loop$2: $v.osc(10)`.',
                 ],
             ],
         ],

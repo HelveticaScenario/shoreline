@@ -64,3 +64,28 @@ describe('what kind of track a signal makes', () => {
         expect(await problemsOf(signal, before)).toEqual([]);
     });
 });
+
+describe("a picture's label", () => {
+    test.each([
+        ['kick$pics: $saw(1)\npics: $v.group()', 'pics'],
+        ['pic$bass: $v.osc(1)\nbass: $saw(1)', 'bass'],
+        ['pic$bass: $v.oscc(1).hue(1)\nbass: $saw(1)', 'bass', 'oscc'],
+        ['pic: $v.osc(1)\nkick$pic: $saw(1)', 'pic'],
+        ['a: $v.osc(1)\nb: a\nkick$b: $saw(1)', 'b'],
+        ['a: $v.osc(1)\nb$16: a', '16'],
+        ['pic: $v.osc(1)\nverb$pic: $bus()', 'pic'],
+        ['pic$16: $v.osc(1)', '16'],
+    ])('has one error for its end: %j', async (patch, ...texts) => {
+        const errors = (await found(patch)).map(([, text]) => text);
+        expect(errors.toSorted()).toEqual(texts.toSorted());
+    });
+
+    test('can end in the number of a picture', async () => {
+        const patch = 'a: $v.osc(1)\nb$15: a\nshow: $v.src(15)';
+        expect(await found(patch)).toEqual([]);
+    });
+
+    test('can be soloed and muted', async () => {
+        expect(await found('S_a: $v.osc(1)\n_b: $v.osc(2)')).toEqual([]);
+    });
+});

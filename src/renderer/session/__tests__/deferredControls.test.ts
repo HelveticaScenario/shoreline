@@ -159,6 +159,7 @@ describe('deferred multiplayer live controls', () => {
         const mixer = new MixerController({
             setMixerMuteSolo,
             setModuleParam,
+            setVideoStrip: vi.fn(),
         });
 
         const pushEditOperations = vi.fn();
@@ -179,8 +180,10 @@ describe('deferred multiplayer live controls', () => {
             getSelections: () => [],
         };
         mixer.edits.attachEditor(fakeEditor as never);
-        mixer.commit(
-            [
+        mixer.commit({
+            anchors: null,
+            bufferPath: '/tmp/session-ws/main.sl',
+            outputs: [
                 {
                     baseChannel: 0,
                     channels: 2,
@@ -198,11 +201,9 @@ describe('deferred multiplayer live controls', () => {
                     solo: false,
                 },
             ],
-            null,
-            'source-uuid-1',
-            null,
-            '/tmp/session-ws/main.sl',
-        );
+            sourceId: 'source-uuid-1',
+            videoStrips: [],
+        });
 
         // A code-only gesture does not change local audio.
         mixer.gain.change('bass', -3, true);
@@ -268,9 +269,12 @@ describe('deferred multiplayer live controls', () => {
         const mixer = new MixerController({
             setMixerMuteSolo: vi.fn(),
             setModuleParam: vi.fn(),
+            setVideoStrip: vi.fn(),
         });
-        mixer.commit(
-            [
+        mixer.commit({
+            anchors: null,
+            bufferPath: '/tmp/session-ws/main.sl',
+            outputs: [
                 {
                     baseChannel: 0,
                     channels: 2,
@@ -288,11 +292,9 @@ describe('deferred multiplayer live controls', () => {
                     solo: false,
                 },
             ],
-            null,
-            'source-uuid-1',
-            null,
-            '/tmp/session-ws/main.sl',
-        );
+            sourceId: 'source-uuid-1',
+            videoStrips: [],
+        });
         mixer.edits.setControlLock('bass', 'gain', true);
         mixer.gain.change('bass', -6, false);
         mixer.edits.cancelDrag('bass', 'gain');

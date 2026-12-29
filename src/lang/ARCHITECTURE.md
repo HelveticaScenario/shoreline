@@ -11,7 +11,11 @@ syntax go here and nowhere else.
 Shoreline is TypeScript plus three things:
 
 - **Track labels**: `bass$2: $saw('c2')` declares a mixer track named `bass`
-  whose value is the signal after the colon.
+  whose value is the signal after the colon. A label on a picture
+  (`back: $v.osc(10)`) declares a video track, and a number at its end
+  (`echo$1`) says which picture it plays into, 0 to 15. A name at the end of a
+  label (`kick$drums`, `dot$shapes`) plays the track into a group: sounds into
+  a `$group()`, pictures into a `$v.group()`.
 - **Inline bindings**: `$sine(seq := $`c e`)` names a value where it is
   written, like a `const` declared just before the statement.
 - **Patterns**: `` $`c e g` `` is mini-notation, an ordinary tagged template
@@ -77,8 +81,8 @@ Beside that line:
 | Recovery from broken text     | `statementRecovery.ts`, `statementStart.ts`, `looseRecovery.ts`, `brokenLines.ts`, `brokenText.ts`, `castArrow.ts`                                                                                                                                 |
 | AST types and queries         | `ast.ts`, `estreeNodes.ts`, `statementNodes.ts`, `typescriptNodes.ts`, `nodeBase.ts`, `astLiterals.ts`, `nodeQueries.ts`, `walk.ts`                                                                                                                |
 | Scopes and `:=` hoisting      | `scope.ts`, `scopeBuilder.ts`, `oncePer.ts`, `scopeNames.ts`, `hoistAnalysis.ts`, `bindingUses.ts`, `bindingNames.ts`, `runOrder.ts`                                                                                                               |
-| Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`                                                                                                                                                         |
-| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts`                                                                                                    |
+| Checks                        | `validator.ts`, `diagnostics.ts`, `patchSyntax.ts`, `unrunnableForms.ts`, `trackLabels.ts`, `suffixErrors.ts`, `pictureReads.ts`, `missingMembers.ts`, `videoErrors.ts`                                                                            |
+| Lowering and positions        | `lower.ts`, `spanEmitter.ts`, `trackKinds.ts`, `kindSets.ts`, `dslKinds.ts`, `heldValues.ts`, `videoNames.ts`, `trackTypes.ts`, `sourceMap.ts`, `spans.ts`, `lineIndex.ts`, `slotLowering.ts`, `patchRun.ts`, `compiledPatch.ts`                   |
 | Facts for the language server | `runTable/`, `effects/`, `moduleNames.ts`, `takenNames.ts`, `sends.ts`, `wrongSends.ts`, `trackPlays.ts`, `tsDeclaration.ts`                                                                                                                       |
 | Slots                         | `slotTree.ts`, `slots/`, `pairing.ts`, `semanticFacets.ts`, `facets/`                                                                                                                                                                              |
 | Edits                         | `textEdit.ts`, `edits/`, `controls/`, `extract/`, `inline/`, `rename/`, `cursor.ts`, `slotPath.ts`                                                                                                                                                 |
@@ -206,18 +210,19 @@ function or `catch` whose body the block is.
 `validateShorelineAst` returns the diagnostics, the valid tracks in order (the
 first track of each name), and the `:=` bindings.
 
-| Code          | Name             | Raised for                                                                                                      |
-| ------------- | ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| SL1000        | `SYNTAX`         | text that does not parse; forms that parse but cannot run (`unrunnableForms`)                                   |
-| SL1001        | `PATTERN_QUOTE`  | `$'…'` or `$"…"` where a backtick pattern is meant                                                              |
-| SL1002        | `TRACK_LABEL`    | a misplaced, invalid or duplicate label; a name already declared; a group suffix naming no track; a group cycle |
-| SL1003        | `INLINE_BINDING` | a `:=` whose target is not a name, sits where it cannot be hoisted, is written again, or is read early          |
-| SL1004        | `PATCH_SYNTAX`   | imports, top-level exports, `return` or `await` outside a function, `name: value` used as a value               |
-| SL1005        | `CONTROL`        | a control whose arguments the Control panel cannot read (`runTable/controlErrors.ts`)                           |
-| SL1006        | `GENERATED_NAME` | a declaration of a reserved `__sl_` name                                                                        |
-| SL1007        | `WHOLE_BINDING`  | a `:=` that is a whole statement or a track's whole value                                                       |
-| SL1008        | `TRACK_CALL`     | a `.track(…)` call that is not a track's whole value, or the call its `.scope(…)` calls are made on             |
-| SL2000–SL2004 |                  | raised by the language server, which has types                                                                  |
+| Code          | Name             | Raised for                                                                                                                                                                                                                                                                                   |
+| ------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SL1000        | `SYNTAX`         | text that does not parse; forms that parse but cannot run (`unrunnableForms`)                                                                                                                                                                                                                |
+| SL1001        | `PATTERN_QUOTE`  | `$'…'` or `$"…"` where a backtick pattern is meant                                                                                                                                                                                                                                           |
+| SL1002        | `TRACK_LABEL`    | a misplaced, invalid or duplicate label; a name already declared; a group suffix naming no track, a plain picture, or a group of the other kind; a picture in what is no group; a group cycle; a picture's number past 15. A track or a group that cannot be told has no error for its group |
+| SL1003        | `INLINE_BINDING` | a `:=` whose target is not a name, sits where it cannot be hoisted, is written again, or is read early                                                                                                                                                                                       |
+| SL1004        | `PATCH_SYNTAX`   | imports, top-level exports, `return` or `await` outside a function, `name: value` used as a value                                                                                                                                                                                            |
+| SL1005        | `CONTROL`        | a control whose arguments the Control panel cannot read (`runTable/controlErrors.ts`)                                                                                                                                                                                                        |
+| SL1006        | `GENERATED_NAME` | a declaration of a reserved `__sl_` name                                                                                                                                                                                                                                                     |
+| SL1007        | `WHOLE_BINDING`  | a `:=` that is a whole statement or a track's whole value                                                                                                                                                                                                                                    |
+| SL1008        | `TRACK_CALL`     | a `.track(…)` call that is not a track's whole value, or the call its `.scope(…)` calls are made on                                                                                                                                                                                          |
+| SL1009        | `VIDEO`          | a `$v.src(…)` whose number is not a literal 0 to 15, or that no track plays into; a track that may yet be a picture counts (`pictureReads.ts`); a name that the globals, `$v` or a picture lack and that has something to write for it, such as `.out()` (`missingMembers.ts`)               |
+| SL2000–SL2004 |                  | raised by the language server, which has types                                                                                                                                                                                                                                               |
 
 `unrunnableForms` is separate from the validator: only a run checks for
 it (`patchRun.ts`), since those forms still type-check.
@@ -263,10 +268,12 @@ declare const verb: __SlBusTap;
 declare const lead: __SlTrackTap;
 ```
 
-- **Tracks** become `__sl_track(N, value)`, or `__sl_mixer(N, value)` for a
-  bus or group track. `N` is the track's index in `validTracks`; the
+- **Tracks** become `__sl_track(N, value)`, `__sl_mixer(N, value)` for a bus
+  or group track, or `__sl_video(N, value)` for a picture. `N` is the track's index in `validTracks`; the
   executor, the language server's track reader and `trackCallSpans` all
-  depend on that order.
+  depend on that order. A span's `kind` says what the track reads as, so a run
+  knows it before the value exists, and `callsTrack` whether its code shows the
+  `.track(…)` it ends with.
 - **`:=`** becomes an assignment, with the `let` hoisted to the target
   `hoistAnalysis` chose. In check mode `__sl_bind` keeps a literal's type,
   and a list, object, function or string value given an expected type
@@ -295,21 +302,68 @@ __SlExpectedN`: it is checked as its place expects while its name keeps the
 
 Each track name is declared with a fixed type, so tracks can read each other,
 or themselves, in any order without tsc having to infer one track's type from
-another's. `trackTypes.ts` decides the type from how the value is written:
+another's. `trackTypes.ts` declares a bus's name a `BusTap`, a group's a
+`GroupTap`, a picture's a `VideoTrackTap` and any other a `TrackTap`. While the patch
+uses `$scopeXY`, which no patch has, the name of a track whose kind cannot be told is
+an `any`, so that what `$scopeXY` makes has one error, wherever the patch keeps it.
 
-- a value that gives a bus however it ends is a `BusTap`, one that gives a
-  group a `GroupTap`, and everything else a `TrackTap`;
-- "gives a bus" means a call of the global `$bus`, its `.track(…)`, a `const`
-  or `:=` name holding one, a function of the patch whose every `return`
-  gives one, or a `?:`, `&&`, `||` or `??` whose every branch does, under any
-  type assertion.
+`trackKinds.ts` tells the kind from how the value is written. A value has a kind
+when it has it however it ends: each branch of a `?:`, `&&`, `||` or `??`, and
+each `return`.
 
-The reader never asks tsc for a type, and a track's name is never a bus or a
-group, so following names never reaches another track's value. When a value
-can be a bus or group but the reader cannot tell (a `let`, a parameter, a
-ternary between a bus and a signal), the value goes to `__sl_track`, whose
-parameter type refuses a bus or group, and the run refuses it with the same
-message (`unwrittenMixerMessage`).
+- **A bus or a group** is a call of the global `$bus` or `$group`, or its
+  `.track(…)`.
+- **A group of pictures** is a call of `$v.group`, or its `.track(…)`. Its track
+  is a picture like any other, and lowers as one. Only the checks and completions
+  of what a label ends in ask which it is (`isPictureGroup`, `canBePictureGroup`).
+  It keeps its kind through a mistake such as `$v.group().hue(0.2)`, so the
+  tracks in it have no errors of their own.
+- **A picture** is
+    - `$v.time`, or a call of a `$v` function that gives one;
+    - `$scopeXY`, or a call of it, though no patch has it;
+    - a channel (`.r`) or the `.track(…)` of a picture;
+    - a call of a method only pictures have (`.hue(…)`), on anything but a library
+      (`$mi`, `Math`) or an object of the patch's own;
+    - a call of a method that sound has too (`.add(…)`), on a picture, or with one
+      on a value that cannot be told. On a sound that the DSL surely makes, such as
+      `$saw(1)`, it is a sound whatever it is given, so the error is on the picture.
+      `videoNames.ts` lists these, and a test keeps the list whole as modules
+      are added.
+
+    A method name that the patch gives a function of its own, as in
+    `{ color: (n) => $saw(n) }`, tells a picture only when it is called on one.
+
+- **Names and functions** are followed: a `const` or `:=` name, a function of the
+  patch with its parameters bound to the kinds of its arguments, and what
+  `.pipe(fn)` and `.reduce(fn, init)` get from theirs.
+- **A track's name** is a picture when the track's value is one, whichever line
+  the track is on, a group of pictures too. The name of a bus or a group is its
+  sound.
+- **A written type** makes a value a picture, and only the lib's `VideoSignal`,
+  `VideoFile`, `VideoGroup`, `VideoTrack` or `VideoTrackTap`: `v as VideoSignal`
+  tells what a `let` does not.
+
+The reader never asks tsc for a type. It keeps the set of kinds that each value
+can have (`kindSets.ts`). A function that calls itself, or tracks that read each
+other, start with no kinds and are read again until nothing is added, and each
+function is read once for each set of argument kinds, so the work stays in step
+with the text. Sets only grow, and all tracks are read together, so a track's kind
+never depends on which one is asked about first. Three rules settle a loop of
+tracks, in this order:
+
+- What makes a picture or a sound in the loop is read as anywhere else.
+- A track that then still leads only to itself is a picture when one of its methods
+  is given one, as in `trail: trail.add($v.shape(0.1))`. The patch still has no
+  errors here: the run reports a picture that reads itself.
+- A loop with nothing that tells its kind (`a: b`, `b: a`) cannot be told, and plays
+  as sound.
+
+When a value can be a bus, a group or a picture but the reader cannot tell (a
+`let`, an item of a list, a ternary between a bus and a signal), the value goes to
+`__sl_track`, whose parameter type refuses it, and the run refuses it with the
+same message (`unwrittenKindMessage`). It also refuses each picture in a list, which
+is always one of sounds. `__sl_video` refuses a value that is no
+picture, unless an error inside the value already says why.
 
 ### Generated names
 
@@ -431,10 +485,16 @@ methods alone.
 The renderer calls these directly, with the target found by an anchor offset
 the editor tracks as the text changes:
 
-- **Mixer** (`edits/trackSourceEdit.ts`, `edits/trackSendEdit.ts`): mute and
-  solo rewrite the label's prefix; gain and pan edit `.track({…})`, adding it
-  when missing; send dials set, add or remove one bus in `sends`;
-  `$setMainGain` is rewritten or appended.
+- **The two mixers** (`edits/trackSourceEdit.ts`, `edits/trackSendEdit.ts`,
+  `edits/mainSettingEdit.ts`): mute and solo rewrite the label's prefix. The
+  faders, the knobs and the blend menu edit `.track({…})`, adding it when missing,
+  and send dials set, add or remove one bus in its `sends`. `trackKindOf` tells
+  whether the code has a sound or a picture there, so an option is only written on
+  what can take it, whatever the control showed when it was drawn. Code that can be
+  either, such as a half-typed value, takes the options of both. An option back at
+  its normal value is removed, or written out where a spread may hold another. A
+  value whose `.track(…)` its code does not show is left alone (`fromTrack`). The
+  Main faders rewrite or append `$setMainGain` and `$v.setMainOpacity`.
 - **EQ** (`edits/eqSourceEdit.ts`, `edits/eqLaneEdit.ts`) and **keyframes**
   (`edits/keyframesSourceEdit.ts`): add, remove and rewrite sections, lanes
   and keyframes, keeping each entry in its shortest form.

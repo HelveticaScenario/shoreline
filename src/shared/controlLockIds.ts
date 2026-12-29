@@ -12,12 +12,12 @@ export function sliderControlLockId(
     return `slider:${[...group, label].map(encodeURIComponent).join('/')}`;
 }
 
-/** Canonical lock ID for a mixer fader, pan knob, or send dial. */
+/** Canonical lock ID for a mixer fader, knob, or send dial, of sound or of picture. */
 export function mixerControlLockId(trackKey: string, control: string): string {
     return `mixer:${encodeURIComponent(trackKey)}:${encodeURIComponent(control)}`;
 }
 
-/** Control sub-key for a `MixerControlAction`, or null for non-drag actions (mute/solo). */
+/** Control sub-key for a `MixerControlAction`, or null for non-drag actions (mute/solo/blend). */
 export function mixerControlKeyForAction(
     action: MixerControlAction,
 ): string | null {
@@ -29,6 +29,9 @@ export function mixerControlKeyForAction(
         case 'send':
         case 'removeSend':
             return `send:${action.target}`;
+        case 'video':
+            return action.level;
+        case 'blend':
         case 'state':
             return null;
     }

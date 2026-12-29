@@ -71,7 +71,31 @@ patch from another buffer takes no moves. Only an update can connect a cable.
 
 **Mute and solo** work the same way. `src/mixer_gates.rs` decides from all the
 strips which are heard, and `src/mixer_mute_solo.rs` rebuilds the modules that
-hold their gates open or shut.
+hold their gates open or shut. It also answers for an update's mixer, edits
+included, from its commit until it is replaced, cancelled or stopped, so main can
+show one that still waits for its first bar.
+
+**Video tracks** are strips too, but hold no module: `src/video_mixer.rs` decides
+which of them show, and the callback never hears of it. Sound and pictures solo
+apart, and so do the tracks of each picture, which has a number from 0 to 15. In
+groups a solo works on pictures as it does on sound, within one picture. A track that
+shows is seen only if the groups around it show too. The module also decides whose
+name still gives a picture to the tracks that read it: a mute empties the name, but
+another track's solo only hides the layer. A strip's blend and its levels, such as
+its opacity, live in the spec as the patch writes them, and so does the opacity of
+the whole screen. The renderer holds each in its range. A level that a signal or a
+slider sets is left out, since only the renderer reads its value. Both kinds share
+one log of clicks, so a track that turns from sound into a picture keeps its mute. A
+click answers with the pictures of the playing patch and of the waiting one, each
+worked out from its own strips, for the renderer to show with the update they belong
+to.
+
+A move of a track's blend or levels, or of the main opacity, changes only the spec
+(`src/video_mixer_edits.rs`). It goes to the playing patch and the waiting one, and
+is refused when the playing one lacks the control or a signal sets it. The log keeps
+one entry for each control, so a long drag leaves only where it ended. An update that
+was compiling takes on the entries newer than its stamp, and main reads the result
+back by update id to set the panel and the renderer.
 
 ## One callback
 

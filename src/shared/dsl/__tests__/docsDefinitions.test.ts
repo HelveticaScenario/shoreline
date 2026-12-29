@@ -37,7 +37,7 @@ describe('Go to Definition', () => {
         ["out: $saw('c3').track({ ga|in: 3 })", 'type TrackOptions'],
         ["$wavMeta('a.wav').dura|tion", 'type WavMeta'],
         ['$phase.fo|ld(1)', 'type PhaseWarp'],
-        ['$v.osc(8).hs|v().out()', 'video .hsv'],
+        ['pic: $v.osc(8).hs|v()', 'video .hsv'],
         ['$`c4`.cy|cle().saw()', 'module $cycle'],
         ['out: $c(1, 2).pi|pe((all) => all.amp(2))', 'type Collection'],
         [

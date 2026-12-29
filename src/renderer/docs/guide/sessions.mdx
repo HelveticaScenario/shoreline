@@ -47,12 +47,15 @@ you leave.
 
 ## Moving controls
 
-Everyone hears you move a slider, button, mixer fader, EQ band or keyframe:
+Everyone hears you move a slider, button, mixer fader, EQ band or keyframe, and
+sees you move a fader or knob of the video mixer:
 
-- **While you drag**, everyone hears it move and sees the value change in the
-  code.
+- **While you drag**, everyone hears or sees it move, and sees the value change in
+  the code.
 - **When you let go**, the last value is written to the code, and one undo takes
-  the whole drag back. A `$toggleBtn`, mute or solo is written as you click it.
+  the whole drag back. A `$toggleBtn`, mute, solo or blend is written as you
+  click it. Undo leaves it as it is: click again to change it back, or pick the
+  earlier blend.
 - **A `$btn`** plays for everyone for as long as you hold it.
 - **Scope settings** (height, range, timebase and trigger) are written to the
   code when you let go, and take effect with the next update.

@@ -162,6 +162,13 @@ export class PerformanceOutput {
         this.videoFresh = true;
     }
 
+    /** Drops the latest video frame, so the window shows the code alone. */
+    clear(): void {
+        this.video.width = 0;
+        this.video.height = 0;
+        this.stale = true;
+    }
+
     private frame = (nowMs: number): void => {
         this.frameHandle = requestAnimationFrame(this.frame);
         const { canvas, child, context } = this;
@@ -219,8 +226,7 @@ export class PerformanceOutput {
         this.child = null;
         this.canvas = null;
         this.context = null;
-        this.video.width = 0;
-        this.video.height = 0;
+        this.clear();
         this.notify();
     };
 

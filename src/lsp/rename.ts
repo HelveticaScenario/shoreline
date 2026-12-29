@@ -9,7 +9,12 @@ import {
     type WorkspaceEdit,
 } from 'vscode-languageserver-protocol';
 import { SpanMapFeature } from 'typescript-7/ast';
-import { applyEdits, renameProblem, type PatchRename } from '@shoreline/lang';
+import {
+    applyEdits,
+    renameProblem,
+    trackKindOf,
+    type PatchRename,
+} from '@shoreline/lang';
 import {
     toPatchRange,
     toVirtualPosition,
@@ -32,7 +37,10 @@ function refused(reason: string): ResponseError {
 }
 
 /** Refuses a place after the name in a track's label. */
-function checkSuffix({ validation }: OpenDocumentState, offset: number): void {
+function checkSuffix(
+    { scopes, validation }: OpenDocumentState,
+    offset: number,
+): void {
     const track = validation.validTracks.find(
         ({ label, name }) => name.end < offset && offset <= label.end,
     );
@@ -41,7 +49,10 @@ function checkSuffix({ validation }: OpenDocumentState, offset: number): void {
     }
     const { group } = track.label.parsed;
     if (group === null) {
-        throw refused("Rename a track from its name, not its label's channel");
+        const isPicture = trackKindOf(track.body, scopes) === 'video';
+        throw refused(
+            `Rename a track from its name, not its ${isPicture ? "picture's number" : "label's channel"}`,
+        );
     }
     if (!validation.validTrackByName.has(group)) {
         throw refused(`There is no track named ${group}`);

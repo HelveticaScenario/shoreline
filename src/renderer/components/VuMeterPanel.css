@@ -1,32 +1,3 @@
-.vu-meter-panel {
-    position: relative;
-    display: flex;
-    align-items: stretch;
-    gap: var(--space-1-5);
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    padding: var(--space-2) var(--space-2) var(--space-1-5);
-    background: var(--bg-primary);
-    font-family: var(--font-mono);
-}
-
-/* Track strips scroll horizontally; the main and bus strips stay pinned right. */
-.vu-meter-scroll {
-    display: flex;
-    align-items: stretch;
-    gap: var(--space-1-5);
-    flex: 1;
-    min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-}
-
-.vu-meter--main {
-    border-left: 2px solid var(--border-strong);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-}
-
 /* Bus strips sit just left of the main strip, pinned with it. */
 .vu-meter-buses {
     display: flex;
@@ -37,53 +8,6 @@
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
-}
-
-.vu-meter-empty {
-    align-self: center;
-    margin: 0 auto;
-    color: var(--text-secondary);
-    font-size: var(--text-md);
-}
-
-/* One mixer strip: label header, then controls column + meter canvas. */
-.vu-meter {
-    display: flex;
-    flex-direction: column;
-    width: 88px;
-    flex-shrink: 0;
-    padding: var(--space-1) var(--space-1) var(--space-1);
-    background: var(--bg-secondary);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-}
-
-.vu-meter-header {
-    overflow: hidden;
-    padding: 0 1px var(--space-0-5);
-}
-
-.vu-meter-label {
-    display: block;
-    color: var(--text-primary);
-    font-size: var(--text-sm);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.vu-meter-panel.jump-armed
-    .vu-meter:not(.vu-meter--main)
-    .vu-meter-header:hover {
-    cursor: pointer;
-}
-
-.vu-meter-panel.jump-armed
-    .vu-meter:not(.vu-meter--main)
-    .vu-meter-header:hover
-    .vu-meter-label {
-    color: var(--accent-primary);
-    text-decoration: underline;
 }
 
 .vu-meter-body {
@@ -143,73 +67,8 @@
     margin-bottom: var(--space-0-5);
 }
 
-/* Two concentric sections: the button's own face (outer ring) shows the
-   state the source code holds, the inner core the running audio's. They
-   only differ while a Ctrl/Cmd (code-only) edit awaits a patch update. */
-.vu-btn {
-    align-self: stretch;
-    padding: var(--space-0-5);
-    background: var(--bg-surface);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-xs);
-    color: var(--text-meter);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    line-height: var(--leading-none);
-    cursor: pointer;
-}
-
-.vu-btn:hover {
-    filter: brightness(1.15);
-}
-
-.vu-btn-inner {
-    display: block;
-    padding: 1px 0;
-    border-radius: var(--radius-xs);
-}
-
-/* Activator semantics like a DAW track button: lit while audible. */
-.vu-btn-mute[data-code-pressed='false'] {
-    background: var(--status-warning);
-    border-color: var(--viz-meter-mute-border);
-    color: var(--text-inverse);
-    font-weight: 600;
-}
-
-.vu-btn-mute[aria-pressed='false'] .vu-btn-inner {
-    background: var(--status-warning);
-    color: var(--text-inverse);
-    font-weight: 600;
-}
-
-.vu-btn-mute[aria-pressed='true'] .vu-btn-inner {
-    background: var(--bg-surface);
-    color: var(--text-meter);
-    font-weight: 400;
-}
-
 .vu-btn-gap {
     visibility: hidden;
-}
-
-.vu-btn-solo[data-code-pressed='true'] {
-    background: var(--accent-secondary);
-    border-color: var(--viz-meter-solo-border);
-    color: var(--text-inverse);
-    font-weight: 600;
-}
-
-.vu-btn-solo[aria-pressed='true'] .vu-btn-inner {
-    background: var(--accent-secondary);
-    color: var(--text-inverse);
-    font-weight: 600;
-}
-
-.vu-btn-solo[aria-pressed='false'] .vu-btn-inner {
-    background: var(--bg-surface);
-    color: var(--text-meter);
-    font-weight: 400;
 }
 
 /* Muted / not-soloed outputs keep metering; only the meter dims. */
@@ -235,48 +94,15 @@
     touch-action: none;
 }
 
+/* A peer's outline shows over the focus ring, since the keys do nothing. */
+.vu-meter-canvas:focus-visible:not(.vu-meter-canvas--peer-locked) {
+    outline: 1.5px solid var(--focus-ring);
+    outline-offset: -1.5px;
+}
+
 /* Signal-driven controls: locked, tinted, live-tracking. */
 .vu-meter-canvas--locked {
     cursor: default;
-}
-
-/* A group's strip with its members beside it, under one band. Nested groups
-   nest their bands. */
-.vu-group {
-    display: flex;
-    align-items: stretch;
-    gap: var(--space-1);
-    flex-shrink: 0;
-    padding: var(--space-1);
-    background: var(--tint-accent-bg);
-    border: 1px solid var(--tint-accent-border);
-    border-top-width: 3px;
-    border-radius: var(--radius-md);
-}
-
-.vu-group > .vu-meter:first-child {
-    border-color: var(--tint-accent-border);
-}
-
-.vu-meter-header:has(.vu-group-fold) {
-    display: flex;
-    align-items: center;
-    gap: var(--space-0-5);
-}
-
-.vu-group-fold {
-    flex-shrink: 0;
-    padding: 0 var(--space-0-5) 0 0;
-    background: none;
-    border: none;
-    color: var(--text-secondary);
-    font-size: var(--text-sm);
-    line-height: var(--leading-none);
-    cursor: pointer;
-}
-
-.vu-group-fold:hover {
-    color: var(--text-primary);
 }
 
 /* A strip's send dials, three to a row, above its controls. Strips without
@@ -305,65 +131,8 @@
     height: 20px;
 }
 
-/* A mixer knob: pan or a send dial. */
-.vu-knob {
-    color: var(--text-meter);
-    cursor: ns-resize;
-    touch-action: none;
-}
-
-.vu-knob:hover {
-    color: var(--text-primary);
-}
-
-.vu-knob svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-    fill: none;
-    stroke-linecap: round;
-}
-
-.vu-knob-detent {
-    fill: currentColor;
-}
-
-.vu-knob-track {
-    stroke: var(--border-strong);
-    stroke-width: 2.5;
-}
-
-.vu-knob-value {
-    stroke: currentColor;
-    stroke-width: 2.5;
-}
-
-.vu-knob-pointer {
-    stroke: currentColor;
-    stroke-width: 1.6;
-}
-
-/* Ghost pointer at the code-side value awaiting a patch update. */
-.vu-knob-ghost {
-    stroke: currentColor;
-    stroke-width: 1.6;
-    opacity: 0.35;
-}
-
-.vu-knob--peer-locked {
-    cursor: not-allowed;
-    color: var(--lock-color, var(--accent-primary));
-    opacity: 0.85;
-}
-
 .vu-meter-canvas--peer-locked {
     cursor: not-allowed;
     outline: 1px solid var(--lock-color, var(--accent-primary));
     outline-offset: -1px;
-}
-
-/* Signal-driven: locked, tinted, live-tracking. */
-.vu-knob--locked {
-    color: var(--accent-primary);
-    cursor: default;
 }

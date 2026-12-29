@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TransportSnapshot } from '@modular/core';
+import {
+    DEFAULT_LEVELS,
+    videoMain,
+    videoTrack,
+} from '../../shared/video/__tests__/stripState';
 import { createStandingRunsReader } from '../standingRuns';
 import { SubmittedRuns } from '../submittedRuns';
 import { submittedRun } from './submittedRun';
@@ -7,11 +12,20 @@ import { submittedRun } from './submittedRun';
 const FIRST = "bass: $saw('c2')\n";
 const SECOND = "bass: $saw('e2')\n";
 const BASS = { key: 'bass', mute: false, solo: false };
+const BACK = videoTrack('back');
+/** The levels of `BACK` once a fader moved in update `updateId`. */
+const levelsIn = (updateId: number) => ({
+    ...DEFAULT_LEVELS,
+    opacity: updateId / 4,
+});
 
 function reader({ applied = 0, cancelled = 0, held = true }) {
     const submittedRuns = new SubmittedRuns();
     const runs = [FIRST, SECOND].map((source, i) => {
-        const run = submittedRun({ patch: { vuMeters: [BASS] } });
+        const run = submittedRun({
+            patch: { vuMeters: [BASS] },
+            videoStrips: [BACK, videoMain(1)],
+        });
         submittedRuns.record('song', source, run, i + 1, held);
         return run;
     });
@@ -25,8 +39,34 @@ function reader({ applied = 0, cancelled = 0, held = true }) {
                     lastAppliedUpdateId: applied,
                     lastCancelledUpdateId: cancelled,
                 }) as TransportSnapshot,
-            mixerFlags: () => ({ bass: { mute: false, solo: true } }),
-            mixerGates: () => ({ bass: true }),
+            mixerGates: (updateId) => ({
+                back: updateId === 2,
+                bass: updateId === 1,
+            }),
+            mixerSpec: (updateId) => ({
+                strips: [
+                    {
+                        key: 'bass',
+                        kind: 'track',
+                        mute: updateId === 2,
+                        muteModuleId: '__vuMute_bass',
+                        solo: updateId === 1,
+                    },
+                ],
+                video: {
+                    mainOpacity: updateId / 8,
+                    strips: [
+                        {
+                            ...BACK,
+                            blend: updateId === 1 ? 'add' : 'normal',
+                            isGroup: false,
+                            levels: levelsIn(updateId),
+                            mute: updateId === 1,
+                            solo: updateId === 2,
+                        },
+                    ],
+                },
+            }),
         },
     });
     return { read, runs, submittedRuns, updateRunRecords };
@@ -65,12 +105,24 @@ describe('the runs a reloaded window shows', () => {
         expect(read({})).toEqual([]);
     });
 
-    it('carry the mutes and solos the engine plays them with', () => {
-        const [{ result }] = reader({ applied: 2 }).read({});
-        expect(result.appliedPatch?.vuMeters).toEqual([
+    it('each carry what was clicked and moved in their mixers', () => {
+        const [playing, waiting] = reader({ applied: 1 }).read({});
+        expect(playing.result.appliedPatch?.vuMeters).toEqual([
             { ...BASS, solo: true },
         ]);
-        expect(result.mixerGates).toEqual({ bass: true });
+        expect(playing.result.videoStrips).toEqual([
+            { ...BACK, blend: 'add', levels: levelsIn(1), mute: true },
+            videoMain(0.125),
+        ]);
+        expect(playing.result.mixerGates).toEqual({ back: false, bass: true });
+        expect(waiting.result.appliedPatch?.vuMeters).toEqual([
+            { ...BASS, mute: true },
+        ]);
+        expect(waiting.result.videoStrips).toEqual([
+            { ...BACK, levels: levelsIn(2), solo: true },
+            videoMain(0.25),
+        ]);
+        expect(waiting.result.mixerGates).toEqual({ back: true, bass: false });
     });
 
     it('carry the control edits made since', () => {

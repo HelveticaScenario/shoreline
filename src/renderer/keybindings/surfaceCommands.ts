@@ -87,6 +87,14 @@ function isTextEntry(element: Element): boolean {
     return element instanceof HTMLElement && element.isContentEditable;
 }
 
+/** What has the focus inside the code editor, or null when it is elsewhere. */
+export function focusInEditor(): HTMLElement | null {
+    const focused = document.activeElement;
+    return focused instanceof HTMLElement && focused.closest('.monaco-editor')
+        ? focused
+        : null;
+}
+
 /**
  * Runs `id` for the innermost surface holding the focus that has it, or else
  * for the last opened panel that has it. False when none does; a surface

@@ -28,22 +28,28 @@ describe('buildPatchDocumentTree', () => {
         const tree = treeOf(
             'type Pitch = string',
             '$setTempo(128)',
+            '$v.setMainOpacity(0.5)',
+            '$v.setEndOfChainCb((mix) => mix.blur())',
             'const scale: Pitch = "c3(min)"',
             'verb: $bus((mix) => mix.plate())',
             'drums: $group((mix) => mix.comp({ sidechain: bass }))',
             'kick$drums: $tr909.kick($`0 0 0 0`)',
             'Object.assign(cfg, { cutoff: 1200 })',
+            'back: $v.osc(10)',
         );
         expect(tree.slots.map(({ id, kind }) => [id, kind])).toEqual([
             ['type:Pitch', 'type'],
             ['setting:$setTempo', 'globalSetting'],
+            ['setting:$v.setMainOpacity', 'globalSetting'],
+            ['setting:$v.setEndOfChainCb', 'globalSetting'],
             ['const:scale', 'const'],
             ['track:verb', 'bus'],
             ['track:drums', 'group'],
             ['track:kick', 'track'],
             ['stmt:cfg', 'statement'],
+            ['track:back', 'track'],
         ]);
-        expect(tree.byId.get('track:kick')).toBe(tree.slots[5]);
+        expect(tree.byId.get('track:kick')).toBe(tree.slots[7]);
     });
 
     it('declares the `var`s inside a statement', () => {
@@ -89,6 +95,9 @@ describe('slot IDs', () => {
 
     it('keeps the ID a broken setting, call or statement has once it parses', () => {
         expect(parsing('$setTempo(12')).toEqual([['setting:$setTempo', false]]);
+        expect(parsing('$v.setMainOpacity(')).toEqual([
+            ['setting:$v.setMainOpacity', false],
+        ]);
         expect(parsing('console.log(')).toEqual([['call:console.log', false]]);
         expect(
             parsing('const cfg = { a: 1, b: 2 }', 'cfg.a = (', 'cfg.b = 2'),

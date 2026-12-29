@@ -61,6 +61,8 @@ const INVOKE_METHODS = {
         isStopped: 'SYNTH_IS_STOPPED',
         setModuleParam: 'SYNTH_SET_MODULE_PARAM',
         setMixerMuteSolo: 'SYNTH_SET_MIXER_MUTE_SOLO',
+        setVideoStrip: 'SYNTH_SET_VIDEO_STRIP',
+        getVideoMix: 'SYNTH_GET_VIDEO_MIX',
         commitLiveControl: 'SYNTH_COMMIT_LIVE_CONTROL',
         getTransportState: 'SYNTH_GET_TRANSPORT_STATE',
         enableLink: 'SYNTH_ENABLE_LINK',

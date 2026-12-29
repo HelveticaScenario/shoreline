@@ -29,6 +29,7 @@ export function controlKeyOf(intent: SemanticControlIntent): string | null {
                 action.type,
                 action.type === 'state' ? action.prop : null,
                 'target' in action ? action.target : null,
+                'level' in action ? action.level : null,
             ]);
         }
         case 'eq':

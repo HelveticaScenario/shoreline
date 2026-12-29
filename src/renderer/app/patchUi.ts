@@ -8,11 +8,13 @@ import {
 } from '../../shared/dsl/scopeConstants';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
+import type { VideoStripDef } from '../../shared/video/videoMix';
 import type { EqPanelController } from '../eq/eqPanelController';
 import type { PanelRuntime } from '../eq/eqPanelRuntime';
 import { disposeAnchors, type PanelSetup } from '../inlinePanel/panelSetup';
 import type { KeyframesPanelController } from '../keyframes/keyframesPanelController';
 import type { KeyframesPanel } from '../keyframes/keyframesPanelRuntime';
+import { allStrips, type MixerStrip } from '../mixer/mixerStore';
 import type { ScopeStereoCell, ScopeView } from '../types/editor';
 import { type ControlAnchors, createControlAnchors } from './controlAnchors';
 import {
@@ -52,10 +54,14 @@ export interface PatchUi extends RunningPatchUi {
     /** Path identity (`getBufferId`) of the buffer this patch ran from. */
     bufferId: string;
     vuOutputs: VuMeterDef[];
-    /** One anchor per meter on its label's first character, index-aligned
-     *  with `vuOutputs`; the main meter has none. */
-    vuAnchors: ModelAnchors | null;
-    /** Whether each track is heard, by key, as the engine gates the patch. */
+    /** The engine's id of the patch, which reads its video mix. */
+    updateId: number | undefined;
+    /** The video mixer's strips, in line order, then its Main. */
+    videoStrips: VideoStripDef[];
+    /** One anchor per strip of either mixer on its label's first character,
+     *  index-aligned with `allStrips`; the main meter has none. */
+    mixerAnchors: ModelAnchors | null;
+    /** Whether the engine lets each track be heard or shown, by key. */
     mixerGates: Readonly<Record<string, boolean>>;
     eqPanels: PanelSetup<PanelRuntime>;
     keyframesPanels: PanelSetup<KeyframesPanel>;
@@ -190,17 +196,16 @@ function buildScopes(
     };
 }
 
-function buildVuAnchors(
+function buildMixerAnchors(
     model: editor.ITextModel | null | undefined,
-    vuOutputs: VuMeterDef[],
+    strips: MixerStrip[],
 ): ModelAnchors | null {
-    if (!model || vuOutputs.length === 0) {
+    if (!model || strips.length === 0) {
         return null;
     }
     return createModelAnchors(
         model,
-        vuOutputs.map((vu) => {
-            const loc = vu.sourceLocation;
+        strips.map(({ sourceLocation: loc }) => {
             return loc
                 ? {
                       column: loc.column,
@@ -226,6 +231,7 @@ export function buildPatchUi(
 ): PatchUi {
     const model = editorInstance?.getModel();
     const vuOutputs = (result.appliedPatch?.vuMeters ?? []) as VuMeterDef[];
+    const videoStrips = result.videoStrips ?? [];
     const sliderDefs = result.sliders ?? [];
     const buttonDefs = result.buttons ?? [];
     return {
@@ -253,9 +259,14 @@ export function buildPatchUi(
             editorInstance,
             sourceId,
         ),
+        mixerAnchors: buildMixerAnchors(
+            model,
+            allStrips({ outputs: vuOutputs, videoStrips }),
+        ),
         mixerGates: result.mixerGates ?? {},
         sliderDefs,
         sourceId,
+        updateId: result.updateId,
         videoPreviews: editorInstance
             ? createVideoPreviewAnchors(
                   editorInstance,
@@ -264,7 +275,7 @@ export function buildPatchUi(
                   file,
               )
             : { decorations: null, zones: [] },
-        vuAnchors: buildVuAnchors(model, vuOutputs),
+        videoStrips,
         vuOutputs,
     };
 }
@@ -282,7 +293,7 @@ export function disposePatchUi(ui: PatchUi | null): void {
         return;
     }
     releaseRunningPatchUi(ui);
-    ui.vuAnchors?.clear();
+    ui.mixerAnchors?.clear();
     disposeAnchors(ui.eqPanels);
     disposeAnchors(ui.keyframesPanels);
 }

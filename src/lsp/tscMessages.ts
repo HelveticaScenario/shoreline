@@ -3,23 +3,45 @@ import {
     declaredTypes,
     GENERATED_NAMES,
     GENERATED_WORDS,
+    MISSING_MEMBERS,
     nameAt,
+    noFileSoundMessage,
+    NOT_A_PICTURE_MESSAGE,
+    PICTURE_AS_SOUND_MESSAGE,
     sendsPlaceAt,
     SendsReader,
+    SL_LISTED_TYPE,
+    SL_PICTURE_TYPE,
     SL_UNMIXED_TYPE,
     trackOfValueName,
-    unwrittenMixerMessage,
+    trackOptionMessage,
+    unwrittenKindMessage,
     type SourceSpan,
     type TrackKind,
 } from '@shoreline/lang';
 import type { OpenDocumentState } from './documentStore';
+import {
+    levelPartMistake,
+    optionMistake,
+    PICTURE_TYPE,
+    TEXT_SUGGESTION,
+    unquotedKey,
+    type Mismatch,
+} from './pictureOptionMessages';
+import { videoCallMistake } from './videoCallMessages';
 
 const CANNOT_ASSIGN_TO_CONSTANT = 2588;
 
 /** "Not assignable" and "missing properties", of values and arguments. */
 const MISMATCH_CODES: ReadonlySet<unknown> = new Set([
-    2322, 2345, 2739, 2740, 2741, 2769,
+    2322, 2345, 2739, 2740, 2741, 2769, 2820,
 ]);
+
+/** An object literal with a property that the type it is given to lacks. */
+const UNKNOWN_PROPERTY_CODES: ReadonlySet<unknown> = new Set([2353, 2561]);
+
+/** Nothing in an object is a property of the type it is given to. */
+const NOTHING_IN_COMMON = 2559;
 
 const ABOUT_BUSES = 'A bus is a track whose value is $bus().';
 const SENDS_MESSAGE = `\`sends\` takes a bus track's name, a [name, level] pair, or an array of them. ${ABOUT_BUSES}`;
@@ -71,12 +93,6 @@ export function withoutGeneratedNames(
     return out + message.slice(cursor);
 }
 
-/** One line of tsc's message: a `source` where a `target` is wanted. */
-interface Mismatch {
-    source: string;
-    target: string;
-}
-
 const MISMATCH_LINES = [
     /^(?:Argument of type|Type) '(.*)' is not assignable to (?:parameter of )?type '(.*)'/,
     /^Type '(.*)' is missing the following properties from type '(.*)': /,
@@ -85,12 +101,15 @@ const MISMATCH_LINES = [
 
 /** The mismatches in `message`, the whole before its parts. */
 function readMismatches(message: string): Mismatch[] {
-    return message.split('\n').flatMap((line) =>
-        MISMATCH_LINES.flatMap((pattern) => {
-            const found = pattern.exec(line.trim());
-            return found ? [{ source: found[1], target: found[2] }] : [];
-        }),
-    );
+    return message
+        .replace(TEXT_SUGGESTION, '')
+        .split('\n')
+        .flatMap((line) =>
+            MISMATCH_LINES.flatMap((pattern) => {
+                const found = pattern.exec(line.trim());
+                return found ? [{ source: found[1], target: found[2] }] : [];
+            }),
+        );
 }
 
 const PAIR_TYPE = '[bus: BusTap, level: SendLevel]';
@@ -105,7 +124,7 @@ function isSendType(type: string): boolean {
 }
 
 const SIGNAL_TYPE =
-    /^(?:(?:Scope|Ranged)?Signal|SignalGroup|(?:Base|Ranged|Deferred)?Collection(?:WithRange)?(?:<.*>)?|(?:Poly|LaneSum|OrArray)<.*Signal>)(?:\[\])*$/;
+    /^(?:(?:Scope|Ranged)?Signal|SignalGroup|(?:Base|Ranged|Deferred)?Collection(?:WithRange)?(?:<.*>)?|VideoLevel|(?:Poly|LaneSum|OrArray)<.*Signal>)(?:\[\])*$/;
 
 function isBusAsSignal({ source, target }: Mismatch): boolean {
     return (
@@ -113,6 +132,24 @@ function isBusAsSignal({ source, target }: Mismatch): boolean {
         target.split(' | ').some((member) => SIGNAL_TYPE.test(member))
     );
 }
+
+/** The kind that a type which can be a bus, a group or a picture has. */
+function kindIn(type: string): 'bus' | 'group' | 'video' {
+    if (/\bBus\b/.test(type)) {
+        return 'bus';
+    }
+    return PICTURE_TYPE.test(type) ? 'video' : 'group';
+}
+
+/** An option that `.track()` lacks, and the type of the options it takes. */
+const UNKNOWN_OPTION =
+    /(?:and|but) '(.+)' does not exist in type '((?:Bus|Video)?TrackOptions)'\.( Did you mean to write '.+'\?)?/;
+
+/** A name that a value lacks, and the type of the value. */
+const MISSING_MEMBER = /^Property '(.+)' does not exist on type '(.+)'\./;
+
+/** How tsc starts to write the type of `$v`, which has no name. */
+const VIDEO_LIBRARY = '{ readonly time: VideoSignal; ramp(';
 
 interface Reworded {
     message: string;
@@ -144,9 +181,16 @@ export class TscRewording {
                 ? item.message
                 : item.message.value;
         const code = item.code;
-        const reworded = MISMATCH_CODES.has(code)
-            ? (this.rewordMismatch(said, span) ?? [{ message: said, span }])
-            : [this.inShorelineWords({ code, message: said }, span)];
+        const isMismatch = MISMATCH_CODES.has(code);
+        const inLevel =
+            isMismatch || UNKNOWN_PROPERTY_CODES.has(code)
+                ? levelPartMistake(this.doc, span)
+                : null;
+        const reworded = inLevel
+            ? [inLevel]
+            : isMismatch
+              ? (this.rewordMismatch(said, span) ?? [{ message: said, span }])
+              : [this.inShorelineWords({ code, message: said }, span)];
         return reworded.map((one) => ({
             ...one,
             message: withoutGeneratedNames(one.message, this.doc),
@@ -163,11 +207,33 @@ export class TscRewording {
                 ? { message: `Cannot assign to track '${name.name}'.`, span }
                 : { message, span };
         }
-        if (
-            this.isOfLib('BusTrackOptions') &&
-            /'sends' does not exist in type 'BusTrackOptions'/.test(message)
-        ) {
-            return { message: 'A bus cannot send to another bus.', span };
+        const unknown = UNKNOWN_OPTION.exec(message);
+        if (unknown && this.isOfLib(unknown[2])) {
+            const [, key, options, suggestion = ''] = unknown;
+            const option = unquotedKey(key);
+            const on = options === 'VideoTrackOptions' ? 'picture' : 'sound';
+            return {
+                message:
+                    options === 'BusTrackOptions' && option === 'sends'
+                        ? 'A bus cannot send to another bus.'
+                        : `${trackOptionMessage(option, on)}${suggestion && `.${suggestion}`}`,
+                span,
+            };
+        }
+        if (code === NOTHING_IN_COMMON) {
+            return { isVague: true, message, span };
+        }
+        const fileSound =
+            /^Property '(audio|_playhead)' does not exist on type 'VideoTrackTap'\./.exec(
+                message,
+            );
+        if (fileSound && this.isOfLib('VideoTrackTap')) {
+            return { message: noFileSoundMessage(fileSound[1]), span };
+        }
+        const missing = MISSING_MEMBER.exec(message);
+        const instead = missing && this.insteadOf(missing[1], missing[2]);
+        if (instead) {
+            return { message: instead, span };
         }
         const noProperty =
             /^(Property '.*' does not exist on) type 'BusTap'\.$/.exec(message);
@@ -178,6 +244,20 @@ export class TscRewording {
                     : message,
             span,
         };
+    }
+
+    /** What to write for `name`, which `type` lacks, where a label does what it is for. */
+    private insteadOf(name: string, type: string): string | undefined {
+        if (type.startsWith(VIDEO_LIBRARY)) {
+            return MISSING_MEMBERS.$v.get(name);
+        }
+        const isPicture = type
+            .split(' | ')
+            .some(
+                (part) =>
+                    PICTURE_TYPE.exec(part)?.[0] === part && this.isOfLib(part),
+            );
+        return isPicture ? MISSING_MEMBERS.picture.get(name) : undefined;
     }
 
     /** Whether the patch declares none of the types that `type` names. */
@@ -192,18 +272,31 @@ export class TscRewording {
         span: SourceSpan,
     ): Reworded[] | null {
         const all = readMismatches(message);
-        const unwritten =
-            all[0]?.target === SL_UNMIXED_TYPE &&
-            unwrittenMixerMessage(
-                /\bBus\b/.test(all[0].source) ? 'bus' : 'group',
-            );
-        if (unwritten) {
-            return [{ message: unwritten, span }];
+        if (all[0]?.target === SL_UNMIXED_TYPE) {
+            return [
+                { message: unwrittenKindMessage(kindIn(all[0].source)), span },
+            ];
+        }
+        if (all[0]?.target === SL_PICTURE_TYPE) {
+            // An error inside the value can be why, and says more.
+            return [{ isVague: true, message: NOT_A_PICTURE_MESSAGE, span }];
+        }
+        if (all[0]?.target.includes(SL_LISTED_TYPE)) {
+            return [{ message: PICTURE_AS_SOUND_MESSAGE, span }];
         }
         const known = all.filter(({ source, target }) =>
             this.isOfLib(`${source} ${target}`),
         );
         const isBusSignal = known.some(isBusAsSignal);
+        const mistake =
+            !isBusSignal && optionMistake(this.doc, message, span, known);
+        if (mistake) {
+            return [mistake];
+        }
+        const inCall = videoCallMistake(this.doc, message, span, known);
+        if (inCall) {
+            return [{ ...inCall, span }];
+        }
         const wantsBus = known[0] === all[0] && known[0]?.target === 'BusTap';
         const place = sendsPlaceAt(this.doc.parsed.program, span);
         const isEntry = place?.part && place.part !== place.value;

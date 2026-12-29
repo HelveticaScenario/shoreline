@@ -104,9 +104,11 @@ moved the slider takes the move on when it lands
 
 ### …you mute or solo a track
 
-The mixer sends the click, and the engine decides which tracks are then heard
-(`crates/modular/src/mixer_gates.rs`). The renderer shows the engine's answer
-and writes the click into the track's label.
+The mixer sends the click, and the engine decides which tracks are then heard,
+and which video tracks show (`crates/modular/src/mixer_gates.rs`). The renderer
+shows the engine's answer and writes the click into the track's label. The faders
+and blends of the video mixer take the same way, and are written as options of the
+track (`crates/modular/src/video_mixer_edits.rs`).
 
 ### …a scope or a meter moves
 
@@ -116,10 +118,12 @@ editor and in the mixer.
 
 ### …a patch draws video
 
-The run also gives a shader (`src/shared/video/videoGraph.ts`), which the
-renderer draws with WebGPU (`src/renderer/video/VideoRenderer.ts`). It keeps
-drawing the old one until the engine reports the update applied
-(`src/main/videoBridge.ts`), so picture and sound change together.
+The run also gives a shader for each video track (`src/shared/video/videoGraph.ts`).
+The renderer draws the tracks with WebGPU, places and blends them as their
+options say, and lays them over one another
+(`src/renderer/video/VideoRenderer.ts`). It keeps drawing the old picture until
+the engine reports the update applied (`src/main/videoBridge.ts`), so picture and
+sound change together.
 
 ### …someone joins your session
 

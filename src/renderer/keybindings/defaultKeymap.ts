@@ -57,6 +57,7 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
     { key: 'F1', command: 'workbench.action.showCommands' },
     { key: '$mod+Shift+p', command: 'workbench.action.showCommands' },
     { key: '$mod+Shift+m', command: 'shoreline.toggleMixer' },
+    { key: '$mod+Shift+b', command: 'shoreline.toggleVideoMixer' },
     // Physical Control on macOS, clear of the Cmd chords. Elsewhere
     // Control+Shift+V is paste as plain text, so the binding takes Y there.
     {

@@ -1,7 +1,10 @@
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import type { PatchMixerSpec, VideoMixState } from '@modular/core';
+import { describe, expect, it, vi } from 'vitest';
 import { sliderText } from './playedRunsFixture';
 import { slotRunsHarness } from './slotRunsHarness';
+import { getVideoShader } from '../videoBridge';
+import { stripState } from '../../shared/video/__tests__/stripState';
 
 describe('slot runs against the engine', () => {
     it('refuses a run with a broken slot, leaving what plays', async () => {
@@ -60,6 +63,77 @@ describe('slot runs against the engine', () => {
             );
         },
     );
+
+    it('keeps a mute the engine made in an update it sends again', async () => {
+        const { engine, run } = slotRunsHarness();
+        await run(['bass: $saw("c2")'], 'NextBar');
+        engine.supersedePrepares = true;
+        const send = engine.updatePatch.bind(engine);
+        const mixers: (PatchMixerSpec | undefined)[] = [];
+        engine.updatePatch = (patch, trigger) => {
+            mixers.push(structuredClone(patch.mixer));
+            const waiting = engine.queued;
+            const sent = send(patch, trigger);
+            // The update held for its bar lands while the first one is sent.
+            if (waiting !== null) {
+                engine.landQueued();
+            }
+            return sent;
+        };
+        const mutedSpec = (): PatchMixerSpec => ({
+            strips: mixers[0]!.strips.map((strip) => ({
+                ...strip,
+                mute: true,
+            })),
+        });
+        engine.mixerSpec = vi.fn(mutedSpec);
+
+        await run(['bass: $saw("c3")']);
+
+        expect(engine.sent).toHaveLength(2);
+        expect(engine.mixerSpec).toHaveBeenCalledWith(engine.sent[0]);
+        expect(mixers[0]!.strips[0].mute).toBe(false);
+        expect(mixers[1]).toEqual(mutedSpec());
+    });
+
+    /** Update `updateId`'s mix, whose track `back` is muted. */
+    const mutedMix = (updateId: number): VideoMixState => ({
+        strips: [stripState('back', { readable: false, shown: false })],
+        updateId,
+    });
+
+    it.each(['prepared off the main thread', 'submitted on it', 'staged'])(
+        'sends a shader with the video mix the engine has for its update, %s',
+        async (route) => {
+            const { engine, run, runs } = slotRunsHarness();
+            engine.videoMix = mutedMix;
+            engine.supersedePrepares = route === 'submitted on it';
+            const lines = ['back: $v.osc(10)'];
+            if (route === 'staged') {
+                await runs.prepareSessionPatch(
+                    'song.sl',
+                    lines.join('\n'),
+                    [],
+                    new AbortController().signal,
+                );
+            }
+
+            const { updateId } = await run(lines);
+
+            const sent = getVideoShader();
+            expect(sent.updateId).toBe(updateId);
+            expect(sent.shader!.tracks.map(({ key }) => key)).toEqual(['back']);
+            expect(sent.mix).toEqual(mutedMix(updateId!));
+        },
+    );
+
+    it('sends the video mix of a first patch that waits for its bar', async () => {
+        const { engine, run } = slotRunsHarness();
+        engine.videoMix = mutedMix;
+        const { updateId } = await run(['_back: $v.osc(10)'], 'NextBar');
+        expect(engine.queued).toBe(updateId);
+        expect(getVideoShader().mix).toEqual(mutedMix(updateId!));
+    });
 
     it('plays a run that switches buffers as it was sent', async () => {
         const { engine, moveCut, played, run } = slotRunsHarness();

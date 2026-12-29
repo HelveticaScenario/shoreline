@@ -39,6 +39,7 @@ export function locationRemap(
         execution.pianorolls,
         execution.sliders,
         execution.videoPreviews,
+        execution.videoStrips,
         patch.scopes as Placed[],
         patch.vuMeters as Placed[],
     ]

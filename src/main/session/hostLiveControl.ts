@@ -55,11 +55,9 @@ function liveAnchorFor(
 export function playControl(
     { bridge, docs, playback, slotClaims }: HostControlDeps,
     intent: SemanticControlIntent,
-    fromTrackOverride?: boolean,
 ): void {
     const { bufferPath } = intent;
     const isHeard = playback.applyLiveControl(bufferPath, intent, {
-        fromTrackOverride,
         liveAnchor: liveAnchorFor(docs, intent),
         style: bridge.getCodeStyle(),
     });

@@ -24,7 +24,9 @@ test.describe('bottom panel', () => {
             name: 'Sidebar Side',
         });
 
-        await window.getByRole('button', { name: 'Mixer' }).click();
+        await window
+            .getByRole('button', { exact: true, name: 'Mixer' })
+            .click();
         await expect(panel).toBeVisible();
 
         await window.keyboard.press(OPEN_SETTINGS);
@@ -56,7 +58,8 @@ test.describe('bottom panel', () => {
     }) => {
         // The docs page has buttons of its own, such as the mixer category.
         const bar = window.getByRole('navigation', { name: 'Bottom panels' });
-        const mixer = bar.getByRole('button', { name: 'Mixer' });
+        const mixer = bar.getByRole('button', { exact: true, name: 'Mixer' });
+        const videoMixer = bar.getByRole('button', { name: 'Video Mixer' });
         const docs = bar.getByRole('button', { name: 'Docs' });
         const panel = window.locator('#app-bottom-panel');
 
@@ -66,22 +69,33 @@ test.describe('bottom panel', () => {
         await expect(window.locator('.vu-meter-panel')).toBeVisible();
         await expect(mixer).toHaveAttribute('aria-pressed', 'true');
 
-        await docs.click();
-        await expect(window.locator('.docs-panel')).toBeVisible();
+        await videoMixer.click();
+        await expect(window.locator('.video-mixer-panel')).toBeVisible();
         await expect(window.locator('.vu-meter-panel')).toHaveCount(0);
         await expect(mixer).toHaveAttribute('aria-pressed', 'false');
+        await expect(videoMixer).toHaveAttribute('aria-pressed', 'true');
+
+        await docs.click();
+        await expect(window.locator('.docs-panel')).toBeVisible();
+        await expect(window.locator('.video-mixer-panel')).toHaveCount(0);
+        await expect(videoMixer).toHaveAttribute('aria-pressed', 'false');
 
         await docs.click();
         await expect(panel).toBeHidden();
     });
 
-    test('Cmd+Shift+M toggles the mixer', async ({ window }) => {
-        const chord = process.platform === 'darwin' ? 'Meta' : 'Control';
-        await window.keyboard.press(`${chord}+Shift+M`);
-        await expect(window.locator('.vu-meter-panel')).toBeVisible();
-        await window.keyboard.press(`${chord}+Shift+M`);
-        await expect(window.locator('#app-bottom-panel')).toBeHidden();
-    });
+    for (const { key, panel, name } of [
+        { key: 'M', name: 'mixer', panel: '.vu-meter-panel' },
+        { key: 'B', name: 'video mixer', panel: '.video-mixer-panel' },
+    ]) {
+        test(`Cmd+Shift+${key} toggles the ${name}`, async ({ window }) => {
+            const chord = process.platform === 'darwin' ? 'Meta' : 'Control';
+            await window.keyboard.press(`${chord}+Shift+${key}`);
+            await expect(window.locator(panel)).toBeVisible();
+            await window.keyboard.press(`${chord}+Shift+${key}`);
+            await expect(window.locator('#app-bottom-panel')).toBeHidden();
+        });
+    }
 
     test('the open panel and its height survive a reload', async ({
         electronApp,

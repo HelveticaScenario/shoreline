@@ -36,7 +36,7 @@ pub(crate) struct SettledPatch {
     /// Id renames from the patch that was playing when this one was compiled
     /// to this patch's ids.
     pub(crate) remaps: Vec<ModuleIdRemap>,
-    /// This patch's mixer, with every mute and solo click since applied.
+    /// This patch's mixer, with every click and move since applied.
     pub(crate) mixer: Option<PatchMixerSpec>,
 }
 
@@ -69,6 +69,9 @@ pub(crate) struct PatchEditState {
     pub(crate) edits: ParamEdits,
     /// Mute and solo clicks, stamped from `edits`' counter.
     pub(crate) mixer_edits: crate::mixer_gates::MixerFlagEdits,
+    /// Moves of the video tracks' blends and levels and of the main opacity,
+    /// stamped from `edits`' counter.
+    pub(crate) video_edits: crate::video_mixer_edits::VideoStripEdits,
 }
 
 impl PatchEditState {

@@ -1,0 +1,25 @@
+kind: Breaking
+body: |-
+    `$v.feedback` and `$v.buffer` are gone. End a label in `$1` to keep its picture for the next frame, and read it with `$v.src(1)`. Chain `.scale`, `.rotate` and `.scroll` in place of `zoom`, `rotate`, `shiftX` and `shiftY`, and write `edge` as in `$v.src(1, { edge: 'repeat' })`:
+
+    ```js
+    // before
+    $v.feedback((prev) => prev.mult(0.95).add($v.shape(0.1)), { zoom: 1.03 }).out()
+
+    // after
+    loop$1: $v.src(1).scale(1.03).mult(0.95).add($v.shape(0.1))
+    show: $v.src(1)
+    ```
+
+    A `$v.buffer` becomes a number in the same way:
+
+    ```js
+    // before
+    const trail = $v.buffer()
+    $v.osc(8).mult(0.04).add(trail.read({ zoom: 1.01 }).mult(0.96)).write(trail).out()
+
+    // after
+    trail$1: $v.osc(8).mult(0.04).add($v.src(1).scale(1.01).mult(0.96))
+    show: $v.src(1)
+    ```
+time: 2026-12-28T10:19:18.14008-05:00

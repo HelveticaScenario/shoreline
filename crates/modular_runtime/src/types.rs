@@ -3796,7 +3796,10 @@ pub struct VuMeterSpec {
     pub control_sources: Option<Vec<ScopeLane>>,
 }
 
-pub use crate::mixer_spec::{MixerStripSpec, PatchMixerSpec, StripKind};
+pub use crate::mixer_spec::{
+    MixerStripSpec, PatchMixerSpec, StripKind, VideoBlend, VideoLevels, VideoMixerSpec,
+    VideoStripSpec,
+};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 // #[serde(rename_all = "camelCase")]

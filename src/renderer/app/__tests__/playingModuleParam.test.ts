@@ -1,12 +1,22 @@
 import { expect, it, vi } from 'vitest';
 import { setValue } from '../../../shared/paramOps';
 
-const { setModuleParam } = vi.hoisted(() => ({ setModuleParam: vi.fn() }));
+const { setMixerMuteSolo, setModuleParam, setVideoStrip } = vi.hoisted(() => ({
+    setMixerMuteSolo: vi.fn(),
+    setModuleParam: vi.fn(),
+    setVideoStrip: vi.fn(),
+}));
 vi.mock('../../electronAPI', () => ({
-    default: { synthesizer: { setModuleParam } },
+    default: {
+        synthesizer: { setMixerMuteSolo, setModuleParam, setVideoStrip },
+    },
 }));
 
-import { setPlayingModuleParam } from '../playingModuleParam';
+import {
+    setPlayingModuleParam,
+    setPlayingMuteSolo,
+    setPlayingVideoStrip,
+} from '../playingModuleParam';
 import { beginSlotRun, recordSlotRun } from '../slotRunState';
 
 it('names the buffer whose patch plays in this window', () => {
@@ -15,10 +25,22 @@ it('names the buffer whose patch plays in this window', () => {
     recordSlotRun(begin('a'));
     const next = begin('b');
     void setPlayingModuleParam('cut', '$signal', setValue(1));
+    void setPlayingMuteSolo('bass', true);
+    void setPlayingVideoStrip('back', { blend: 'add' });
     recordSlotRun(next);
+    void setPlayingVideoStrip(null, { levels: { opacity: 0 } }, 0.08);
     void setPlayingModuleParam('cut', '$signal', setValue(2));
+    void setPlayingMuteSolo('bass', undefined, true);
     expect(setModuleParam.mock.calls).toEqual([
         ['a', 'cut', '$signal', setValue(1)],
         ['b', 'cut', '$signal', setValue(2)],
+    ]);
+    expect(setMixerMuteSolo.mock.calls).toEqual([
+        ['a', 'bass', true],
+        ['b', 'bass', undefined, true],
+    ]);
+    expect(setVideoStrip.mock.calls).toEqual([
+        ['a', 'back', { blend: 'add' }],
+        ['b', null, { levels: { opacity: 0 } }, 0.08],
     ]);
 });

@@ -197,6 +197,7 @@ describe('go to type definition', () => {
         ],
         ['const s| = $`c2`', ['type Pattern']],
         ['k|ick: $saw(1)', ['type TrackTap']],
+        ['ba|ck: $v.osc(1)', ['type VideoTrackTap']],
         ['|_kick: $saw(1)', ['type TrackTap']],
         ['a: $saw(s|eq := $`c2`).amp($perc(seq))', ['type Pattern']],
         ['a: $saw(seq := $`c2`).amp($perc(se|q))', ['type Pattern']],

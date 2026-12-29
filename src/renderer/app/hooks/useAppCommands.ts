@@ -49,6 +49,7 @@ const MENU_COMMANDS = [
     [electronAPI.onMenuOpenWorkspace, 'shoreline.openWorkspace'],
     [electronAPI.onMenuCloseBuffer, 'shoreline.closeBuffer'],
     [electronAPI.onMenuToggleMixer, 'shoreline.toggleMixer'],
+    [electronAPI.onMenuToggleVideoMixer, 'shoreline.toggleVideoMixer'],
     [
         electronAPI.onMenuTogglePerformanceWindow,
         'shoreline.togglePerformanceWindow',

@@ -176,7 +176,7 @@ const VIDEO_TAP_DOCS: ModuleDocs = ModuleDocs {
         title: "LFO driving a video oscillator",
         code: r#"
             const lfo = $sine('0.5hz')
-            $v.out($v.solid($v.osc(lfo.range(1, 10)), 0, 0))
+            back: $v.solid($v.osc(lfo.range(1, 10)), 0, 0)
         "#,
     }],
 };

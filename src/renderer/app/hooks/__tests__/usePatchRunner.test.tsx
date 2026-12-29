@@ -12,7 +12,11 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
         getStandingRuns: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
         session: { playbackRun: vi.fn() },
-        synthesizer: { getModuleParams: vi.fn(), stop: vi.fn() },
+        synthesizer: {
+            getModuleParams: vi.fn(),
+            getVideoMix: vi.fn(),
+            stop: vi.fn(),
+        },
     },
     inSession: { current: false },
 }));
@@ -32,6 +36,13 @@ vi.mock('../../../keybindings/dispatch', () => ({
 
 import type { DSLExecuteResult } from '../../../../shared/ipcTypes';
 import type { VuMeterDef } from '../../../../shared/dsl/vuMeterTypes';
+import {
+    DEFAULT_LEVELS,
+    stripState,
+    videoMain,
+    videoTrack,
+} from '../../../../shared/video/__tests__/stripState';
+import { VIDEO_MAIN_KEY } from '../../../../shared/video/videoMix';
 import type { EqPanelController } from '../../../eq/eqPanelController';
 import type { KeyframesPanelController } from '../../../keyframes/keyframesPanelController';
 import { MixerController } from '../../../mixer/MixerController';
@@ -107,6 +118,7 @@ function mountRunner(
     mixer = new MixerController({
         setMixerMuteSolo: () => Promise.resolve({}),
         setModuleParam: () => Promise.resolve(),
+        setVideoStrip: () => Promise.resolve(),
     });
     function Runner({ open }: { open: EditorBuffer[] }) {
         Object.assign(
@@ -147,6 +159,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     window.sessionStorage.clear();
     electronAPI.synthesizer.getModuleParams.mockResolvedValue({});
+    electronAPI.synthesizer.getVideoMix.mockResolvedValue(null);
     editorNow.current = null;
     inSession.current = false;
 });
@@ -553,13 +566,106 @@ test('shows a solo clicked while the patch compiled once it plays', async () => 
         'mute-lead': { value: 0 },
     });
     const runner = mountRunner();
-    mixer.commit([track('lead'), track('bass')], null, null);
+    mixer.commit({
+        anchors: null,
+        outputs: [track('lead'), track('bass')],
+        sourceId: null,
+        videoStrips: [],
+    });
     const submitted = act(() => runner.submit());
     mixer.tracks.toggle('bass', 'solo', false);
     played(MIXED);
     await submitted;
     expect(mixer.store.output('bass')?.solo).toBe(true);
     expect(mixer.store.output('lead')?.mute).toBe(false);
+});
+
+describe('a picture whose fader moved while its patch compiled', () => {
+    /** A patch with pictures alone, with no slider and no sound track. */
+    const PICTURES = {
+        success: true,
+        updateId: QUEUED,
+        videoStrips: [videoTrack('back'), videoMain(1)],
+    } as unknown as DSLExecuteResult;
+    const opacity = (key: string) =>
+        mixer.store.videoStrip(key)?.levels.opacity;
+    const MOVED = {
+        mainOpacity: 0.25,
+        strips: [
+            stripState('back', { levels: { ...DEFAULT_LEVELS, opacity: 0.5 } }),
+        ],
+        updateId: QUEUED,
+    };
+
+    test('shows where it was left once the patch plays', async () => {
+        electronAPI.synthesizer.getVideoMix.mockResolvedValue(MOVED);
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValue(PICTURES);
+        await act(() => runner.submit());
+        expect(electronAPI.synthesizer.getVideoMix.mock.calls).toEqual([
+            [QUEUED],
+        ]);
+        expect([opacity('back'), opacity(VIDEO_MAIN_KEY)]).toEqual([0.5, 0.25]);
+    });
+
+    test('keeps a move made before the engine answers, and ignores a late answer', async () => {
+        let answer!: (mix: typeof MOVED) => void;
+        electronAPI.synthesizer.getVideoMix.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                }),
+        );
+        const runner = mountRunner();
+        electronAPI.executeDSL.mockResolvedValue(PICTURES);
+        await act(() => runner.submit());
+        const late = answer;
+        await act(() => runner.submit());
+        await act(async () => late(MOVED));
+        expect(opacity('back')).toBe(1);
+        mixer.video.change('back', 'opacity', 0.1, false);
+        await act(async () => answer(MOVED));
+        expect([opacity('back'), opacity(VIDEO_MAIN_KEY)]).toEqual([0.1, 0.25]);
+    });
+});
+
+test('keeps a solo of a picture clicked while its update waits, and places each label', async () => {
+    const song = realTextModel(
+        "bass: $saw('c2')\nback: $v.osc(9)\ntrail$1: $v.src(1)",
+        PATCH,
+    );
+    editorNow.current = { getModel: () => song.model };
+    const runner = mountRunner(() => song.text());
+    mixer.edits.setVisibleBuffer('song');
+    const strips = (['back', 'trail'] as const).map((key, i) => {
+        const offset = song.text().indexOf(key);
+        return {
+            ...videoTrack(key, { picture: i }),
+            sourceLocation: { column: 1, line: i + 2, offset },
+        };
+    });
+    const result = {
+        ...MIXED,
+        mixerGates: { back: true, trail: true },
+        videoStrips: strips,
+    } as unknown as DSLExecuteResult;
+    electronAPI.executeDSL.mockResolvedValue(result);
+    await act(() => runner.submit());
+    expect(strips.map(({ key }) => mixer.edits.labelOffset(key))).toEqual(
+        strips.map(({ sourceLocation }) => sourceLocation.offset),
+    );
+    expect(mixer.store.getSnapshot().gates.get('back')).toBe(true);
+
+    electronAPI.executeDSL.mockResolvedValue({
+        ...result,
+        queued: true,
+        updateId: QUEUED,
+    });
+    await act(() => runner.submit('NextBar'));
+    mixer.tracks.toggle('trail', 'solo', false);
+    act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+    expect(mixer.store.strip('trail')?.solo).toBe(true);
+    expect(mixer.store.strip('back')?.solo).toBe(false);
 });
 
 describe('a patch playing before the window loaded', () => {

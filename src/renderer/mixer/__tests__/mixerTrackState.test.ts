@@ -1,6 +1,7 @@
+import { videoTrack } from '../../../shared/video/__tests__/stripState';
 import { describe, expect, test, vi } from 'vitest';
 
-import { mixerOn, OTHER_SOURCE, track } from './mixerHarness';
+import { mixerOn, OTHER_SOURCE, track, unplaced } from './mixerHarness';
 
 const SOURCE = "lead: $sine('c4')\nbass: $saw('c2')\n";
 const tracks = () => [track('lead'), track('bass')];
@@ -30,10 +31,20 @@ describe('a plain click', () => {
         const { engine, mixer } = mixerOn(SOURCE, tracks());
         engine.gates = { lead: false };
         mixer.tracks.toggle('lead', 'mute', false);
-        mixer.commit(tracks(), null, null, null, null, { lead: true });
+        mixer.commit({ ...unplaced(tracks()), gates: { lead: true } });
         await Promise.resolve();
         await Promise.resolve();
         expect(mixer.store.getSnapshot().gates.get('lead')).toBe(true);
+    });
+
+    test('keeps the gates it shows when another patch plays', async () => {
+        const { engine, mixer } = mixerOn(SOURCE, tracks());
+        mixer.commit({ ...unplaced(tracks()), gates: { lead: false } });
+        engine.gates = null;
+        mixer.tracks.toggle('bass', 'mute', false);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(mixer.store.getSnapshot().gates.get('lead')).toBe(false);
     });
 
     test('unmute sets the engine again', () => {
@@ -130,7 +141,7 @@ describe('a patch run that applies', () => {
         const clickMark = mixer.store.trackClickMark;
         mixer.tracks.toggle('bass', 'solo', false);
         // The run compiled the source from before the click.
-        mixer.commit(tracks(), null, null, clickMark);
+        mixer.commit({ ...unplaced(tracks()), clickMark });
         expect(mixer.store.output('bass')).toMatchObject({
             mute: false,
             solo: true,
@@ -146,7 +157,7 @@ describe('a patch run that applies', () => {
         mixer.tracks.toggle('lead', 'mute', false);
         const clickMark = mixer.store.trackClickMark;
         // The run's source has lead unmuted, as after a hand edit.
-        mixer.commit(tracks(), null, null, clickMark);
+        mixer.commit({ ...unplaced(tracks()), clickMark });
         expect(mixer.store.output('lead')?.mute).toBe(false);
     });
 
@@ -161,7 +172,7 @@ describe('a patch run that applies', () => {
             track('bass', { mute: true }),
             track('pad'),
         ];
-        mixer.commit(incoming, null, null, clickMark);
+        mixer.commit({ ...unplaced(incoming), clickMark });
         expect(mixer.store.output('bass')).toMatchObject({
             mute: true,
             solo: true,
@@ -174,7 +185,11 @@ describe('a patch run that applies', () => {
         const { mixer } = mixerOn(SOURCE, tracks());
         const clickMark = mixer.store.trackClickMark;
         mixer.tracks.toggle('bass', 'solo', false);
-        mixer.commit(tracks(), null, 'buffer-2', clickMark);
+        mixer.commit({
+            ...unplaced(tracks()),
+            clickMark,
+            sourceId: 'buffer-2',
+        });
         expect(mixer.store.output('bass')).toMatchObject({
             mute: false,
             solo: false,
@@ -205,5 +220,138 @@ describe("a peer's click", () => {
         ]);
         mixer.applyRemote('bass', { prop: 'solo', type: 'state', value: true });
         expect(muteSoloCalls).toEqual([]);
+    });
+});
+
+describe('a picture', () => {
+    const PICTURES =
+        "bass: $saw('c2')\nback: $v.osc(9)\ntrail$1: $v.src(1)\nshape: $v.shape()\n";
+    const pictures = () => [
+        videoTrack('back'),
+        videoTrack('trail', { picture: 1 }),
+        videoTrack('shape'),
+    ];
+    const mixed = () => mixerOn(PICTURES, [track('bass')], pictures());
+
+    test.each([
+        ['mute', '_', ['trail', true, undefined]],
+        ['solo', 'S_', ['trail', undefined, true]],
+    ] as const)(
+        'takes a %s as a sound does, and keeps its number in its label',
+        (prop, prefix, call) => {
+            const { mixer, muteSoloCalls, text } = mixed();
+            mixer.tracks.toggle('trail', prop, false);
+            expect(muteSoloCalls).toEqual([call]);
+            expect(text()).toBe(
+                PICTURES.replace('trail$1', `${prefix}trail$1`),
+            );
+            expect(mixer.store.getSnapshot()).toMatchObject({
+                outputs: [track('bass')],
+                videoStrips: [
+                    videoTrack('back'),
+                    videoTrack('trail', { [prop]: true, picture: 1 }),
+                    videoTrack('shape'),
+                ],
+            });
+            mixer.tracks.toggle('trail', prop, false);
+            expect(text()).toBe(PICTURES);
+        },
+    );
+
+    test('shows by what the engine says alone, whatever is soloed', async () => {
+        const { engine, mixer } = mixed();
+        // Not what the solo comes to, so that only the engine can say it.
+        engine.gates = { back: true, bass: false, shape: false, trail: true };
+        mixer.tracks.toggle('back', 'solo', false);
+        expect(mixer.store.getSnapshot().gates.size).toBe(0);
+        await vi.waitFor(() =>
+            expect(Object.fromEntries(mixer.store.getSnapshot().gates)).toEqual(
+                engine.gates,
+            ),
+        );
+    });
+
+    test('keeps its group in its label', () => {
+        const source = 'dot$shapes: $v.shape(0.1)\nshapes$1: $v.group()\n';
+        const { mixer, text } = mixerOn(
+            source,
+            [],
+            [
+                videoTrack('dot', { group: 'shapes', picture: 1 }),
+                videoTrack('shapes', { isGroup: true, picture: 1 }),
+            ],
+        );
+        mixer.tracks.toggle('dot', 'solo', false);
+        mixer.tracks.toggle('shapes', 'mute', false);
+        expect(text()).toBe(
+            'S_dot$shapes: $v.shape(0.1)\n_shapes$1: $v.group()\n',
+        );
+    });
+
+    test('is found in the code as its label moves', () => {
+        const { mixer, text, type } = mixed();
+        type(0, '// intro\n');
+        expect(mixer.edits.labelOffset('shape')).toBe(text().indexOf('shape'));
+        mixer.tracks.toggle('shape', 'mute', false);
+        expect(text()).toBe(
+            `// intro\n${PICTURES.replace('shape:', '_shape:')}`,
+        );
+    });
+
+    test('keeps a code-only click as a ghost, without reaching the engine', () => {
+        const { mixer, muteSoloCalls, text } = mixed();
+        mixer.tracks.toggle('back', 'solo', true);
+        expect(muteSoloCalls).toEqual([]);
+        expect(text()).toBe(PICTURES.replace('back', 'S_back'));
+        expect(mixer.store.strip('back')?.solo).toBe(false);
+        expect(mixer.store.ghost('back')).toEqual({ solo: true });
+    });
+
+    test('keeps a click made while a patch compiled or waited', () => {
+        const { mixer, muteSoloCalls } = mixed();
+        const clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('back', 'solo', false);
+        muteSoloCalls.length = 0;
+        mixer.commit({
+            ...unplaced(
+                [track('bass')],
+                [videoTrack('dust'), videoTrack('back', { mute: true })],
+            ),
+            clickMark,
+            gates: { back: false, dust: true },
+        });
+        expect(mixer.store.strip('back')).toEqual(
+            videoTrack('back', { mute: true, solo: true }),
+        );
+        expect(mixer.store.strip('dust')).toEqual(videoTrack('dust'));
+        // Reads back what the solo leaves showing in the new patch.
+        expect(muteSoloCalls).toEqual([['back', true, true]]);
+    });
+
+    test('keeps the click when the patch turns it into a sound, and back', () => {
+        const { mixer } = mixed();
+        let clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('back', 'mute', false);
+        mixer.commit({ ...unplaced([track('back')]), clickMark });
+        expect(mixer.store.output('back')?.mute).toBe(true);
+        clickMark = mixer.store.trackClickMark;
+        mixer.tracks.toggle('back', 'mute', false);
+        mixer.commit({
+            ...unplaced([], [videoTrack('back', { mute: true })]),
+            clickMark,
+        });
+        expect(mixer.store.strip('back')).toEqual(videoTrack('back'));
+    });
+
+    test("takes a peer's click, leaving the code to the session", () => {
+        const { mixer, muteSoloCalls, text } = mixed();
+        mixer.applyRemote('trail', {
+            prop: 'solo',
+            type: 'state',
+            value: true,
+        });
+        expect(muteSoloCalls).toEqual([['trail', undefined, true]]);
+        expect(mixer.store.strip('trail')?.solo).toBe(true);
+        expect(text()).toBe(PICTURES);
     });
 });

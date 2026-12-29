@@ -1,14 +1,32 @@
 ## The mixer
 
-Press <Key command="shoreline.toggleMixer" /> to show the mixer, which has a strip for every track. A
-strip's level, pan, mute and solo edit that track's label and `.track()`
+Press <Key command="shoreline.toggleMixer" /> to show the mixer, which has a strip for every sound
+track. A strip's level, pan, mute and solo edit that track's label and `.track()`
 options in your code, so the mix lives in the patch along with everything
-else.
+else. Drag a fader or knob, or reach it with Tab and use the arrow keys, Page
+Up, Page Down, Home and End.
+
+Labelled pictures have a mixer of their own, which the **Video** chapter
+introduces.
+
+## Both mixers
+
+- **Reset a control** with a right-click.
+- **Change the code alone** by holding Ctrl or Cmd as you drag, click or pick. What
+  plays stays as it is until your next update, and a faint mark, or a dot on the
+  blend menu, shows that the code has another value. Ctrl or Cmd with a right-click puts
+  the code back.
+- **Let the patch move a control** by giving its option a slider or a signal, as in
+  `opacity: $slider('Fade', 1, 0, 1)`. The fader or knob follows along, and you can't
+  drag it.
+- **Go to a track's code** by holding Ctrl or Cmd and clicking its name.
+- **Fold a group** with the arrow by its name. Its tracks stand beside it.
 
 ## Track options
 
 Add `.track()` to the end of a track's value to set how it sits in the mix.
-It goes nowhere else: not in a const, a function or part of a value.
+It goes nowhere else: not in a const, a function or part of a value. A sound takes
+these, and the **Video** chapter lists those of a picture:
 
 | Option   | Sets                                                             |
 | -------- | ---------------------------------------------------------------- |
@@ -45,3 +63,5 @@ kick$drums: $tr808.kick($`x ~ x ~`)
 hats$drums: $tr808.hiHat($`x*8`)
 drums: $group((mix) => mix.comp()).track({ gain: 4 })
 ```
+
+Pictures group with `$v.group`, as the **Video** chapter shows.

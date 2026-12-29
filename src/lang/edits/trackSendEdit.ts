@@ -13,17 +13,17 @@ import {
     elementsOf,
     findProperty,
     outerText,
-    propertiesOf,
     removalSpan,
 } from './nodeLists';
+import type { SourceEdit } from '../textEdit';
+import type { TrackCall } from './trackCall';
 import {
     computeTrackOptionsEdit,
     formatControlValue,
+    hasSpread,
     isNumber,
     trackOptionEdit,
     trackOptionsOf,
-    type TrackCall,
-    type TrackSourceEdit,
 } from './trackSourceEdit';
 
 /** One send as written: its node, its bus, and its level when a pair. */
@@ -82,7 +82,7 @@ function sendsEdit(
     levelText: string | null,
     buses: ReadonlySet<string>,
     style: CodeStyle,
-): TrackSourceEdit | null {
+): SourceEdit | null {
     const { parsed } = call;
     const { source } = parsed;
     const found = trackOptionsOf(call);
@@ -91,10 +91,7 @@ function sendsEdit(
     }
     const { options } = found;
     // A spread may hold sends that an edit would override.
-    if (
-        options &&
-        propertiesOf(options).some((p) => p.type === 'SpreadElement')
-    ) {
+    if (hasSpread(call)) {
         return null;
     }
     const property = options && findProperty(options, 'sends');
@@ -102,7 +99,13 @@ function sendsEdit(
         const added = `[${bus}, ${levelText}]`;
         return levelText === null
             ? null
-            : trackOptionEdit(call, 'sends', added, () => false, style);
+            : trackOptionEdit(
+                  call,
+                  'sends',
+                  () => added,
+                  () => false,
+                  style,
+              );
     }
     const value = assignedValue(property);
     const sends = value && parseSends(value, buses);
@@ -169,15 +172,18 @@ export function computeTrackSendEdit(
     fromTrack: boolean,
     buses: ReadonlySet<string>,
     style: CodeStyle,
-): TrackSourceEdit | null {
+): SourceEdit | null {
     const levelText = level === null ? null : formatControlValue(level);
     return computeTrackOptionsEdit(
         source,
         anchor,
         name,
+        {
+            appended: levelText && `sends: [${bus}, ${levelText}]`,
+            inCall: (call) => sendsEdit(call, bus, levelText, buses, style),
+            of: 'sound',
+        },
         fromTrack,
-        (call) => sendsEdit(call, bus, levelText, buses, style),
-        levelText === null ? null : `sends: [${bus}, ${levelText}]`,
         style,
     );
 }

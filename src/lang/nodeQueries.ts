@@ -260,19 +260,24 @@ export function unwrapExpression(node: ShorelineNode): ShorelineNode {
         : value;
 }
 
+/** The parts of `node` that can each give it its value, or null for no choice. */
+export function branchesOf(node: ShorelineNode): ShorelineNode[] | null {
+    switch (node.type) {
+        case 'ConditionalExpression':
+            return [node.consequent, node.alternate];
+        case 'LogicalExpression':
+            return [node.left, node.right];
+        case 'SequenceExpression':
+            return node.expressions.slice(-1);
+        default:
+            return null;
+    }
+}
+
 /** The expressions whose value `node` can have, under casts. */
 export function resultsOf(node: ShorelineNode): ShorelineNode[] {
     const value = unwrapAssertions(node);
-    switch (value.type) {
-        case 'ConditionalExpression':
-            return [value.consequent, value.alternate].flatMap(resultsOf);
-        case 'LogicalExpression':
-            return [value.left, value.right].flatMap(resultsOf);
-        case 'SequenceExpression':
-            return value.expressions.slice(-1).flatMap(resultsOf);
-        default:
-            return [value];
-    }
+    return branchesOf(value)?.flatMap(resultsOf) ?? [value];
 }
 
 /** What a list or object literal holds, or null for any other node. */
