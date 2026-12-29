@@ -26,7 +26,7 @@ test('a mute edits the playing buffer while the editor shows another', async ({
     await window.evaluate((c) => window.__TEST_API__!.setEditorValue(c), OTHER);
     const other = await activeUri();
 
-    await window.getByRole('button', { exact: true, name: 'Mixer' }).click();
+    await window.getByRole('button', { name: 'Audio Mixer' }).click();
     await window.getByTitle(/^Mute/).first().click();
     await expect.poll(() => textOf(playing)).toBe(`_${PLAYING}`);
     expect(await textOf(other)).toBe(OTHER);

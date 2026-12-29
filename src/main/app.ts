@@ -2833,7 +2833,7 @@ const createMenu = (): void => {
                         'shoreline.toggleMixer',
                         'CmdOrCtrl+Shift+M',
                     ),
-                    label: 'Toggle Mixer',
+                    label: 'Toggle Audio Mixer',
                 },
                 {
                     click: () => {

@@ -19,7 +19,7 @@ hold everywhere. Each area has a page of its own, beside its code:
   clock, devices and recording.
 - [Modules](crates/modular_runtime/ARCHITECTURE.md): what a module is, and how
   signals flow between them.
-- [The interface](src/renderer/ARCHITECTURE.md): the editor, the mixer and the
+- [The interface](src/renderer/ARCHITECTURE.md): the editor, the mixers and the
   panels.
 - [The language server](src/lsp/ARCHITECTURE.md): errors, completions, refactors
   and compiling.
@@ -36,7 +36,7 @@ hold everywhere. Each area has a page of its own, beside its code:
 ```mermaid
 flowchart LR
     subgraph renderer["Renderer (React, Monaco, WebGPU)"]
-        ui["Editor, mixer, panels, scopes, video"]
+        ui["Editor, mixers, panels, scopes, video"]
     end
     subgraph main["Main process (Node)"]
         app["Files, patch runs, sessions"]
@@ -104,7 +104,7 @@ moved the slider takes the move on when it lands
 
 ### …you mute or solo a track
 
-The mixer sends the click, and the engine decides which tracks are then heard,
+The track's mixer sends the click, and the engine decides which tracks are then heard,
 and which video tracks show (`crates/modular/src/mixer_gates.rs`). The renderer
 shows the engine's answer and writes the click into the track's label. The faders
 and blends of the video mixer take the same way, and are written as options of the
@@ -114,7 +114,7 @@ track (`crates/modular/src/video_mixer_edits.rs`).
 
 The audio thread writes samples and levels into buffers made for them in
 advance. The renderer asks main for them every frame and draws them over the
-editor and in the mixer.
+editor and in the audio mixer.
 
 ### …a patch draws video
 
@@ -143,7 +143,7 @@ cross the network, never audio. See
 | `src/main/session/` | Multiplayer sessions                                                            |
 | `src/main/history/` | What each patch played                                                          |
 | `src/preload/`      | The bridge between renderer and main                                            |
-| `src/renderer/`     | The interface: editor, mixer, panels, docs, video                               |
+| `src/renderer/`     | The interface: editor, mixers, panels, docs, video                              |
 | `src/shared/`       | Types and pure functions more than one process uses                             |
 | `crates/`           | The engine and its modules                                                      |
 | `e2e/`              | Tests that drive the real app                                                   |

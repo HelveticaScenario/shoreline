@@ -1,5 +1,5 @@
 /**
- * E2E tests for the mixer panel: per-track meters, mute/solo buttons
+ * E2E tests for the audio mixer panel: per-track meters, mute/solo buttons
  * (label prefix edit + live gate update), code-only Ctrl/Cmd edits with ghost
  * state, panel toggling, and clip indication.
  */

@@ -15,7 +15,7 @@ export type BottomTab = NonNullable<AppConfig['bottomPanel']>;
 /** What the bottom bar and the panel itself call each panel. */
 export const BOTTOM_TAB_LABELS: Readonly<Record<BottomTab, string>> = {
     docs: 'Docs',
-    mixer: 'Mixer',
+    mixer: 'Audio Mixer',
     videoMixer: 'Video Mixer',
 };
 
@@ -154,7 +154,7 @@ export function useBottomPanel(
 
     useEffect(() => {
         registerCommand('shoreline.toggleMixer', () => toggleMixer(), {
-            label: 'Toggle Mixer',
+            label: 'Toggle Audio Mixer',
             category: 'View',
         });
         registerCommand(

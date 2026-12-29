@@ -110,7 +110,7 @@ from the start (`slots/errorPlaces.ts`), so nothing rewrites a finished message.
 ## Tracks, buses and groups
 
 A label hands its value to the builder (`trackLabelRuntime.ts`). `toPatch()` in
-`GraphBuilder.ts` then builds the mixer:
+`GraphBuilder.ts` then builds the audio mixer:
 
 ```
 track signal → pan and gain → mute gate ─┬→ its group's mix, or the output channels

@@ -441,9 +441,9 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         definition:
             '[_ | S_ | S__]name[$channel | $channelm | $group | $picture]: signal',
         description:
-            'A label in front of a top-level statement sends its signal to the mixer as a track. ' +
-            "The name is the track's name in the mixer, with underscores shown as spaces, and reads as the track's final signal in the rest of the patch " +
-            "(and, for a track whose value is `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mixer's mute and solo buttons rewrite this prefix. " +
+            'A label in front of a top-level statement makes its value a track of a mixer: a sound in the Audio Mixer, a picture in the Video Mixer. ' +
+            "The name is the track's name in its mixer, with underscores shown as spaces, and reads as the track's final signal in the rest of the patch " +
+            '(and, for a track whose value is `$bus()`, as the bus other tracks send to). `_name` mutes the track, `S_name` (or `s_name`) solos it, and `S__name` (or `_S_name`) does both, in which case it plays, as a soloed track does; the mute and solo buttons of both mixers rewrite this prefix. ' +
             'Because of the prefix, a name cannot start with `_`, `s_` or `S_`. Format Document writes every prefix as `_`, `S_` or `S__`. ' +
             '`name$2` plays the track in stereo on channels 2 and 3, and `name$2m` in mono on channel 2; without a suffix a track plays in stereo on channels 0 and 1. ' +
             '`name$drums` plays the track into the group track `drums` instead of the output: a group is a track whose value is `$group()`, and it alone reaches the output, through its own suffix. ' +
@@ -474,8 +474,8 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
     TrackOptions: {
         definition: optionsDefinition(TRACK_OPTIONS),
         description:
-            'Options of `.track()`: how a track mixes into the mixer. Its name, mute, solo and channels come from its label. ' +
-            "The mixer's gain and pan controls rewrite these options.",
+            'Options of `.track()`: how the track of a sound plays into the mix. Its name, mute, solo and channels come from its label. ' +
+            "The Audio Mixer's gain and pan controls rewrite these options.",
         examples: [
             "tone: $sine('c').track({ gain: 2.5 })           // 50% gain",
             "tone: $sine('c').track({ pan: -2.5 })           // Pan left",

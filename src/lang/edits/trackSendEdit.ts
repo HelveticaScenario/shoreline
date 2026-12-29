@@ -1,5 +1,5 @@
 /**
- * Source edits behind the mixer's send dials: each sets, adds or removes one
+ * Source edits behind the audio mixer's send dials: each sets, adds or removes one
  * bus's entry in a track's `sends` option, in the forms the option takes: a
  * bus's name (full level), a `[name, level]` pair, or an array of them.
  */

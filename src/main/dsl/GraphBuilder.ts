@@ -604,7 +604,7 @@ export function canBeTrackOptions(
 }
 
 /**
- * A signal with the options it mixes into the mixer with. It is not
+ * A signal with the options it mixes into the audio mixer with. It is not
  * a signal: a track is heard by labelling it, and only `.scope()` chains on
  * it, drawing the track's mixdown.
  */
@@ -2043,7 +2043,7 @@ export class GraphBuilder implements ChainHost {
                 group.finalize();
             }
             // Every track sends to every bus, at 0 where its source names
-            // none, so the mixer's send dial plays from its first move. A
+            // none, so the audio mixer's send dial plays from its first move. A
             // numeric level is lifted into a _smoothControl the dial drives.
             const sendBuses = this.busses.filter(
                 (b) => b.trackName !== undefined,
@@ -2216,7 +2216,7 @@ export class GraphBuilder implements ChainHost {
                 // audio would feed back into it.
                 tap.resolveControls(
                     sources,
-                    `${label} is a bus, so its audio can't be used here${lineSuffix(sourceLocation)}. A bus's audio is processed only on its own track: process it in the function given to ${label}'s $bus() instead. Its name still works in sends, and .active, .level and .panning read its mixer controls.`,
+                    `${label} is a bus, so its audio can't be used here${lineSuffix(sourceLocation)}. A bus's audio is processed only on its own track: process it in the function given to ${label}'s $bus() instead. Its name still works in sends, and .active, .level and .panning read its Audio Mixer controls.`,
                 );
             } else {
                 tap.resolve(sources);

@@ -83,8 +83,8 @@ const CLOSED = { content: [], name: null, pressed: [] };
 test('one panel shows at a time, under its own name', () => {
     const { click, shown } = open();
     expect(shown()).toEqual(CLOSED);
-    click('Mixer');
-    expect(shown()).toEqual(showing('Mixer', 'mixer'));
+    click('Audio Mixer');
+    expect(shown()).toEqual(showing('Audio Mixer', 'mixer'));
     click('Video Mixer');
     expect(shown()).toEqual(showing('Video Mixer', 'videoMixer'));
     click('Docs');
@@ -94,7 +94,7 @@ test('one panel shows at a time, under its own name', () => {
 });
 
 test.each([
-    ['m', 'Mixer', 'mixer'],
+    ['m', 'Audio Mixer', 'mixer'],
     ['b', 'Video Mixer', 'videoMixer'],
 ])('Cmd+Shift+%s toggles the %s', (key, name, content) => {
     const { shown } = open();

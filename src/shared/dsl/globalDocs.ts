@@ -566,7 +566,7 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             sections: [
                 {
-                    body: 'A group’s track plays to the main output, to the channels of its own `$N` or `$Nm` suffix, or into another group, so groups nest. A group has one track, a group track can send to buses, and a bus track cannot play into a group. The mixer shows a group with its tracks beside it, and can fold them away.',
+                    body: 'A group’s track plays to the main output, to the channels of its own `$N` or `$Nm` suffix, or into another group, so groups nest. A group has one track, a group track can send to buses, and a bus track cannot play into a group. The Audio Mixer shows a group with its tracks beside it, and can fold them away.',
                     examples: [],
                     title: 'Routing',
                 },
@@ -599,7 +599,7 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             sections: [
                 {
-                    body: 'A bus has one track, and a bus track cannot send to another bus or be soloed: it keeps playing while other tracks are soloed, so a soloed track is heard with its sends. The mixer shows bus tracks on the right, just left of the main strip.',
+                    body: 'A bus has one track, and a bus track cannot send to another bus or be soloed: it keeps playing while other tracks are soloed, so a soloed track is heard with its sends. The Audio Mixer shows bus tracks on the right, just left of the main strip.',
                     examples: [],
                     title: 'Routing',
                 },
@@ -617,7 +617,7 @@ export const GLOBALS: FunctionDoc[] = [
         docs: {
             categories: ['mixer'],
             description:
-                'Follows the track named `name` as it plays, through live mixer changes. A track label already binds its name to the same tap, so `$trackTap` is for a name held in a string; spaces and underscores match alike, and a name no track has is an error.',
+                'Follows the track named `name` as it plays, through live Audio Mixer changes. A track label already binds its name to the same tap, so `$trackTap` is for a name held in a string; spaces and underscores match alike, and a name no track has is an error.',
             examples: [
                 {
                     code: "bass: $saw('c2')\nconst tap = $trackTap('bass')\nlead: $sine('c5')\n  .gain(tap.level)\n  .track({ pan: tap.panning })\nbell: $sine('g5').gain(tap.active)",

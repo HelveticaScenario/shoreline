@@ -13,7 +13,7 @@ import './BottomPanel.css';
 
 interface BottomPanelProps {
     state: BottomPanelState;
-    /** Mounted only while the mixer shows, so its meters stop drawing when hidden. */
+    /** Mounted only while the audio mixer shows, so its meters stop drawing when hidden. */
     mixer: ReactNode;
     /** Mounted only while the video mixer shows. */
     videoMixer: ReactNode;

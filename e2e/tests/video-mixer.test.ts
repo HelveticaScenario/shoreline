@@ -87,7 +87,7 @@ test.describe('video mixer', () => {
             window.locator('.video-strip .vu-meter-header'),
         ).toHaveText(['back', 'trail$1', 'shape', 'show', 'Main']);
 
-        await button(window, 'Mixer').click();
+        await button(window, 'Audio Mixer').click();
         await expect(window.locator('.vu-meter-label')).toHaveText([
             'lead',
             /./,
@@ -121,7 +121,7 @@ test.describe('video mixer', () => {
         await expect(strip(window, 'shape')).not.toHaveClass(HIDDEN);
         await expect(strip(window, 'trail')).not.toHaveClass(HIDDEN);
 
-        await button(window, 'Mixer').click();
+        await button(window, 'Audio Mixer').click();
         await expect(
             window.locator('.vu-meter[data-vu-key="lead"]'),
         ).not.toHaveClass(HIDDEN);

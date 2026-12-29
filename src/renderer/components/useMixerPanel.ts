@@ -4,7 +4,7 @@ import { useSurfaceCommands } from '../keybindings/surfaceCommands';
 import type { MixerController } from '../mixer/MixerController';
 import { useJumpModifier } from './controlPanel/controlChrome';
 
-/** What the sound and the video mixer's panels take. */
+/** What the audio and the video mixer's panels take. */
 export interface MixerPanelProps {
     mixer: MixerController;
     /** Undo or redo in the editor. */

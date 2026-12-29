@@ -24,9 +24,7 @@ test.describe('bottom panel', () => {
             name: 'Sidebar Side',
         });
 
-        await window
-            .getByRole('button', { exact: true, name: 'Mixer' })
-            .click();
+        await window.getByRole('button', { name: 'Audio Mixer' }).click();
         await expect(panel).toBeVisible();
 
         await window.keyboard.press(OPEN_SETTINGS);
@@ -58,7 +56,7 @@ test.describe('bottom panel', () => {
     }) => {
         // The docs page has buttons of its own, such as the mixer category.
         const bar = window.getByRole('navigation', { name: 'Bottom panels' });
-        const mixer = bar.getByRole('button', { exact: true, name: 'Mixer' });
+        const mixer = bar.getByRole('button', { name: 'Audio Mixer' });
         const videoMixer = bar.getByRole('button', { name: 'Video Mixer' });
         const docs = bar.getByRole('button', { name: 'Docs' });
         const panel = window.locator('#app-bottom-panel');
@@ -85,7 +83,7 @@ test.describe('bottom panel', () => {
     });
 
     for (const { key, panel, name } of [
-        { key: 'M', name: 'mixer', panel: '.vu-meter-panel' },
+        { key: 'M', name: 'audio mixer', panel: '.vu-meter-panel' },
         { key: 'B', name: 'video mixer', panel: '.video-mixer-panel' },
     ]) {
         test(`Cmd+Shift+${key} toggles the ${name}`, async ({ window }) => {

@@ -270,25 +270,28 @@ show: $v.src(1, { edge: '${edge}' as 'clamp' }).scroll(0.25)`);
                     (_x, k) => (isVertical ? pixels(8, k) : pixels(k, 8))[0],
                 );
             };
-            const total = (levels: number[]) =>
-                levels.reduce((sum, level) => sum + level, 0);
+            // A GPU may round what it stores down, which costs each frame a little.
+            const expectAllLight = (levels: number[]) => {
+                const total = levels.reduce((sum, level) => sum + level, 0);
+                expect(Math.abs(total - 8)).toBeLessThan(0.25);
+            };
             const where = isVertical ? `$v.ramp('vertical')` : '$v.ramp()';
             await bench.play(loop(`$v.solid(${where}.range(50, -50), 0, 0)`));
             await bench.paint(16);
             await bench.play(loop(`$v.src(1, { edge: 'repeat' }).${scroll}`));
             const first = await light();
-            expect(total(first)).toBeCloseTo(8, 1);
+            expectAllLight(first);
             // Half a round swaps the lit half with the dark one, however blurred.
             for (let k = 0; k < 31; k++) await bench.paint(16);
             const half = await light();
-            expect(total(half)).toBeCloseTo(8, 1);
+            expectAllLight(half);
             half.forEach((level, k) => {
                 const wasLit = first[(k + 8) % 16] > 0.5;
                 expect(level > 0.5, `${k}`).toBe(wasLit);
             });
             for (let k = 0; k < 31; k++) await bench.paint(16);
             const round = await light();
-            expect(total(round)).toBeCloseTo(8, 1);
+            expectAllLight(round);
             round.forEach((level, k) => {
                 expect(level > 0.5, `${k}`).toBe(first[k] > 0.5);
             });

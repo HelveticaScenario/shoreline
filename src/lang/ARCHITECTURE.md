@@ -10,7 +10,7 @@ syntax go here and nowhere else.
 
 Shoreline is TypeScript plus three things:
 
-- **Track labels**: `bass$2: $saw('c2')` declares a mixer track named `bass`
+- **Track labels**: `bass$2: $saw('c2')` declares an audio track named `bass`
   whose value is the signal after the colon. A label on a picture
   (`back: $v.osc(10)`) declares a video track, and a number at its end
   (`echo$1`) says which picture it plays into, 0 to 15. A name at the end of a

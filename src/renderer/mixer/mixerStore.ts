@@ -5,7 +5,7 @@ import type { VideoLevel, VideoStripDef } from '../../shared/video/videoMix';
 
 /** The strips of one patch's mixers. No two share a key. */
 export interface PatchStrips {
-    /** The sound mixer's, in the order the patch declares them. */
+    /** The audio mixer's, in the order the patch declares them. */
     outputs: VuMeterDef[];
     /** The video mixer's, in line order, then its Main. */
     videoStrips: VideoStripDef[];

@@ -82,7 +82,7 @@ ${renderOptionsJsDocList(BUS_TRACK_OPTIONS)}
         'BusTap',
         `/**
  * A bus track, as its label's name reads: what the \`sends\` option of other
- * tracks takes, with the bus's mixer controls. It has no audio: a bus's audio
+ * tracks takes, with the bus's audio mixer controls. It has no audio: a bus's audio
  * is processed only on its own track, in the function given to \`$bus\`.
  */
 class BusTap {
@@ -92,7 +92,7 @@ class BusTap {
   /** 5V while the bus is audible, 0V while it is muted. */
   readonly active: CollectionWithRange;
   /**
-   * The bus's gain (5 = unity), as the mixer's fader shows it.
+   * The bus's gain (5 = unity), as the audio mixer's fader shows it.
    * Ranged 0 to 10, or the gain signal's own range when it declares one.
    */
   readonly level: CollectionWithRange;

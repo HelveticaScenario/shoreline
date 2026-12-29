@@ -107,7 +107,7 @@ ${renderOptionMembers(PIANOROLL_OPTIONS)}
     declared(
         'Track',
         `/**
- * A signal, bus or group with how it mixes into the mixer, from \`.track()\`,
+ * A signal, bus or group with how its track plays into the mix, from \`.track()\`,
  * which goes only on a track's whole value:
  * \`lead: $saw('c3').track({ pan: -2 })\`. Only \`.scope()\` chains on it.
  */
