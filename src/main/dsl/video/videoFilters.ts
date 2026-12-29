@@ -24,7 +24,7 @@ export function filterMethods(core: VideoCore) {
         ): VideoOutput => {
             const halo = transform(core, '$v.bloom', 'blur', input, { radius });
             const scaled = core.addNode(
-                'mult',
+                'glow',
                 core.values('$v.bloom', { a: halo, b: amount }),
             );
             return core.addNode(

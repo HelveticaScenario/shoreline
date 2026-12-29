@@ -163,12 +163,15 @@ describe('script execution environment', () => {
             }
         };
         expect(() =>
-            runPatch("$scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))", {
-                loadDrawing: (path: string) => {
-                    spinFor(10_000);
-                    return { mtime: 0, path };
+            runPatch(
+                "beam: $v.scopeXY($svg('/drawings/huge.svg', $ramp('20hz')))",
+                {
+                    loadDrawing: (path: string) => {
+                        spinFor(10_000);
+                        return { mtime: 0, path };
+                    },
                 },
-            }),
+            ),
         ).toThrow(/loading SVG drawings — loaded files stay cached/);
     }, 15_000);
 
@@ -176,7 +179,7 @@ describe('script execution environment', () => {
         const calls: Array<{ path: string; blend: boolean | undefined }> = [];
         runPatch(
             [
-                "$scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
+                "beam: $v.scopeXY($svg('/drawings/a.svg', $ramp('20hz')))",
                 "$svg('/drawings/b.svg', $ramp('20hz'), { blend: true })",
             ].join('\n'),
             {

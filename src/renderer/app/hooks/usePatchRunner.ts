@@ -27,7 +27,12 @@ import type { MixerController } from '../../mixer/MixerController';
 import type { EditorBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getBufferId, isUntitledId } from '../buffers';
-import { syncControls, syncOutput, syncedModuleIds } from '../engineSync';
+import {
+    syncControls,
+    syncOutput,
+    syncVideoStrip,
+    syncedModuleIds,
+} from '../engineSync';
 import {
     NO_PATCH_UI,
     type PatchUi,
@@ -147,7 +152,7 @@ export function usePatchRunner({
         buffersRef.current = buffers;
     }, [buffers]);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
-    /** Bumped by each show and stop, so a `getModuleParams` reply for an
+    /** Bumped by each show and stop, so what the engine answers for an
      *  earlier show is ignored. */
     const syncGenRef = useRef(0);
     /** Whether a run or a stop has settled what this window shows. */
@@ -180,12 +185,11 @@ export function usePatchRunner({
             ),
         );
     }, [running, shownBufferId, shownSourceId]);
-    // The mixer shows the patch on screen until a queued one takes over.
+    // The mixers show the patch on screen until another takes over, also
+    // once it is stopped. Each `patchUi` can bring them another buffer.
     useEffect(() => {
-        if (shownBufferId !== null) {
-            mixer.edits.setBufferPath(shownBufferId);
-        }
-    }, [mixer, shownBufferId]);
+        mixer.edits.buffer.follow(buffers);
+    }, [mixer, buffers, patchUi]);
 
     // Saving an untitled buffer or renaming a file changes the running
     // buffer's path identity, which follows it here. An untitled buffer's
@@ -225,6 +229,27 @@ export function usePatchRunner({
         }
     }
 
+    /** Show the blends and levels the engine has for `ui`'s video tracks,
+     *  unless another UI than the one of `gen` shows by then. */
+    const syncVideo = ({ updateId, videoStrips }: PatchUi, gen: number) => {
+        if (videoStrips.length === 0 || updateId === undefined) {
+            return;
+        }
+        void electronAPI.synthesizer
+            .getVideoMix(updateId)
+            .then((mix) => {
+                if (!mix || syncGenRef.current !== gen) {
+                    return;
+                }
+                for (const initial of videoStrips) {
+                    mixer.store.updateVideoStrip(initial.key, (current) =>
+                        syncVideoStrip(current, initial, mix),
+                    );
+                }
+            })
+            .catch(() => {});
+    };
+
     /** Point the queued update, if any, at the path its buffer moved to. */
     const movePending = (oldPath: string, newPath: string) => {
         const pending = pendingRef.current;
@@ -256,14 +281,16 @@ export function usePatchRunner({
         const gen = ++syncGenRef.current;
         eqController.commit(ui.eqPanels);
         keyframesController.commit(ui.keyframesPanels);
-        mixer.commit(
-            ui.vuOutputs,
-            ui.vuAnchors,
-            ui.sourceId,
+        mixer.commit({
+            anchors: ui.mixerAnchors,
+            bufferPath: ui.bufferId,
             clickMark,
-            ui.bufferId,
-            ui.mixerGates,
-        );
+            gates: ui.mixerGates,
+            outputs: ui.vuOutputs,
+            sourceId: ui.sourceId,
+            updateId: ui.updateId,
+            videoStrips: ui.videoStrips,
+        });
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
         setShownBufferId(ui.bufferId);
@@ -273,6 +300,7 @@ export function usePatchRunner({
         }
         // Control edits made while the run compiled or waited for its bar are
         // in the engine but missing from `ui`.
+        syncVideo(ui, gen);
         const ids = syncedModuleIds(ui);
         if (ids.length === 0) {
             return;
@@ -626,6 +654,14 @@ export function usePatchRunner({
         setPatchUi((prev) => ({ ...prev, sourceId: null }));
     };
 
+    /** Stop as this window leaves a session it joined. Its own untitled
+     *  buffers come back with ids that the session's had, so the mixers let
+     *  go of theirs. */
+    const leaveGuestSession = () => {
+        mixer.edits.buffer.set(null, null);
+        return stopLocal();
+    };
+
     const stop = async () => {
         if (isInMultiplayerSession()) {
             await electronAPI.session.playbackStop();
@@ -656,6 +692,7 @@ export function usePatchRunner({
         }
         renameSlotRunBuffer(oldPath, newPath);
         movePending(oldPath, newPath);
+        mixer.edits.buffer.move(oldPath, newPath);
         setShownBufferId(
             (shown) => shown && remapPath(shown, oldPath, newPath),
         );
@@ -687,6 +724,7 @@ export function usePatchRunner({
         applySessionPlayback,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
+        leaveGuestSession,
         patchUi,
         pickUp,
         renameRunningBuffer,

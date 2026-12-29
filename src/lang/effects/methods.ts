@@ -110,6 +110,7 @@ export const CALLBACKS: ReadonlyMap<string, number> = new Map([
     ['reduceRight', 0],
     ['replace', 1],
     ['replaceAll', 1],
+    ['setEndOfChainCb', 0],
     ['some', 0],
     ['sort', 0],
     ['super', 0],

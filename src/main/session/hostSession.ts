@@ -170,7 +170,6 @@ export class HostSession implements HostRpcTarget {
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
                 this.slotClaims.remapFacets(oldNorm, newNorm);
-                this.controlQueue.remapPaths(oldNorm, newNorm);
                 const editorsChanged = this.editors.remapPath(oldNorm, newNorm);
                 this.slotClaims.remapClaimsAndLocks(oldNorm, newNorm);
                 // Before the tab list: a guest told of the new tabs first would
@@ -205,8 +204,7 @@ export class HostSession implements HostRpcTarget {
             getCodeStyle: () => this.bridge.getCodeStyle(),
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
-            playControl: (intent, fromTrackOverride) =>
-                playControl(this.controlDeps, intent, fromTrackOverride),
+            playControl: (intent) => playControl(this.controlDeps, intent),
         });
         this.peerRegistry = new HostPeerRegistry(
             options.displayName,
@@ -561,7 +559,6 @@ export class HostSession implements HostRpcTarget {
             this.playback.deletePath(normalized);
             this.slotClaims.deleteFacets(normalized);
         }
-        this.controlQueue.deletePaths(normalized);
         this.slotClaims.deleteClaimsAndLocks(normalized);
     }
 

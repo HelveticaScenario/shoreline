@@ -10,7 +10,14 @@ import { SHOW_DOCS_COMMAND, toDocsTarget } from '../components/docsCommand';
 import type { AppConfig } from '../../shared/ipcTypes';
 import type { DocsTarget } from '../../shared/languageTooling';
 
-export type BottomTab = 'mixer' | 'docs';
+export type BottomTab = NonNullable<AppConfig['bottomPanel']>;
+
+/** What the bottom bar and the panel itself call each panel. */
+export const BOTTOM_TAB_LABELS: Readonly<Record<BottomTab, string>> = {
+    docs: 'Docs',
+    mixer: 'Audio Mixer',
+    videoMixer: 'Video Mixer',
+};
 
 export const BOTTOM_PANEL_MIN_HEIGHT = 84;
 const DEFAULT_HEIGHT = 200;
@@ -99,7 +106,7 @@ export function useDraftHeight(
 
 /**
  * Which panel shows under the editor and how tall it is, both kept in the
- * config file. Registers the commands that open the mixer and the docs,
+ * config file. Registers the commands that open the mixers and the docs,
  * wherever the docs live.
  */
 export function useBottomPanel(
@@ -135,6 +142,7 @@ export function useBottomPanel(
 
     // The commands are registered once and read the latest values through these.
     const toggleMixer = useEffectEvent(() => toggle('mixer'));
+    const toggleVideoMixer = useEffectEvent(() => toggle('videoMixer'));
     // Before the config file is read the docs have no place to open in.
     const bringDocsForward = useEffectEvent((togglesAtBottom: boolean) => {
         if (docsLocation === 'sidebar') setReveals((n) => n + 1);
@@ -146,9 +154,14 @@ export function useBottomPanel(
 
     useEffect(() => {
         registerCommand('shoreline.toggleMixer', () => toggleMixer(), {
-            label: 'Toggle Mixer',
+            label: 'Toggle Audio Mixer',
             category: 'View',
         });
+        registerCommand(
+            'shoreline.toggleVideoMixer',
+            () => toggleVideoMixer(),
+            { label: 'Toggle Video Mixer', category: 'View' },
+        );
         registerCommand('shoreline.toggleDocs', () => bringDocsForward(true), {
             label: 'Toggle Docs',
             category: 'View',
@@ -163,6 +176,7 @@ export function useBottomPanel(
         );
         return () => {
             unregisterCommand('shoreline.toggleMixer');
+            unregisterCommand('shoreline.toggleVideoMixer');
             unregisterCommand('shoreline.toggleDocs');
             unregisterCommand(SHOW_DOCS_COMMAND);
         };

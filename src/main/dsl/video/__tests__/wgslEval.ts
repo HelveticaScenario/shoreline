@@ -133,8 +133,8 @@ export function callWgsl(wgsl: string, name: string, ...args: Value[]): Value {
 }
 
 /**
- * The color the fragment shader of `wgsl` gives the signal it displays at
- * `uv`, before display lays it over black. Functions declared after the
+ * The color the fragment shader of `wgsl` gives the signal it draws at
+ * `uv`, before the pass stores it. Functions declared after the
  * shader replace those of the same name, so a test can stand in for a hash.
  */
 export function shade(
@@ -143,9 +143,9 @@ export function shade(
     { time = 0, resolution = [1920, 1080] }: Frame = {},
 ): Value {
     const fragment =
-        /let uv = [^;]*;([\s\S]*?)return video_display\((\w+)\);/.exec(wgsl);
+        /let uv = [^;]*;([\s\S]*?)return video_store\((\w+)\);/.exec(wgsl);
     if (fragment === null) {
-        throw new Error('no fragment shader that displays one signal');
+        throw new Error('no fragment shader that stores one signal');
     }
     const bindings = fragment[1].replace(/(let \w+): \w+/g, '$1');
     const probe = `fn shade_at(uv: vec2f) -> vec4f {${bindings}return ${fragment[2]};\n}`;

@@ -1,14 +1,15 @@
 /// <reference types="@webgpu/types" />
-import { FeedbackBuffers } from './FeedbackBuffers';
-import { AudioInputs } from './AudioInputs';
+import type { VideoMixState } from '@modular/core';
 import { withinTextureLimit } from './canvasSize';
-import { PreviewCapture } from './PreviewCapture';
 import { regionAverage } from './cvSample';
-import { ScopeBeams } from './ScopeBeams';
-import { ShaderProgram } from './ShaderProgram';
-import { SourceTextures, type OpenStream } from './SourceTextures';
+import { PicturePainter } from './PicturePainter';
 import { ShaderGate } from './shaderGate';
+import type { OpenStream } from './SourceTextures';
+import { mixerFrames } from './mixerFrames';
+import { stripPictures } from './stripPictures';
+import { StripSheet } from './StripSheet';
 import { requestVideoDevice } from './videoDevice';
+import type { VideoProgram } from './VideoProgram';
 import type {
     VideoCvValue,
     VideoPreviewFrame,
@@ -16,38 +17,39 @@ import type {
     VideoRestart,
     VideoShaderUpdate,
 } from '../../shared/video/videoGraph';
-import {
-    UNIFORM_RESOLUTION_OFFSET,
-    UNIFORM_TIME_OFFSET,
-} from '../../shared/video/uniformLayout';
+import type { VideoMixUpdate } from '../../shared/video/videoMix';
 
-/** Previews are drawn and read back on every Nth frame: 30 fps at 60 Hz. */
-const PREVIEW_FRAME_INTERVAL = 2;
+/** What became of a shader handed to {@link VideoRenderer.setShader}. */
+export interface ShaderResult {
+    /** False when a newer update has superseded it, and it has no effect. */
+    current: boolean;
+    /** Why each part of the picture that is left out was. */
+    errors: readonly string[];
+}
 
-const CLEAR_COLOR: GPUColor = { a: 1, b: 0, g: 0, r: 0 };
+const OUT_OF_MEMORY =
+    "The picture needs more graphics memory than this machine has. Use fewer video tracks, or lower the Performance Window's resolution.";
 
 /**
- * Draws a compiled video shader to a canvas every animation frame, and when a
- * preview sink is set, draws the shader's previews and reads them back. With
- * no shader the canvas is cleared to black.
+ * Draws the patch's picture to a canvas every animation frame, in step with
+ * the engine: it holds a shader until the engine applies its update, and stops
+ * the picture while the engine is stopped. With no shader the canvas is
+ * cleared to black.
  */
 export class VideoRenderer {
-    private program: ShaderProgram | null = null;
-    /** Patch update id the live `program` belongs to, stamped onto CV/playhead writes. */
+    /** Patch update id the live program belongs to, stamped onto CV/playhead writes. */
     private programUpdateId = 0;
-    private readonly gate = new ShaderGate<ShaderProgram>();
+    private readonly gate = new ShaderGate<VideoProgram>();
+    /** How the video tracks mix, by the patch update whose tracks they are. */
+    private mixes = new Map<number, VideoMixState>();
     /** Control values received since the latest shader was requested, by module id. */
     private pendingControls = new Map<string, number>();
     /** Deferred `sources.restart()` while a shader swap is in flight, so restart uses the new loopStart. */
     private pendingSourceRestart = false;
     private frameHandle = 0;
-    private frameIndex = 0;
     private pullSource: ((restart: VideoRestart) => Promise<VideoPull>) | null =
         null;
-    /**
-     * Counts shader changes, so a pull begun before one is not applied after
-     * it, and a preview read back from one program is not taken for another's.
-     */
+    /** Counts shader changes, so a pull begun before one is not applied after it. */
     private epoch = 0;
     /**
      * The taps the next pull reads afresh: every tap at first, then those a
@@ -63,49 +65,37 @@ export class VideoRenderer {
     /** A canvas size to hold instead of following the element's size. */
     private fixedSize: { height: number; width: number } | null = null;
     private frameSink: ((canvas: HTMLCanvasElement) => void) | null = null;
-    /** True once an empty frame has been drawn, after which nothing is drawn until a shader arrives. */
+    /** True once an empty frame has been drawn, after which nothing is until a shader draws. */
     private cleared = false;
     private previewSink: ((frame: VideoPreviewFrame) => void) | null = null;
     private cvSink:
         ((values: VideoCvValue[], updateId: number) => void) | null = null;
-    private readonly buffers: FeedbackBuffers;
-    private readonly previews: PreviewCapture;
-    private readonly audio: AudioInputs;
-    private readonly sources: SourceTextures;
-    private readonly scopes: ScopeBeams;
+    private readonly painter: PicturePainter;
+    private readonly sheet: StripSheet;
     private errorSink: ((message: string) => void) | null = null;
     private liveSink: ((hasOutput: boolean) => void) | null = null;
     private lostSink: ((message: string) => void) | null = null;
-    private readonly sampler: GPUSampler;
-    /** The output pass's color attachments, whose views are set each frame. */
-    private readonly attachments: GPURenderPassColorAttachment[] = [];
+    private outOfMemorySink: ((isSuperseded: boolean) => void) | null = null;
+    private isOutOfMemory = false;
 
     private constructor(
         private readonly canvas: HTMLCanvasElement,
         private readonly device: GPUDevice,
         private readonly context: GPUCanvasContext,
-        private readonly format: GPUTextureFormat,
+        format: GPUTextureFormat,
         openStream: OpenStream | undefined,
     ) {
-        this.buffers = new FeedbackBuffers(device);
-        this.audio = new AudioInputs(device);
-        this.sources = new SourceTextures(
-            device,
-            (message) => this.errorSink?.(message),
+        this.painter = new PicturePainter(device, format, {
+            onError: (message) => this.errorSink?.(message),
+            onPreview: (frame, drawnBy) => this.routeFrame(frame, drawnBy),
             openStream,
-        );
-        this.scopes = new ScopeBeams(device);
-        this.previews = new PreviewCapture(device, (frame, drawnBy) =>
-            this.routeFrame(frame, drawnBy),
-        );
-        this.sampler = device.createSampler({
-            addressModeU: 'clamp-to-edge',
-            addressModeV: 'clamp-to-edge',
-            magFilter: 'linear',
-            minFilter: 'linear',
         });
-        device.addEventListener('uncapturederror', (event) => {
-            this.errorSink?.(event.error.message);
+        this.sheet = new StripSheet(device, format);
+        device.addEventListener('uncapturederror', ({ error }) => {
+            // What could not be made is then used, and every use is an error.
+            if (this.isOutOfMemory) return;
+            if (error instanceof GPUOutOfMemoryError) this.runOut();
+            else this.errorSink?.(error.message);
         });
         void device.lost.then((info) => {
             if (info.reason === 'destroyed') return;
@@ -148,31 +138,28 @@ export class VideoRenderer {
      * the patch. Until then the previous shader draws, holding its last frame
      * while the build finishes after the update applies.
      *
-     * Rejects with the WGSL compiler's messages when the shader is invalid; the
-     * picture then clears once the update applies. Resolves to false, without
-     * effect, when a newer update supersedes this one, and to true otherwise.
+     * A pass WebGPU rejects is left out and its error returned: the picture
+     * draws without that track, the screen shows as it is without the main
+     * function, and only a preview whose own pass was rejected stays empty. The
+     * others read transparent black from a frame delay that the pass was to
+     * store.
      */
-    async setShader({ shader, updateId }: VideoShaderUpdate): Promise<boolean> {
+    async setShader({
+        mix,
+        shader,
+        updateId,
+    }: VideoShaderUpdate): Promise<ShaderResult> {
         const token = this.gate.request(updateId);
         this.pendingControls = new Map();
+        if (mix !== null) this.setMix({ mixes: [mix] });
 
-        let program: ShaderProgram | null = null;
-        try {
-            if (shader !== null) {
-                program = await ShaderProgram.build(
-                    this.device,
-                    this.format,
-                    shader,
-                );
-            }
-        } catch (error) {
-            if (!this.gate.offer(token, null)) return false;
-            this.settle(false);
-            throw error;
+        const program =
+            shader === null ? null : await this.painter.build(shader);
+        if (!this.gate.offer(token, program)) {
+            return { current: false, errors: [] };
         }
-        if (!this.gate.offer(token, program)) return false;
         this.settle(false);
-        return true;
+        return { current: true, errors: program?.errors ?? [] };
     }
 
     /**
@@ -183,8 +170,22 @@ export class VideoRenderer {
      */
     setControl(moduleId: string, value: number): void {
         this.pendingControls.set(moduleId, value);
-        this.program?.setControl(moduleId, value);
+        this.painter.program?.setControl(moduleId, value);
         this.gate.waiting?.setControl(moduleId, value);
+    }
+
+    /**
+     * Sets how the video tracks mix and which show. Each state is for the
+     * tracks of one patch update, so that of the update still waiting leaves
+     * the picture alone until its shader goes live. The levels it changes glide
+     * over `rampSeconds`, or the usual time when left out.
+     */
+    setMix({ mixes, rampSeconds }: VideoMixUpdate): void {
+        for (const mix of mixes) {
+            const before = this.mixes.get(mix.updateId);
+            if (before) this.painter.ramp(before, mix, rampSeconds);
+            this.mixes.set(mix.updateId, mix);
+        }
     }
 
     /**
@@ -220,6 +221,16 @@ export class VideoRenderer {
         this.lostSink = sink;
     }
 
+    /**
+     * Called when the GPU has no memory left for the picture, after the error
+     * sink has the reason. The renderer stops drawing for good; a new one can
+     * draw a smaller picture once this one is disposed of. `isSuperseded` is
+     * whether another shader was already to replace the one drawn.
+     */
+    setOutOfMemorySink(sink: ((isSuperseded: boolean) => void) | null): void {
+        this.outOfMemorySink = sink;
+    }
+
     /** Receives every editor preview frame; with no sinks, previews are not drawn. */
     setPreviewSink(sink: ((frame: VideoPreviewFrame) => void) | null): void {
         this.previewSink = sink;
@@ -248,13 +259,15 @@ export class VideoRenderer {
     dispose(): void {
         cancelAnimationFrame(this.frameHandle);
         this.gate.dispose();
-        this.clear();
-        this.previews.destroy();
-        this.buffers.destroy();
-        this.audio.destroy();
-        this.sources.destroy();
-        this.scopes.destroy();
+        this.painter.destroy();
         this.device.destroy();
+    }
+
+    private runOut(): void {
+        this.isOutOfMemory = true;
+        cancelAnimationFrame(this.frameHandle);
+        this.errorSink?.(OUT_OF_MEMORY);
+        this.outOfMemorySink?.(this.gate.swapping);
     }
 
     /** Makes the gate's shader live if it releases one; returns whether it did. */
@@ -266,59 +279,27 @@ export class VideoRenderer {
         }
         if (this.pendingSourceRestart && !this.gate.swapping) {
             this.pendingSourceRestart = false;
-            this.sources.restart();
+            this.painter.sources.restart();
         }
         return false;
     }
 
-    private activate(program: ShaderProgram | null, updateId: number): void {
-        const forgotten = this.audio.reset(
-            program?.histories ?? [],
-            program?.tapStamps ?? [],
-            program?.tapSlots.map(({ tap }) => tap) ?? [],
-        );
+    private activate(program: VideoProgram | null, updateId: number): void {
+        const forgotten = this.painter.show(program);
         this.restart = program?.tapStamps === undefined ? 'all' : forgotten;
         this.epoch++;
         this.programUpdateId = updateId;
-        this.liveSink?.(program?.hasOutput ?? false);
-        if (program === null) {
-            this.pendingSourceRestart = false;
-            this.clear();
-            this.buffers.resize(0, this.canvas.width, this.canvas.height);
-            return;
-        }
-        // Only the old program goes: media, buffers and history are reconciled
-        // below, so a video that stays in the patch keeps playing.
-        this.releaseProgram();
-        this.program = program;
-        this.buffers.resize(
-            program.bufferCount,
-            this.canvas.width,
-            this.canvas.height,
-        );
-        this.sources.sync(program.sources, program.sampledSourceCount);
+        // A request drops the one before it, so no other update waits.
+        const mix = this.mixes.get(updateId);
+        this.mixes = new Map(mix && [[updateId, mix]]);
         if (this.pendingSourceRestart) {
             this.pendingSourceRestart = false;
-            this.sources.restart();
+            this.painter.sources.restart();
         }
-        this.scopes.sync(program.scopes);
         for (const [moduleId, value] of this.pendingControls) {
-            program.setControl(moduleId, value);
+            program?.setControl(moduleId, value);
         }
-    }
-
-    private releaseProgram(): void {
-        this.program?.destroy();
-        this.program = null;
-    }
-
-    /** Drops the shader and everything that only it used. */
-    private clear(): void {
-        this.releaseProgram();
-        this.audio.reset([]);
-        this.sources.sync([]);
-        this.scopes.sync([]);
-        this.previews.resize(0, 0, 0);
+        this.liveSink?.(program?.hasOutput ?? false);
     }
 
     /**
@@ -328,9 +309,9 @@ export class VideoRenderer {
      * runs the next patch, so a region average is dropped rather than written
      * to that patch's signal of the same id.
      */
-    private routeFrame(frame: VideoPreviewFrame, drawnBy: number): void {
-        if (drawnBy !== this.epoch) return;
-        const sample = this.program?.cvSamples.get(frame.index);
+    private routeFrame(frame: VideoPreviewFrame, drawnBy: VideoProgram): void {
+        if (drawnBy !== this.painter.program) return;
+        const sample = drawnBy.previews[frame.index].cv;
         if (sample === undefined) {
             this.previewSink?.(frame);
         } else if (!this.gate.holding) {
@@ -348,41 +329,16 @@ export class VideoRenderer {
     }
 
     /** Sends each tracked video's playback position in seconds to the audio graph. */
-    private publishPlayheads(program: ShaderProgram): void {
+    private publishPlayheads(program: VideoProgram): void {
         if (this.cvSink === null || program.playheads.length === 0) return;
         const values: VideoCvValue[] = [];
         for (const { id, source } of program.playheads) {
-            const value = this.sources.currentTime(source);
+            const value = this.painter.sources.currentTime(source);
             if (value !== null) {
                 values.push({ id, kind: 'playhead', value });
             }
         }
         if (values.length > 0) this.cvSink(values, this.programUpdateId);
-    }
-
-    /** The canvas, then `bufferCount` feedback buffers, each cleared before drawing. */
-    private colorAttachments(
-        bufferCount: number,
-    ): GPURenderPassColorAttachment[] {
-        const { attachments } = this;
-        attachments.length = Math.min(attachments.length, 1 + bufferCount);
-        for (let k = 0; k <= bufferCount; k++) {
-            const view =
-                k === 0
-                    ? this.context.getCurrentTexture().createView()
-                    : this.buffers.writeView(k - 1);
-            if (k < attachments.length) {
-                attachments[k].view = view;
-            } else {
-                attachments.push({
-                    clearValue: CLEAR_COLOR,
-                    loadOp: 'clear',
-                    storeOp: 'store',
-                    view,
-                });
-            }
-        }
-        return attachments;
     }
 
     private setRunning(running: boolean): void {
@@ -393,14 +349,14 @@ export class VideoRenderer {
             if (this.gate.swapping) {
                 this.pendingSourceRestart = true;
             } else {
-                this.sources.restart();
+                this.painter.sources.restart();
             }
             // A new start draws only what is played from now on.
-            this.audio.clear();
-            this.scopes.clearTrails();
+            this.painter.audio.clear();
+            this.painter.scopes.clearTrails();
         } else {
             this.pendingSourceRestart = false;
-            this.sources.pause();
+            this.painter.sources.pause();
         }
     }
 
@@ -433,17 +389,17 @@ export class VideoRenderer {
                 const carried = () =>
                     taps.filter(({ tap }) => this.carries(tap));
                 if (epoch !== this.epoch) {
-                    this.audio.push(carried());
+                    this.painter.audio.push(carried());
                     return;
                 }
                 if (this.restart === restart) this.restart = [];
                 const restarted = this.gate.report(applied, cancelled);
                 this.setRunning(running);
                 if (this.settle(restarted)) {
-                    this.audio.push(carried());
+                    this.painter.audio.push(carried());
                     return;
                 }
-                this.audio.push(taps);
+                this.painter.audio.push(taps);
             })
             .catch(() => undefined)
             .finally(() => {
@@ -461,109 +417,56 @@ export class VideoRenderer {
         // Pulled even with nothing to draw, so the engine's starts and stops
         // keep the shader's clock in step with it.
         this.pull();
-        if (this.program === null && this.cleared && !this.gate.swapping) {
-            return;
-        }
+        const { audio, program } = this.painter;
         if (this.gate.holding) return;
-        if (!this.running && this.program !== null) return;
         const now = performance.now();
-        // A frame drawn before an audio input plays would read it as zero;
-        // the previous frame stays up until every input plays.
-        if (this.program !== null) {
-            this.audio.advance(now);
-            if (!this.audio.ready(this.program)) return;
-        }
-
-        const program = this.program;
-        // A playhead-only patch draws neither a picture nor previews; once the
-        // canvas is cleared, skip GPU work and keep publishing playheads.
-        if (
-            program !== null &&
-            !program.hasOutput &&
-            program.previewCount === 0
-        ) {
+        if (program !== null) {
+            if (!this.running) {
+                // The mixer can open on a picture that holds still.
+                if (mixerFrames.awaited) this.publishLevels();
+                this.showHeldStrips();
+                return;
+            }
+            // A frame drawn before an audio input plays would read it as zero;
+            // the previous frame stays up until every input plays.
+            audio.advance(now);
+            if (!audio.ready(program)) return;
             this.publishPlayheads(program);
-            if (this.cleared) return;
-            this.fitCanvas();
-            const encoder = this.device.createCommandEncoder();
-            const pass = encoder.beginRenderPass({
-                colorAttachments: this.colorAttachments(0),
-            });
-            pass.end();
-            this.device.queue.submit([encoder.finish()]);
-            this.cleared = true;
-            this.frameSink?.(this.canvas);
+        }
+        const empty = program === null || !program.draws;
+        if (empty && this.cleared) {
+            this.showHeldStrips();
             return;
         }
         this.fitCanvas();
-
-        if (program !== null) {
-            this.buffers.resize(
-                program.bufferCount,
-                this.canvas.width,
-                this.canvas.height,
-            );
-            this.scopes.resize(this.canvas.width, this.canvas.height);
-        }
-
-        const encoder = this.device.createCommandEncoder();
-        if (program !== null) {
-            this.audio.update(program);
-            this.scopes.draw(
-                encoder,
-                this.audio.history,
-                program.uniforms,
-                (row) => this.audio.filled(row),
-            );
-        }
-        const pass = encoder.beginRenderPass({
-            colorAttachments: this.colorAttachments(program?.bufferCount ?? 0),
+        const strips = this.painter.drawsSmallPictures
+            ? this.sheet.open()
+            : null;
+        this.painter.paint(this.context.getCurrentTexture().createView(), {
+            mix: this.mixes.get(this.programUpdateId) ?? null,
+            now: now / 1000,
+            size: this.canvas,
+            strips,
+            time: (now - this.timeOriginMs) / 1000,
+            withPreviews: this.previewSink !== null || this.cvSink !== null,
         });
-
-        let groups: ReturnType<ShaderProgram['bindGroups']> | null = null;
-        if (program !== null) {
-            const { uniformBuffer, uniforms } = program;
-            this.sources.update();
-            this.publishPlayheads(program);
-            uniforms[UNIFORM_TIME_OFFSET] = (now - this.timeOriginMs) / 1000;
-            uniforms[UNIFORM_RESOLUTION_OFFSET] = this.canvas.width;
-            uniforms[UNIFORM_RESOLUTION_OFFSET + 1] = this.canvas.height;
-            this.device.queue.writeBuffer(uniformBuffer, 0, uniforms);
-            groups = program.bindGroups(
-                this.device,
-                this.buffers,
-                this.audio.history,
-                this.sources,
-                this.scopes,
-                this.sampler,
-            );
-            pass.setPipeline(program.pipeline);
-            pass.setBindGroup(0, groups.main[this.buffers.currentParity]);
-            pass.draw(3);
-        }
-        pass.end();
-
-        let copied: number[] = [];
-        if (
-            program !== null &&
-            groups !== null &&
-            program.previewCount > 0 &&
-            (this.previewSink !== null || this.cvSink !== null) &&
-            this.frameIndex % PREVIEW_FRAME_INTERVAL === 0
-        ) {
-            copied = this.previews.draw(
-                encoder,
-                program,
-                groups.preview[this.buffers.currentParity],
-                this.canvas.width / this.canvas.height,
-            );
-        }
-
-        this.device.queue.submit([encoder.finish()]);
-        this.cleared = program === null;
+        this.cleared = empty;
         this.frameSink?.(this.canvas);
-        this.previews.deliver(copied, this.epoch);
-        this.buffers.flip();
-        this.frameIndex++;
+        if (mixerFrames.wanted) this.publishLevels();
+        if (strips) stripPictures.publish(strips.image, strips.cells);
     };
+
+    /** Gives a strip that comes into view its picture on the last frame, while none is drawn. */
+    private showHeldStrips(): void {
+        if (!stripPictures.awaited) return;
+        const strips = this.sheet.open();
+        if (strips === null) return;
+        this.painter.paintStrips(strips);
+        stripPictures.publish(strips.image, strips.cells);
+    }
+
+    /** Tells the video mixer what each level played at on the last frame. */
+    private publishLevels(): void {
+        mixerFrames.publish({ values: this.painter.levels });
+    }
 }

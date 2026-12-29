@@ -31,7 +31,6 @@ import { TRACK_TYPES } from './libGen/trackTypes';
 import { valueTypeDeclarations } from './libGen/valueTypes';
 import { VIDEO_TYPES } from './libGen/videoTypes';
 import { moduleTree } from './moduleTree';
-import { generateVideoGlobals } from './videoLibGen';
 
 /** What the lib declares whatever the modules are. */
 function baseLib(): readonly LibText[] {
@@ -42,7 +41,6 @@ function baseLib(): readonly LibText[] {
         ...TRACK_TYPES,
         ...COLLECTION_TYPES,
         libLines(renderFunctions(GLOBALS, 'global')),
-        ...generateVideoGlobals(),
         ...BUS_TYPES,
         ...VIDEO_TYPES,
     ];

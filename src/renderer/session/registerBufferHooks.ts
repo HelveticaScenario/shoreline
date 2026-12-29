@@ -28,7 +28,7 @@ export function uriToBufferId(
     return modelUriToBufferId(uri);
 }
 
-/** Route buffer state export and `EditGesture` writes to `binding`; returns the unregister. */
+/** Route the hooks of `sessionBufferHooks.ts` to `binding`; returns the unregister. */
 export function registerBufferHooks(
     binding: YjsModelBinding,
     idByUri: () => ReadonlyMap<string, string>,
@@ -75,6 +75,9 @@ export function registerBufferHooks(
             ) {
                 runInGesture(uri, isContinuation, write);
             }
+        },
+        runHistory: (bufferId, command) => {
+            binding[command](bufferId);
         },
         stopUndoCapturing: (uri) => {
             const bufferId = uriToBufferId(uri, idByUri());

@@ -188,14 +188,5 @@ export function createSlotRunCommit(
         });
     }
 
-    /** `result` with the engine's gates for its update's mixer tracks. */
-    function withMixerGates(result: DSLExecuteResult): DSLExecuteResult {
-        const gates =
-            result.success && result.updateId !== undefined
-                ? synth.mixerGates(result.updateId)
-                : null;
-        return gates ? { ...result, mixerGates: gates } : result;
-    }
-
-    return { commitPreparedRun, prepareSlotRun, startSlotRun, withMixerGates };
+    return { commitPreparedRun, prepareSlotRun, startSlotRun };
 }

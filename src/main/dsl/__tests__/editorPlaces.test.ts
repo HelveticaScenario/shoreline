@@ -213,6 +213,27 @@ describe('what a patch shows in the editor', () => {
         expect(places(patch)).toEqual(ran);
     });
 
+    it('stays on the label of each picture, below a track that is new, and nowhere for Main', async () => {
+        const played = ['back: $v.osc(9)', 'trail$1: $v.src(1)'];
+        const editorSource = text(
+            ...COMMENTS,
+            played[0],
+            'glow: $v.shape()',
+            '_trail$1: $v.src(1).hue(0.1)',
+        );
+        const { execution, remapForEditor } = await executed(text(...played), {
+            editorSource,
+        });
+        const placed = () => execution.videoStrips.map(offsetOf);
+        expect(placed()).toEqual([
+            editorSource.indexOf('back'),
+            editorSource.indexOf('_trail'),
+            undefined,
+        ]);
+        remapForEditor(played[1]);
+        expect(placed()).toEqual([undefined, 0, undefined]);
+    });
+
     it('is below a call that takes more lines in the editor', async () => {
         const call = (...params: string[]) =>
             text('kick: $tr808.kick($`x ~ x x`, {', ...params, '}).scope()');

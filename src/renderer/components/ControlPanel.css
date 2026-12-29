@@ -48,15 +48,6 @@
     min-width: 0;
 }
 
-/* Marks a control the running patch does not match */
-.control-unsynced {
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-    border-radius: var(--radius-pill);
-    background: var(--status-warning);
-}
-
 /* Ctrl/Cmd held: the hovered control is a "go to code" target */
 .control-panel.jump-armed .slider-control:hover,
 .control-panel.jump-armed .button-control:hover .button-input {

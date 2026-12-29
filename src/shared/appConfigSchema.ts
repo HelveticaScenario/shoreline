@@ -70,7 +70,7 @@ export const AppConfigSchema = z.object({
     /** Which side of the window the sidebar sits on. Default 'right'. */
     sidebarSide: z.enum(['left', 'right']).optional(),
     /** The panel open under the editor; absent leaves it collapsed. */
-    bottomPanel: z.enum(['mixer', 'docs']).optional(),
+    bottomPanel: z.enum(['mixer', 'videoMixer', 'docs']).optional(),
     /** Where the docs open: a panel under the editor or a sidebar tab. Default 'bottom'. */
     docsLocation: z.enum(['bottom', 'sidebar']).optional(),
     /** Height in px of the panel under the editor. Default 200. */

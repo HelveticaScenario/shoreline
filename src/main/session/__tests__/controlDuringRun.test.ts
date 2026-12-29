@@ -11,7 +11,8 @@ const SONG = 'song.sl';
 const patch = ({ cut = '800', gain = '4', isOn = 'false' }) =>
     `const on = $toggleBtn('on', ${isOn})
 bass: $saw('c2').lpf($slider('cut', ${cut}, 100, 5000)).mul(on).track({ gain: ${gain} })
-kick: $sine('c1')`;
+kick: $sine('c1')
+back: $v.osc(9).track({ opacity: 0.5 })`;
 
 const CONTROLS = {
     'a fader': {
@@ -23,6 +24,16 @@ const CONTROLS = {
             trackKey: 'bass',
         },
         to: 'gain: 3 }',
+    },
+    "a picture's fader": {
+        from: 'opacity: 0.5 }',
+        intent: {
+            action: { level: 'opacity', type: 'video', value: 0.75 },
+            bufferPath: SONG,
+            kind: 'mixer',
+            trackKey: 'back',
+        },
+        to: 'opacity: 0.75 }',
     },
     'a slider': {
         from: "'cut', 800",

@@ -42,22 +42,31 @@ const ParamList: React.FC<{ params: VideoDocParam[] }> = ({ params }) => (
     </ul>
 );
 
+/** One box per patch, so that each copies as a patch that runs. */
+const Examples: React.FC<{ codes: readonly string[] }> = ({ codes }) => {
+    const quote = useQuoteExample();
+    return (
+        <>
+            {codes.map((code) => (
+                <CodeExample key={code} code={quote(code)} />
+            ))}
+        </>
+    );
+};
+
 /** The Docs panel's Video page, rendered from {@link VIDEO_DOCS}. */
 export const VideoDocs: React.FC = () => {
-    const quote = useQuoteExample();
-    const examples = (codes: readonly string[]) =>
-        codes.map(quote).join('\n\n');
     return (
         <div>
             <h2>Video</h2>
             <div className="types-intro" id="video-$v">
                 <Prose text={VIDEO_INTRO.description} />
-                <CodeExample code={examples(VIDEO_INTRO.examples)} />
+                <Examples codes={VIDEO_INTRO.examples} />
             </div>
             <h3>Chaining</h3>
             <div className="module-card">
                 <Prose text={VIDEO_CHAIN_INTRO} />
-                <CodeExample code={examples(VIDEO_CHAIN_EXAMPLES)} />
+                <Examples codes={VIDEO_CHAIN_EXAMPLES} />
                 <h5>Methods</h5>
                 <ul>
                     {VIDEO_CHAIN.map((method) => (
@@ -95,9 +104,7 @@ export const VideoDocs: React.FC = () => {
                                 {doc.examples.length > 0 && (
                                     <>
                                         <h5>Example</h5>
-                                        <CodeExample
-                                            code={examples(doc.examples)}
-                                        />
+                                        <Examples codes={doc.examples} />
                                     </>
                                 )}
                             </div>

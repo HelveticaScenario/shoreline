@@ -28,6 +28,24 @@ function moduleById(patch: PatchGraph, id: string): ModuleSpec {
 }
 
 describe('vuMeters emission', () => {
+    test('a `.track()` the code does not show is told from one it does', () => {
+        const patch = execPatch(`
+            const track = 'track'
+            plain: $sine('c4')
+            own: $sine('c4').track({ gain: 4 })
+            unseen: $sine('c4')[track]({ gain: 4 })
+        `);
+        expect(
+            vuMeters(patch)
+                .filter(({ main }) => !main)
+                .map(({ fromTrack, key }) => [key, fromTrack]),
+        ).toEqual([
+            ['plain', false],
+            ['own', false],
+            ['unseen', true],
+        ]);
+    });
+
     test('labeled stereo and mono outs emit specs in source order', () => {
         const patch = execPatch(`
             lead$2: $sine('c4')

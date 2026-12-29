@@ -65,7 +65,8 @@ export function createPatchSubmission(host: SlotRunHost) {
 
     /**
      * Sends the renderer and language server what `run` plays once the engine
-     * took its patch as update `updateId`.
+     * took its patch as update `updateId`. The engine says how the video
+     * tracks mix, since it has made the clicks sent while the patch compiled.
      */
     function noteRun(
         { uri, version }: DslExecuteRequest,
@@ -73,7 +74,7 @@ export function createPatchSubmission(host: SlotRunHost) {
         updateId: number,
         placedVideo: CompiledVideoShader | null,
     ): void {
-        updateVideoShader(placedVideo, updateId);
+        updateVideoShader(placedVideo, updateId, synth.videoMix(updateId));
         if (uri !== undefined && version !== undefined) {
             lspSupervisor.updateRunRecords({
                 mono: run.moduleChannels,
@@ -146,7 +147,13 @@ export function createPatchSubmission(host: SlotRunHost) {
                 applied !== updateId &&
                 attempt < maxBaselineRetries
             ) {
-                stamp = prepareRetry(synth, patch, waiting, stamp);
+                stamp = prepareRetry(
+                    synth,
+                    patch,
+                    updateId,
+                    waiting || atBar !== undefined,
+                    stamp,
+                );
                 continue;
             }
             return { ...outcome, queued: waiting };

@@ -1,0 +1,164 @@
+## A first picture
+
+`$v` makes pictures. Put a label in front of one, as you do for a sound, and it
+shows behind your code:
+
+```js
+back: $v.osc(3, $v.time).kaleid(6).tint(0.6)
+```
+
+`$v.time` keeps it moving. The Docs panel's **Video** page lists everything `$v`
+can do.
+
+## Layers
+
+A picture covers the ones on the lines above it. `.mask()` cuts a shape out of
+it, so the rest shows through:
+
+```js
+back: $v.osc(3, $v.time).tint(0.6)
+shape: $v.hsv(0.1).mask($v.polygon(5))
+```
+
+Without the mask, the orange would fill the whole screen. A soft shape gives the
+picture a soft edge:
+
+```js
+back: $v.osc(3, $v.time).tint(0.6)
+glow: $v.hsv(0.1).mask($v.shape(0.2, 0.3))
+```
+
+`_shape:` hides the picture and `S_shape:` hides the others. What you hear stays
+as it is.
+
+## Mixing pictures
+
+End a labelled picture with `.track()` to set how it mixes:
+
+```js
+back: $v.osc(3, $v.time).tint(0.6)
+shape: $v.hsv(0.1)
+  .mask($v.polygon(5))
+  .track({ blend: 'screen', zoom: 0.6, x: 0.2 })
+```
+
+| Option       | Sets                                                            |
+| ------------ | --------------------------------------------------------------- |
+| `opacity`    | how much of it shows, from 0 to 1                               |
+| `blend`      | how its colors combine with those under it                      |
+| `x`, `y`     | how far it moves right and up, where 1 is the whole screen      |
+| `zoom`       | its size, up to 4 times                                         |
+| `hue`        | how far its colors turn round the color wheel, from -0.5 to 0.5 |
+| `saturation` | how strong its colors are, from 0 for gray to 2                 |
+
+There are 12 blends: `'add'` and `'screen'` add light, for example, and
+`'multiply'` darkens. Every option but `blend` can follow a slider or a signal.
+
+## The video mixer
+
+Press <Key command="shoreline.toggleVideoMixer" /> to show the video mixer, which has a
+strip for every labelled picture:
+
+| Control | Does                                                                     |
+| ------- | ------------------------------------------------------------------------ |
+| picture | shows the track by itself, before its fader and blend, even while hidden |
+| knobs   | set `x`, `y`, `zoom`, `hue` and `saturation`                             |
+| menu    | picks the blend                                                          |
+| eye     | hides the track                                                          |
+| **S**   | hides the others, in its group and outside it                            |
+| fader   | sets the opacity                                                         |
+
+Each move shows at once and is written in your code. **Both mixers** in the
+Mixing & routing chapter tells how to reset a control, change the code alone and
+let the patch move a control.
+
+A low panel leaves out the knobs first, then the picture and the menu. Drag its top
+edge up to see them.
+
+## Names as pictures
+
+A track's name is its picture, so another track can build on it:
+
+```js
+cells: $v.voronoi(4, $v.time).tint(0.6)
+shape: cells.kaleid(6).hue(0.5).mask($v.shape(0.3))
+```
+
+The name fades with the track, and gives nothing while `_` or the eye hides the
+track.
+
+## Trails and loops
+
+End a label in `$` and a number from 1 to 15 to draw a picture off the screen.
+`$v.src` with that number reads it as it was one frame ago, so a picture that reads
+its own number leaves a trail:
+
+```js
+back: $v.osc(3, $v.time).tint(0.6)
+trail$1: $v.src(1).scale(1.02).rotate(0.02).mult(0.97)
+shape$1: $v.hsv($v.time.mult(0.1))
+  .mask($v.polygon(5, 0.05))
+  .track({ x: 0.1 })
+show: $v.src(1)
+```
+
+Each frame, `trail` makes the last one a little larger, turned and fainter, and
+`shape` goes on top. Tracks with the same number share one picture, and `show` puts
+it on the screen. **S** hides only tracks of the same number.
+
+`$v.src(0)` reads the last frame of the screen itself.
+
+## Groups
+
+Group pictures to work on them as one. End their labels in `$` and the group's
+name, and process them with `$v.group`:
+
+```js
+back: $v.osc(3, $v.time).tint(0.6)
+ring$shapes: $v.hsv(0.1).mask($v.polygon(6, 0.25))
+dot$shapes: $v.hsv(0.9)
+  .mask($v.shape(0.12))
+  .track({ x: 0.13 })
+shapes: $v.group((mix) => mix.kaleid(5))
+```
+
+The group's tracks show together at the group's line.
+
+## The whole screen
+
+`$v.setEndOfChainCb` takes everything on the screen as one picture and gives back
+the one to show. `$v.setMainOpacity` fades the result, and is what **Main** in the
+video mixer sets:
+
+```js
+back: $v.osc(3, $v.time).tint(0.6)
+shape: $v.hsv(0.1).mask($v.polygon(5))
+$v.setEndOfChainCb((mix) => mix.kaleid(6).vignette())
+$v.setMainOpacity(0.8)
+```
+
+## Sound moves the picture
+
+Almost any number in a picture can be a signal. Here an envelope makes the shape
+jump with the kick:
+
+```js
+const beat = $`x ~ x x`
+kick: $tr808.kick(beat)
+back: $v.osc(3, $v.time).tint(0.6)
+shape: $v.hsv(0.1)
+  .mask($v.polygon(5, 0.4))
+  .track({ zoom: $perc(beat).range(0.3, 1) })
+```
+
+`.range()` turns the envelope's volts into a `zoom` from 0.3 to 1.
+
+## The Performance Window
+
+Press <Key command="shoreline.togglePerformanceWindow" /> to open a second window for
+your audience. It shows the finished picture with your code over it, and
+<Key command="shoreline.togglePerformanceCode" /> fades the code in and out.
+
+To fill a projector, choose its display under **View → Performance Window
+Fullscreen**. The **Perform** tab in the sidebar sets the window's shape and how
+the code looks.

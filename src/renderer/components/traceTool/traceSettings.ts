@@ -83,6 +83,6 @@ export function quoteAssetPath(svgPath: string): string {
 export function tracedSvgSnippet(svgPath: string): string {
     return [
         `const pen = $svg(${quoteAssetPath(svgPath)}, $ramp('20hz'))`,
-        '$scopeXY(pen)',
+        'beam: $v.scopeXY(pen)',
     ].join('\n');
 }

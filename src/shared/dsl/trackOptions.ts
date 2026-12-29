@@ -1,3 +1,5 @@
+import { VIDEO_LEVEL_RANGES, type VideoLevel } from '../video/videoMix';
+
 /**
  * Fields of the option objects taken by `.track()` and `.pianoroll()`. The
  * generated DSL lib declares each interface from these and lists them in the
@@ -31,6 +33,30 @@ export const TRACK_OPTIONS: readonly OptionField[] = [
         name: 'sends',
         type: 'Send | Send[]',
     },
+];
+
+/** The option that sets `name`, documented as `what`, then its range and default. */
+const levelOption = (name: VideoLevel, what: string): OptionField => {
+    const { default: unset, max, min } = VIDEO_LEVEL_RANGES[name];
+    return {
+        doc: `${what}, ${min}..${max} (default ${unset})`,
+        name,
+        type: 'VideoLevel',
+    };
+};
+
+export const VIDEO_TRACK_OPTIONS: readonly OptionField[] = [
+    levelOption('opacity', 'How much the picture covers what is under it'),
+    {
+        doc: "How its colors combine with those under it (default `'normal'`, which covers them)",
+        name: 'blend',
+        type: 'VideoBlend',
+    },
+    levelOption('x', 'Moves the picture right by that much of the frame'),
+    levelOption('y', 'Moves the picture up by that much of the frame'),
+    levelOption('zoom', 'Size of the picture about its center'),
+    levelOption('hue', 'Turns added to every hue'),
+    levelOption('saturation', 'Strength of the colors, from gray up'),
 ];
 
 export const PIANOROLL_OPTIONS: readonly OptionField[] = [

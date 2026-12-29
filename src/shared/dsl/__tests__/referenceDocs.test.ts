@@ -14,6 +14,16 @@ import {
     renderDocContentJsDoc,
     tableToCompactMarkdown,
 } from '../referenceDocs';
+import { VIDEO_CHAIN_EXAMPLES, VIDEO_DOCS, VIDEO_INTRO } from '../videoDocs';
+import { VIDEO_TYPE_DOCS } from '../videoTypeDocs';
+
+const VIDEO_EXAMPLES = [
+    ...VIDEO_INTRO.examples,
+    ...VIDEO_CHAIN_EXAMPLES,
+    ...[...VIDEO_DOCS, ...Object.values(VIDEO_TYPE_DOCS)].flatMap(
+        ({ examples }) => examples,
+    ),
+];
 
 const DOCS: DocContent = {
     categories: ['pitch'],
@@ -198,6 +208,9 @@ test('every example is formatted the way Format Document prints it', async () =>
                 unformatted.push(`${name} "${title}"`);
             }
         }
+    }
+    for (const code of VIDEO_EXAMPLES) {
+        if ((await formatDsl(code)) !== code) unformatted.push(code);
     }
     expect(unformatted).toEqual([]);
 });

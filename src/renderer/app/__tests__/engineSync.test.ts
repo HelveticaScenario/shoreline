@@ -2,8 +2,19 @@ import { describe, expect, test } from 'vitest';
 
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import type { SliderDefinition } from '../../../shared/dsl/sliderTypes';
+import {
+    DEFAULT_LEVELS,
+    stripState,
+    videoMain,
+    videoTrack,
+} from '../../../shared/video/__tests__/stripState';
 import { track } from '../../mixer/__tests__/mixerHarness';
-import { syncControls, syncedModuleIds, syncOutput } from '../engineSync';
+import {
+    syncControls,
+    syncedModuleIds,
+    syncOutput,
+    syncVideoStrip,
+} from '../engineSync';
 
 const slider = (moduleId: string, value: number) =>
     ({ label: moduleId, max: 5, min: 0, moduleId, value }) as SliderDefinition;
@@ -109,5 +120,45 @@ describe('syncOutput', () => {
             'mute-lead': { value: 0 },
         });
         expect(synced).toBe(initial);
+    });
+});
+
+describe('syncVideoStrip', () => {
+    const initial = videoTrack('back');
+    const levels = { ...DEFAULT_LEVELS, opacity: 0.5, x: 0.25 };
+    const mix = {
+        mainOpacity: 0.75,
+        strips: [stripState('back', { blend: 'add', levels })],
+        updateId: 1,
+    };
+
+    test("shows the engine's blend and levels, and its main opacity on Main", () => {
+        expect(syncVideoStrip(initial, initial, mix)).toEqual({
+            ...initial,
+            blend: 'add',
+            levels,
+        });
+        const main = videoMain(1);
+        expect(syncVideoStrip(main, main, mix)).toEqual(videoMain(0.75));
+    });
+
+    test('keeps each control the user moved after the run was shown', () => {
+        const moved = videoTrack('back', {
+            blend: 'screen',
+            levels: { ...DEFAULT_LEVELS, opacity: 0.1 },
+        });
+        expect(syncVideoStrip(moved, initial, mix)).toEqual({
+            ...moved,
+            levels: { ...levels, opacity: 0.1 },
+        });
+    });
+
+    test('returns the strip itself when the engine agrees, or has no such track', () => {
+        const same = { strips: [stripState('back')], updateId: 1 };
+        const other = videoTrack('front');
+        expect(syncVideoStrip(initial, initial, same)).toBe(initial);
+        expect(syncVideoStrip(other, other, mix)).toBe(other);
+        const locked = videoMain();
+        expect(syncVideoStrip(locked, locked, same)).toBe(locked);
     });
 });

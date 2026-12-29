@@ -698,7 +698,10 @@ fn mixer_strips_that_cannot_be_gated_are_refused() {
     let errors_of = |strips: Vec<MixerStripSpec>| -> Vec<String> {
         let patch = PatchGraph {
             modules: vec![module("mute", "$signal"), module("noise", "$noise")],
-            mixer: Some(PatchMixerSpec { strips }),
+            mixer: Some(PatchMixerSpec {
+                strips,
+                video: None,
+            }),
             ..Default::default()
         };
         validate_patch(&patch, &schemas())
@@ -733,6 +736,133 @@ fn mixer_strips_that_cannot_be_gated_are_refused() {
         ),
     ] {
         let errors = errors_of(strips);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains(expected), "{errors:?}");
+    }
+}
+
+#[test]
+fn a_patch_can_mix_up_to_64_pictures_with_finite_levels_numbers_to_15_groups_and_own_keys() {
+    use modular_core::types::{
+        MixerStripSpec, PatchMixerSpec, StripKind, VideoBlend, VideoLevels, VideoMixerSpec,
+        VideoStripSpec,
+    };
+
+    let picture = |key: &str| VideoStripSpec {
+        key: key.to_string(),
+        picture: 0,
+        group: None,
+        is_group: false,
+        mute: false,
+        solo: true,
+        blend: VideoBlend::Multiply,
+        levels: VideoLevels {
+            opacity: Some(3.0),
+            ..Default::default()
+        },
+    };
+    let moved = |zoom: f64| VideoStripSpec {
+        levels: VideoLevels {
+            zoom: Some(zoom),
+            ..Default::default()
+        },
+        ..picture("back")
+    };
+    let sound = |key: &str, group: Option<&str>| MixerStripSpec {
+        key: key.to_string(),
+        kind: StripKind::Track,
+        group: group.map(ToString::to_string),
+        mute: false,
+        solo: false,
+        mute_module_id: "mute".to_string(),
+    };
+    let many = |count: usize| (0..count).map(|n| picture(&format!("v{n}"))).collect();
+    let numbered = |picture_number: u32| VideoStripSpec {
+        picture: picture_number,
+        ..picture("trail")
+    };
+    let member = |group: &str| VideoStripSpec {
+        group: Some(group.to_string()),
+        ..picture("dot")
+    };
+    let group = VideoStripSpec {
+        is_group: true,
+        ..picture("shapes")
+    };
+    let mixer_errors = |strips: Vec<MixerStripSpec>,
+                        pictures: Vec<VideoStripSpec>,
+                        main_opacity: Option<f64>|
+     -> Vec<String> {
+        let patch = PatchGraph {
+            modules: vec![ModuleSpec {
+                id: "mute".to_string(),
+                module_type: "$signal".to_string(),
+                id_is_explicit: None,
+                skip_state_transfer: None,
+                params: json!({}),
+            }],
+            mixer: Some(PatchMixerSpec {
+                strips,
+                video: Some(VideoMixerSpec {
+                    strips: pictures,
+                    main_opacity,
+                }),
+            }),
+            ..Default::default()
+        };
+        validate_patch(&patch, &schemas())
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.message)
+            .collect()
+    };
+
+    let errors_of =
+        |strips: Vec<MixerStripSpec>, pictures| mixer_errors(strips, pictures, Some(1.0));
+
+    assert!(errors_of(vec![], vec![picture("back"), picture("shape")]).is_empty());
+    assert!(errors_of(vec![], vec![picture("back"), numbered(15)]).is_empty());
+    assert!(errors_of(vec![sound("bass", None)], many(64)).is_empty());
+    assert!(errors_of(vec![], vec![member("shapes"), group]).is_empty());
+    assert!(mixer_errors(vec![], vec![picture("back")], None).is_empty());
+    assert_eq!(
+        mixer_errors(vec![], vec![picture("back")], Some(f64::NAN)),
+        ["The main opacity of the video is NaN, which is not a finite number"]
+    );
+
+    for (strips, pictures, expected) in [
+        (vec![], vec![picture("back"); 2], "Duplicate"),
+        (
+            vec![sound("back", None)],
+            vec![picture("back")],
+            "Duplicate",
+        ),
+        (
+            vec![sound("bass", Some("back"))],
+            vec![picture("back")],
+            "not a group",
+        ),
+        (
+            vec![],
+            vec![member("back"), picture("back")],
+            "Video track 'dot' plays into 'back', which is not a group",
+        ),
+        (vec![], vec![member("shapes")], "which is not a group"),
+        (vec![], many(65), "at most 64 video tracks"),
+        (
+            vec![],
+            vec![numbered(16)],
+            "'trail' plays into picture 16, but pictures are numbered 0 to 15",
+        ),
+        (
+            vec![],
+            vec![moved(f64::NAN)],
+            "'back' has zoom NaN, which is not a finite number",
+        ),
+        (vec![], vec![moved(f64::INFINITY)], "zoom inf"),
+    ] {
+        let errors = errors_of(strips, pictures);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].contains(expected), "{errors:?}");
     }

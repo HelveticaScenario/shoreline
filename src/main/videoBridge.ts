@@ -1,3 +1,4 @@
+import type { VideoMixState } from '@modular/core';
 import type { WebContents } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipcTypes';
 import type {
@@ -8,11 +9,12 @@ import type {
     VideoTapSamples,
     VideoUniformUpdate,
 } from '../shared/video/videoGraph';
+import type { VideoMixUpdate } from '../shared/video/videoMix';
 
 /** The editor window, which draws the picture. */
 let target: (() => WebContents | null) | null = null;
-/** The latest shader submitted. */
-let latest: VideoShaderUpdate = { shader: null, updateId: 0 };
+/** The latest shader submitted, with its tracks as the mixer has them. */
+let latest: VideoShaderUpdate = { mix: null, shader: null, updateId: 0 };
 /** The shader of the latest update the engine reported applying: the one the renderer draws. */
 let live: CompiledVideoShader | null = null;
 /** The update id of `live`. */
@@ -130,13 +132,31 @@ export function pullVideo(restart: VideoRestart = []): VideoPull {
     return { ...updates, running: true, taps: chunks };
 }
 
-/** Records the patch's video shader and delivers it to the editor window, which draws it. */
+/**
+ * Records the video shader of patch update `updateId`, with how its
+ * tracks mix, and delivers it to the editor window, which draws it.
+ */
 export function updateVideoShader(
     shader: CompiledVideoShader | null,
     updateId: number,
+    mix: VideoMixState | null,
 ): void {
-    latest = { shader, updateId };
+    latest = { mix, shader, updateId };
     send(IPC_CHANNELS.VIDEO_ON_SHADER, latest);
+}
+
+/**
+ * Sends the editor window how the video tracks mix after a click or a move in
+ * the mixer. The recorded shader takes its own patch's, so a window that asks
+ * for it later shows the change too.
+ */
+export function setVideoMix(update: VideoMixUpdate): void {
+    if (update.mixes.length === 0) return;
+    const mix =
+        update.mixes.find(({ updateId }) => updateId === latest.updateId) ??
+        latest.mix;
+    latest = { ...latest, mix };
+    send(IPC_CHANNELS.VIDEO_ON_MIX, update);
 }
 
 /**

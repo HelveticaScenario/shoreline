@@ -7,15 +7,15 @@ const unit = (x: string) => `clamp(${x}, 0.0, 1.0)`;
  * A module of two colors through `fn video_<name>(a: vec4f, b: vec4f)`, whose
  * `body` is the function's return expression.
  */
-function binary(name: string, body: string): VideoModuleDef {
+function binary(name: string, body: string) {
     return {
         inputs: { a: 'rgba', b: 'rgba' },
         output: 'rgba',
         helpers: [
             `fn video_${name}(a: vec4f, b: vec4f) -> vec4f {\n    return ${body};\n}`,
         ],
-        emit: ({ a, b }) => `video_${name}(${a}, ${b})`,
-    };
+        emit: ({ a, b }: Record<string, string>) => `video_${name}(${a}, ${b})`,
+    } as const satisfies VideoModuleDef;
 }
 
 /**
@@ -59,19 +59,37 @@ function keeping(above: VideoModuleDef, below: VideoModuleDef): VideoModuleDef {
 }
 
 /** Sum of every channel, alpha included, unclipped as in Hydra. */
-export const add = binary('add', 'a + b');
+export const add: VideoModuleDef = {
+    ...binary('add', 'a + b'),
+    combines: true,
+};
 
 /** Product: multiplying by a 0..1 signal darkens, and alphas multiply too. */
-export const mult = binary('mult', 'a * b');
+export const mult: VideoModuleDef = {
+    ...binary('mult', 'a * b'),
+    fades: true,
+};
+
+/** The halo of a glow, `a`, dimmed by `b`: what it does not light, it does not cover. */
+export const glow: VideoModuleDef = { ...mult, fadesAs: 'mult' };
 
 /** Absolute difference; the alpha is the larger of the two. */
-export const diff = binary('diff', 'vec4f(abs(a.rgb - b.rgb), max(a.a, b.a))');
+export const diff: VideoModuleDef = {
+    ...binary('diff', 'vec4f(abs(a.rgb - b.rgb), max(a.a, b.a))'),
+    combines: true,
+};
 
 /** The larger of each channel; with masks this is a union of shapes. */
-export const max = binary('max', 'max(a, b)');
+export const max: VideoModuleDef = {
+    ...binary('max', 'max(a, b)'),
+    combines: true,
+};
 
 /** The smaller of each channel; with masks this is an intersection of shapes. */
-export const min = binary('min', 'min(a, b)');
+export const min: VideoModuleDef = {
+    ...binary('min', 'min(a, b)'),
+    fades: true,
+};
 
 /**
  * Crossfades red, green and blue toward their complement, 1 minus each, by
@@ -87,6 +105,7 @@ export const invert = perChannel(
 export const mix: VideoModuleDef = {
     inputs: { a: 'rgba', b: 'rgba', amount: 'number' },
     output: 'rgba',
+    combines: true,
     emit: ({ a, b, amount }) => `mix(${a}, ${b}, ${unit(amount)})`,
 };
 
@@ -97,11 +116,15 @@ export const mix: VideoModuleDef = {
 export const blend: VideoModuleDef = {
     inputs: { a: 'rgba', b: 'rgba', amount: 'number' },
     output: 'rgba',
+    combines: true,
     emit: ({ a, b, amount }) => `mix(${a}, ${b}, ${amount})`,
 };
 
 /** Maps each channel's 0..1 onto `lo`..`hi`; the alpha is kept. */
-export const range = perChannel('range', ['lo', 'hi'], 'lo + x * (hi - lo)');
+export const range: VideoModuleDef = {
+    ...perChannel('range', ['lo', 'hi'], 'lo + x * (hi - lo)'),
+    fades: true,
+};
 
 /**
  * Threshold per channel: 0 below `threshold`, 1 above, with a linear ramp
@@ -125,28 +148,45 @@ export const comparator = keeping(
 export const key: VideoModuleDef = {
     inputs: { fg: 'rgba', bg: 'rgba', mask: 'number' },
     output: 'rgba',
+    combines: true,
     emit: ({ fg, bg, mask }) => `mix(${bg}, ${fg}, ${unit(mask)})`,
 };
 
 /** `top` laid over `base` by the alpha of `top`. */
-export const layer = binary(
-    'layer',
-    'vec4f(mix(a.rgb, b.rgb, clamp(b.a, 0.0, 1.0)), clamp(a.a + b.a, 0.0, 1.0))',
-);
+export const layer: VideoModuleDef = {
+    ...binary(
+        'layer',
+        'vec4f(mix(a.rgb, b.rgb, clamp(b.a, 0.0, 1.0)), clamp(a.a + b.a, 0.0, 1.0))',
+    ),
+    // The alpha goes as the light does, so a loop does not darken a soft edge.
+    scaled: {
+        ...binary(
+            'layer_scaled',
+            'a * (1.0 - clamp(b.a, 0.0, 1.0)) + vec4f(b.rgb, clamp(b.a, 0.0, 1.0))',
+        ),
+        top: 'b',
+    },
+};
 
-/** Whether a key scales the color with the alpha (`scale`, the default) or keeps it (`keep`). */
+/**
+ * Whether what a key gives is scaled by its alpha (`scale`, the default), so that a
+ * keyed-out color adds nothing when combined, or keeps its color (`keep`) for whatever
+ * reads the signal as a number.
+ */
 const KEY_COLOR: VideoParamSpec = {
     values: ['scale', 'keep'],
     default: 'scale',
 };
 
 /**
- * The WGSL that keys color `c` by `k`. Scaling the color too, as in Hydra,
- * makes a keyed-out color add nothing when combined; keeping it leaves that
- * color for whatever reads the signal as a number.
+ * The WGSL that keys color `c` by `k`. An alpha past 1, as a sum has, covers no more
+ * than 1 does. The compiler scales the color by this alpha, unless it is kept
+ * (`scaledColors.ts`).
  */
 const applyKey = (color: string) =>
-    color === 'keep' ? 'vec4f(c.rgb, c.a * k)' : 'vec4f(c.rgb * k, c.a * k)';
+    color === 'keep'
+        ? 'vec4f(c.rgb, c.a * k)'
+        : 'vec4f(c.rgb, clamp(c.a, 0.0, 1.0) * k)';
 
 /** The suffix that names the `keep` variant of a key function. */
 const keySuffix = (color: string) => (color === 'keep' ? '_keep_color' : '');
@@ -238,13 +278,6 @@ export const solid: VideoModuleDef = {
     inputs: { r: 'number', g: 'number', b: 'number', a: 'number' },
     output: 'rgba',
     emit: ({ r, g, b, a }) => `vec4f(${r}, ${g}, ${b}, ${a})`,
-};
-
-/** Final stage before the display. */
-export const out: VideoModuleDef = {
-    inputs: { input: 'rgba' },
-    output: 'rgba',
-    emit: ({ input }) => input,
 };
 
 /**

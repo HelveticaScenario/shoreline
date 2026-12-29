@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { parseShoreline } from '@shoreline/lang';
 import * as Y from 'yjs';
-import type { SemanticControlIntent } from '../../../shared/sessionTypes';
+import type {
+    MixerControlAction,
+    SemanticControlIntent,
+} from '../../../shared/sessionTypes';
+import {
+    VIDEO_MAIN_KEY,
+    type VideoLevel,
+} from '../../../shared/video/videoMix';
 import { computeSemanticControlCommit } from '../../../shared/controlCommit';
 import { WorkspaceDocStore } from '../workspaceDoc';
 
@@ -172,6 +179,69 @@ describe('computeSemanticControlCommit', () => {
         expect(reset).not.toContain('gain: 4.2');
         expect(reset).not.toContain('pan: -0.5');
         expect(reset).toContain('sends: [reverb, 2.5]');
+    });
+
+    it('writes the blend, levels and main opacity of pictures, and only where they belong', () => {
+        const initial = "bass: $saw('c2')\nback: $v.osc(9)";
+        const mixer = (
+            trackKey: string,
+            action: MixerControlAction,
+            main?: boolean,
+        ): SemanticControlIntent => ({
+            action,
+            bufferPath: 'main.sl',
+            kind: 'mixer',
+            main,
+            trackKey,
+        });
+        const level = (value: number | null, name: VideoLevel = 'opacity') =>
+            ({ level: name, type: 'video', value }) as const;
+        const blend = { type: 'blend', value: 'screen' } as const;
+
+        const after = applySequence(initial, [
+            mixer('back', level(0.5)),
+            mixer('back', level(-1, 'x')),
+            mixer('back', blend),
+            mixer(VIDEO_MAIN_KEY, level(0.25), true),
+        ]);
+        expect(after).toBe(
+            [
+                "bass: $saw('c2')",
+                'back: $v.osc(9).track({',
+                '  opacity: 0.5,',
+                '  x: -1,',
+                "  blend: 'screen',",
+                '})',
+                '$v.setMainOpacity(0.25)',
+                '',
+            ].join('\n'),
+        );
+        expect(
+            applySequence(after, [
+                mixer('back', { type: 'blend', value: null }),
+                mixer('back', level(null)),
+            ]),
+        ).toContain('back: $v.osc(9).track({\n  x: -1,\n})\n');
+
+        const refused = [
+            mixer('bass', level(0.5)),
+            mixer('bass', blend),
+            mixer('back', { type: 'gain', value: 3 }),
+            mixer('back', { type: 'pan', value: 1 }),
+        ];
+        expect(applySequence(initial, refused)).toBe(initial);
+        for (const intent of [
+            mixer('back', level(0.5), true),
+            mixer('__main__', level(0.5), true),
+            mixer(VIDEO_MAIN_KEY, level(0.5, 'zoom'), true),
+            mixer(VIDEO_MAIN_KEY, level(null), true),
+            mixer(VIDEO_MAIN_KEY, blend, true),
+            mixer(VIDEO_MAIN_KEY, { type: 'gain', value: 3 }, true),
+        ]) {
+            expect(
+                computeSemanticControlCommit(initial, intent).result,
+            ).toMatchObject({ applied: false, reason: 'invalid' });
+        }
     });
 
     it('handles overlapping updates to the same slider and track gain as last-write-wins without malformed syntax', () => {
@@ -462,32 +532,22 @@ describe('computeSemanticControlCommit', () => {
         expect(badScope.result.reason).toBe('invalid');
     });
 
-    it('reports dropsTrack when resetting the last .track() option and honors fromTrackOverride', () => {
-        const initial = "bass: $saw('c2').track({ gain: 3.5 })";
-        const first = computeSemanticControlCommit(initial, {
-            action: { fromTrack: true, type: 'gain', value: null },
-            bufferPath: 'main.sl',
-            kind: 'mixer',
-            trackKey: 'bass',
-        });
-        expect(first.result.applied).toBe(true);
-        expect(first.result.dropsTrack).toBe(true);
-        expect(first.nextSource).toBe("bass: $saw('c2')");
-
-        // Second commit sent with stale `fromTrack: true`, overridden by Host tracking.
-        const second = computeSemanticControlCommit(
-            first.nextSource!,
-            {
-                action: { fromTrack: true, type: 'pan', value: -0.5 },
+    it('gives a track that lost its last option another', () => {
+        const commit = (source: string, action: MixerControlAction) =>
+            computeSemanticControlCommit(source, {
+                action,
                 bufferPath: 'main.sl',
                 kind: 'mixer',
                 trackKey: 'bass',
-            },
-            { fromTrackOverride: false },
+            }).nextSource!;
+        const without = commit("bass: $saw('c2').track({ gain: 3.5 })", {
+            type: 'gain',
+            value: null,
+        });
+        expect(without).toBe("bass: $saw('c2')");
+        expect(commit(without, { type: 'pan', value: -0.5 })).toBe(
+            "bass: $saw('c2').track({ pan: -0.5 })",
         );
-        expect(second.result.applied).toBe(true);
-        expect(second.nextSource).toContain('pan: -0.5');
-        assertWellFormed(second.nextSource!);
     });
 
     it('emits surgical per-op edits that merge cleanly in Yjs with concurrent typing on other lines', () => {

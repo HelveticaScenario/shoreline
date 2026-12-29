@@ -1,3 +1,10 @@
+import type { VideoMixerSpec } from '@modular/core';
+import {
+    type PatchLocation,
+    slotKeyOf,
+    type TrackLabel,
+    unplayedPictureMessage,
+} from '@shoreline/lang';
 import {
     MAX_SCOPE_TRACES,
     MAX_VIDEO_TAPS,
@@ -7,15 +14,21 @@ import {
     type VideoHistory,
     VIDEO_HISTORY_LEN,
     type VideoNode,
+    type VideoPass,
     type VideoPlayhead,
-    type VideoPreview,
     type VideoPreviewSite,
     type VideoScope,
-    type VideoScopeSetting,
+    type VideoResource,
+    type VideoSetting,
     type VideoSourceDef,
     type VideoUniform,
     type VideoValue,
 } from '../../../shared/video/videoGraph';
+import {
+    VIDEO_MAIN_KEY,
+    type VideoStripDef,
+} from '../../../shared/video/videoMix';
+import { lineSuffix } from '../captureSourceLocation';
 import {
     BaseCollection,
     Collection,
@@ -27,15 +40,24 @@ import { VideoOutput, type VideoOps } from './VideoOutput';
 import { colorMethods } from './videoColor';
 import { filterMethods } from './videoFilters';
 import { generatorMethods } from './videoGenerators';
+import { processedMix } from './processedMix';
+import { VideoGroup } from './VideoGroup';
+import { VideoMain } from './videoMain';
 import { mathMethods } from './videoMath';
 import { memoryMethods } from './videoMemory';
 import { modulatorMethods } from './videoModulators';
+import { mapPass, planPasses, type VideoPreviewRequest } from './videoPasses';
 import { sourceMethods } from './videoSources';
+import { VideoTracks } from './videoTracks';
+import { VideoTrack } from './VideoTrack';
+import { videoTrackOptions } from './videoTrackOptions';
+import { VideoTrackTap } from './VideoTrackTap';
 import { warpMethods } from './videoWarps';
 import {
     describe,
     fitOf,
     type AudioSignal,
+    type StoredDelay,
     type VideoInputs,
     type VideoNodeExtra,
     type VideoAudioConfig,
@@ -54,9 +76,6 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
     : never;
 
 const PREVIEW_VIEWS: readonly string[] = ['image', 'waveform', 'vectorscope'];
-
-/** WebGPU's default `maxSampledTexturesPerShaderStage`, which the renderer does not raise. */
-const MAX_SAMPLED_TEXTURES = 16;
 
 /**
  * Collects `$v.*` calls into a {@link VideoGraph}. The functions that only
@@ -78,11 +97,26 @@ export interface VideoGraphBuilder
 
 export class VideoGraphBuilder implements VideoCore {
     private nodes: VideoNode[] = [];
-    private outputId: string | null = null;
+    private readonly tracks = new VideoTracks((level, signal) =>
+        this.bindSignal('.track', level, signal),
+    );
+    private readonly main = new VideoMain((signal) =>
+        this.bindSignal('$v.setMainOpacity', 'opacity', signal),
+    );
+    /** The number of each finished picture read, and where it is read first. */
+    private readonly pictureReads = new Map<
+        number,
+        PatchLocation | undefined
+    >();
+    /** What the name of each track read so far gives. */
+    private readonly trackTaps = new Map<string, VideoTrackTap>();
     private uniforms: VideoUniform[] = [];
-    private previews: VideoPreview[] = [];
+    private previews: VideoPreviewRequest[] = [];
     private previewSites: VideoPreviewSite[] = [];
     private cvCount = 0;
+    private groupCount = 0;
+    /** Whether `build` has read what the patch asks for, so more would be lost. */
+    private isBuilt = false;
     /** The engine tap of each audio signal already published, by signal identity. */
     private tapIndexes = new Map<string, number>();
     private histories: VideoHistory[] = [];
@@ -91,6 +125,10 @@ export class VideoGraphBuilder implements VideoCore {
     /** The playhead signal already made for each video source index. */
     private playheadSignals = new Map<number, Collection>();
     private scopes: VideoScope[] = [];
+    /** Each frame delay written, by key, in call order. */
+    private delays = new Map<string, StoredDelay>();
+    /** How many calls each kind and binding have had, for {@link callKey}. */
+    private callCounts = new Map<string, number>();
     /**
      * What each tap carries, published once `build` knows which taps are
      * live: an audio signal, or one side of a lane, whose `$left` or
@@ -133,7 +171,7 @@ export class VideoGraphBuilder implements VideoCore {
         fn: string,
         name: string,
         signal: AudioSignal,
-    ): VideoValue {
+    ): VideoSetting {
         const output = signal.length === 1 ? signal.items[0] : undefined;
         const control =
             output !== undefined
@@ -157,7 +195,7 @@ export class VideoGraphBuilder implements VideoCore {
     private uniformSlot(
         matches: (u: VideoUniform) => boolean,
         binding: DistributiveOmit<VideoUniform, 'slot'>,
-    ): VideoValue {
+    ): VideoSetting {
         let uniform = this.uniforms.find(matches);
         if (uniform === undefined) {
             uniform = {
@@ -283,7 +321,7 @@ export class VideoGraphBuilder implements VideoCore {
                 position: this.value('$v.fromAudio', 'position', position),
                 samples: { kind: 'const', value: samples },
             },
-            { history: row },
+            { resource: { kind: 'history', row } },
         );
     };
 
@@ -347,7 +385,7 @@ export class VideoGraphBuilder implements VideoCore {
         });
         const setting = (
             name: keyof typeof SCOPE_SETTING_RANGES,
-        ): VideoScopeSetting => {
+        ): VideoSetting => {
             const range = SCOPE_SETTING_RANGES[name];
             const given = config?.[name];
             if (given === undefined || typeof given === 'number') {
@@ -386,6 +424,7 @@ export class VideoGraphBuilder implements VideoCore {
         const scope = this.scopes.push({
             fit,
             intensity: setting('intensity'),
+            key: this.callKey('scope'),
             lineWidth: setting('lineWidth'),
             persistence: setting('persistence'),
             samples,
@@ -394,7 +433,11 @@ export class VideoGraphBuilder implements VideoCore {
             xRange: voltRange(fn, 'xRange', config?.xRange, defaultXRange),
             yRange: voltRange(fn, 'yRange', config?.yRange, defaultYRange),
         });
-        return this.addNode('scopeXY', {}, { scope: scope - 1 });
+        return this.addNode(
+            'scopeXY',
+            {},
+            { resource: { kind: 'scope', index: scope - 1 } },
+        );
     };
 
     /**
@@ -435,6 +478,27 @@ export class VideoGraphBuilder implements VideoCore {
         return this.host.mediaAudio(path, playback);
     }
 
+    callKey(kind: 'delay' | 'scope'): string {
+        const binding = slotKeyOf(this.host.bindingName() ?? '');
+        const counted = `${kind}\0${binding}`;
+        const nth = (this.callCounts.get(counted) ?? 0) + 1;
+        this.callCounts.set(counted, nth);
+        return `${binding}/${nth}`;
+    }
+
+    storeDelay(key: string, input: VideoValue): void {
+        this.delays.set(key, {
+            input,
+            sourceLocation: this.host.sourceLocation(),
+        });
+    }
+
+    notePictureRead(picture: number): void {
+        if (!this.pictureReads.has(picture)) {
+            this.pictureReads.set(picture, this.host.sourceLocation());
+        }
+    }
+
     captureBinding(): <T>(fn: () => T) => T {
         return this.host.captureBinding?.() ?? ((fn) => fn());
     }
@@ -442,6 +506,10 @@ export class VideoGraphBuilder implements VideoCore {
     videoPlayhead(source: number, initialValue: number): Collection {
         const known = this.playheadSignals.get(source);
         if (known !== undefined) return known;
+        this.checkNotBuilt(
+            '_playhead',
+            ' Read it into a const above the callback, and use the const there.',
+        );
         const id = `__videoPlayhead_${this.playheads.length}`;
         const signal = this.host.playheadSignal(id, initialValue);
         this.playheads.push({ id, source });
@@ -487,6 +555,7 @@ export class VideoGraphBuilder implements VideoCore {
         signal: VideoOutput,
         config?: VideoPreviewConfig,
     ): VideoOutput => {
+        this.checkNotBuilt('$v.preview');
         if (!(signal instanceof VideoOutput)) {
             throw new Error(
                 `$v.preview: signal must be a video signal, got ${describe(signal)}`,
@@ -515,6 +584,7 @@ export class VideoGraphBuilder implements VideoCore {
         signal: VideoOutput,
         config?: VideoCvConfig,
     ): CollectionWithRange => {
+        this.checkNotBuilt('$v.toCV');
         if (!(signal instanceof VideoOutput)) {
             throw new Error(
                 `$v.toCV: signal must be a video signal, got ${describe(signal)}`,
@@ -547,51 +617,181 @@ export class VideoGraphBuilder implements VideoCore {
         return this.host.cvSignal(id);
     };
 
+    /**
+     * Throws once the pictures are built, which is before the function given to
+     * `$setEndOfChainCb` runs.
+     */
+    private checkNotBuilt(fn: string, advice = ''): void {
+        if (this.isBuilt) {
+            throw new Error(
+                `\`${fn}\` is not allowed in the \`$setEndOfChainCb\` callback.${advice}`,
+            );
+        }
+    }
+
     /** One entry per `$v.preview` call, in the order the shader draws them. */
     getPreviewSites(): VideoPreviewSite[] {
         return this.previewSites;
     }
 
-    /** Shows `input` as the patch's picture and returns it. The last call wins. */
-    out = (input: VideoOutput): VideoOutput => {
-        this.outputId = this.addOut(this.value('$v.out', 'input', input));
-        return input;
+    /** Sets the opacity of the finished screen, over black. */
+    setMainOpacity = (opacity: unknown): void => {
+        this.checkNotBuilt('$v.setMainOpacity');
+        this.main.setOpacity(opacity);
     };
 
-    /** Adds the node that shows `input` on screen, and returns its id. */
-    private addOut(input: VideoValue): string {
-        this.addNode('out', { input });
-        return this.nodes[this.nodes.length - 1].id;
+    /**
+     * Makes `cb` the main function, which is given the finished screen and
+     * returns the picture to show.
+     */
+    setEndOfChainCb = (cb: unknown): void => {
+        this.checkNotBuilt('$v.setEndOfChainCb');
+        this.main.setFunction(cb, this.host.sourceLocation());
+    };
+
+    /**
+     * A group of pictures: the mix of the tracks whose labels end in its track's
+     * name, through `process`, which runs at the call.
+     */
+    group = (process?: unknown): VideoGroup => {
+        if (this.main.running) {
+            throw new Error(
+                '`$v.group` is not allowed in the `$v.setEndOfChainCb` callback.',
+            );
+        }
+        const index = this.groupCount++;
+        const mix = this.addNode(
+            'groupRead',
+            {},
+            { resource: { index, kind: 'group' } },
+        );
+        return new VideoGroup(
+            index,
+            processedMix(process, mix, this.host.sourceLocation()),
+        );
+    };
+
+    /** `picture` with how it mixes into its video track, from its `.track()`. */
+    track = (
+        picture: VideoOutput | VideoGroup,
+        options: unknown = {},
+    ): VideoTrack => new VideoTrack(picture, videoTrackOptions(options));
+
+    /** Shows `value` as the video track that `label`, at `location`, declares.
+     *  `callsTrack` says the labelled code itself ends with a `.track(...)`. */
+    addTrack(
+        label: TrackLabel,
+        value: VideoOutput | VideoTrack | VideoGroup,
+        location?: PatchLocation,
+        callsTrack = false,
+    ): void {
+        this.tracks.add(label, value, location, callsTrack);
+    }
+
+    /** What the name of the video track `name`, labelled on any line, reads. */
+    trackTap(name: string): VideoTrackTap {
+        const known = this.trackTaps.get(name);
+        if (known !== undefined) return known;
+        const { ops, value } = this.addNode(
+            'trackRead',
+            {},
+            { resource: { key: name, kind: 'track' } },
+        );
+        const tap = new VideoTrackTap(value, ops);
+        this.trackTaps.set(name, tap);
+        return tap;
+    }
+
+    /** The strips of the video tracks, or undefined for a patch without any. */
+    mixerSpec(): VideoMixerSpec | undefined {
+        return this.tracks.mixerSpec(this.main.opacity);
+    }
+
+    /** The video mixer's strips in line order, then Main. */
+    stripDefs(): VideoStripDef[] {
+        return this.tracks.stripDefs(this.main.opacity);
     }
 
     /**
-     * The graph reachable from the output, the previews and the playheads, or
-     * null when the patch has none. A patch with previews or playheads but no
-     * `$v.out` shows no picture. Only what that graph uses is kept: the media
-     * it opens, the audio it reads, and the taps the engine publishes for it.
+     * What the main function makes of the screen, or null where the patch has
+     * none or `pictures`, those its tracks play into, lack the screen.
+     */
+    private processed(pictures: ReadonlySet<number>): VideoValue | null {
+        if (!pictures.has(0)) return null;
+        const shown = this.host.withBinding(VIDEO_MAIN_KEY, () =>
+            this.main.process(() =>
+                this.addNode('mixRead', {}, { resource: { kind: 'mix' } }),
+            ),
+        );
+        return shown && shown.value;
+    }
+
+    /** Throws where the patch reads a picture that is not in `pictures`. */
+    private checkPictureReads(pictures: ReadonlySet<number>): void {
+        for (const [picture, location] of this.pictureReads) {
+            if (!pictures.has(picture)) {
+                throw new Error(
+                    unplayedPictureMessage(picture) + lineSuffix(location),
+                );
+            }
+        }
+    }
+
+    /**
+     * The passes that draw the tracks and the previews, or null for a patch
+     * with neither, nor a playhead. Only what they use is kept: the media it
+     * opens, the audio it reads, and the taps the engine publishes for it. Runs
+     * the main function, which may add to the patch.
      */
     build(): VideoGraph | null {
-        const hasOutput = this.outputId !== null;
+        this.tracks.resolveGroups();
+        const { layers } = this.tracks;
+        const pictures = new Set(layers.map(({ strip }) => strip.picture));
+        const main = this.processed(pictures);
+        this.isBuilt = true;
+        this.checkPictureReads(pictures);
         if (
-            this.outputId === null &&
-            (this.previews.length > 0 || this.playheads.length > 0)
+            layers.length === 0 &&
+            this.previews.length === 0 &&
+            this.playheads.length === 0
         ) {
-            this.outputId = this.addOut({ kind: 'const', value: 0 });
+            return null;
         }
-        if (this.outputId === null) return null;
-        const liveNodes = this.liveNodes(this.outputId);
+        const plan = planPasses({
+            delays: this.delays,
+            main,
+            nodes: this.nodes,
+            previews: this.previews,
+            tracks: layers.map(({ strip: { key, picture }, ...layer }) => ({
+                ...layer,
+                key,
+                picture,
+            })),
+        });
+        const passes = [
+            ...plan.tracks.map(({ pass }) => pass),
+            ...(plan.main === null ? [] : [plan.main]),
+            ...(plan.delays === null ? [] : [plan.delays]),
+            ...plan.previews.map(({ pass }) => pass),
+        ];
+        const nodes = passes.flatMap((pass) => pass.nodes);
+        const mainSignal = layers.length > 0 ? this.main.signal : undefined;
+        const resources = nodes.flatMap(({ resource }) => resource ?? []);
 
-        // Each index the shader binds is renumbered over the live nodes, so
-        // what only pruned nodes used leaves no gaps.
-        const buffers = keptIndices(liveNodes.map((n) => n.buffer));
-        const scopes = keptIndices(liveNodes.map((n) => n.scope));
+        // Each index a shader binds is renumbered over the passes, so what
+        // none of them uses leaves no gaps.
+        const scopes = keptIndices(
+            resources.flatMap((r) => (r.kind === 'scope' ? [r.index] : [])),
+        );
         const histories = keptIndices([
-            ...liveNodes.map((n) => n.history),
+            ...resources.flatMap((r) => (r.kind === 'history' ? [r.row] : [])),
             ...scopes.flatMap((k) =>
                 this.scopes[k].traces.flatMap(({ x, y }) => [x, y]),
             ),
         ]);
-        const sampledSources = keptIndices(liveNodes.map((n) => n.source));
+        const sampledSources = keptIndices(
+            resources.flatMap((r) => (r.kind === 'source' ? [r.index] : [])),
+        );
         const sampledSet = new Set(sampledSources);
         const playheadOnlySources = keptIndices(
             this.playheads.map((p) => p.source),
@@ -599,24 +799,23 @@ export class VideoGraphBuilder implements VideoCore {
         const sources = [...sampledSources, ...playheadOnlySources];
         const slots = keptIndices(
             [
-                ...liveNodes.flatMap((n) => Object.values(n.inputs)),
-                ...this.previews.map((p) => p.value),
+                ...nodes.flatMap((n) => Object.values(n.inputs)),
+                ...passes.flatMap(({ delays, output }) => [
+                    ...(output === null ? [] : [output]),
+                    ...delays.map(({ input }) => input),
+                ]),
                 ...scopes.flatMap((k) => scopeSettings(this.scopes[k])),
-            ].map((v) => (v.kind === 'uniform' ? v.slot : undefined)),
+                ...plan.tracks.flatMap(({ signals }) => Object.values(signals)),
+                ...(mainSignal === undefined ? [] : [mainSignal]),
+            ].flatMap((v) => (v.kind === 'uniform' ? [v.slot] : [])),
         );
         const taps = keptIndices([
-            ...slots.map((slot) => {
+            ...slots.flatMap((slot) => {
                 const u = this.uniforms[slot];
-                return u.kind === 'tap' ? u.tap : undefined;
+                return u.kind === 'tap' ? [u.tap] : [];
             }),
             ...histories.map((row) => this.histories[row].tap),
         ]);
-        checkTextures(
-            buffers.length,
-            histories.length > 0 ? 1 : 0,
-            sampledSources.length,
-            scopes.length,
-        );
         taps.forEach((tap, k) => {
             const { runInBinding, source } = this.tapSignals[tap];
             runInBinding(() => {
@@ -632,31 +831,49 @@ export class VideoGraphBuilder implements VideoCore {
             });
         });
 
-        const remap = (v: VideoValue): VideoValue =>
+        const moveValue = <V extends VideoValue>(v: V): V =>
             v.kind === 'uniform' ? { ...v, slot: slots.indexOf(v.slot) } : v;
-        const remapSetting = (v: VideoScopeSetting): VideoScopeSetting =>
-            v.kind === 'uniform' ? { ...v, slot: slots.indexOf(v.slot) } : v;
+        const moveResource = (r: VideoResource): VideoResource => {
+            switch (r.kind) {
+                case 'history':
+                    return { ...r, row: histories.indexOf(r.row) };
+                case 'source':
+                    return { ...r, index: sources.indexOf(r.index) };
+                case 'scope':
+                    return { ...r, index: scopes.indexOf(r.index) };
+                case 'delay':
+                case 'group':
+                case 'mix':
+                case 'picture':
+                case 'track':
+                    return r;
+            }
+        };
+        const move = (pass: VideoPass) =>
+            mapPass(pass, moveValue, moveResource);
         return {
-            nodes: liveNodes.map((n) => ({
-                ...n,
-                inputs: Object.fromEntries(
-                    Object.entries(n.inputs).map(([k, v]) => [k, remap(v)]),
+            tracks: plan.tracks.map(({ pass, signals, ...track }) => ({
+                ...track,
+                pass: move(pass),
+                signals: Object.fromEntries(
+                    Object.entries(signals).map(([level, signal]) => [
+                        level,
+                        moveValue(signal),
+                    ]),
                 ),
-                ...(n.buffer !== undefined && {
-                    buffer: buffers.indexOf(n.buffer),
-                }),
-                ...(n.history !== undefined && {
-                    history: histories.indexOf(n.history),
-                }),
-                ...(n.source !== undefined && {
-                    source: sources.indexOf(n.source),
-                }),
-                ...(n.scope !== undefined && {
-                    scope: scopes.indexOf(n.scope),
-                }),
             })),
-            output: this.outputId,
-            hasOutput,
+            drawOrder: plan.drawOrder,
+            main: {
+                pass: plan.main && move(plan.main),
+                ...(mainSignal !== undefined && {
+                    signal: moveValue(mainSignal),
+                }),
+            },
+            delays: plan.delays && move(plan.delays),
+            previews: plan.previews.map(({ cv, pass }) => ({
+                pass: move(pass),
+                ...(cv !== undefined && { cv }),
+            })),
             histories: histories.map((row) => ({
                 ...this.histories[row],
                 tap: taps.indexOf(this.histories[row].tap),
@@ -669,17 +886,13 @@ export class VideoGraphBuilder implements VideoCore {
             })),
             scopes: scopes.map((k) => ({
                 ...this.scopes[k],
-                intensity: remapSetting(this.scopes[k].intensity),
-                lineWidth: remapSetting(this.scopes[k].lineWidth),
-                persistence: remapSetting(this.scopes[k].persistence),
+                intensity: moveValue(this.scopes[k].intensity),
+                lineWidth: moveValue(this.scopes[k].lineWidth),
+                persistence: moveValue(this.scopes[k].persistence),
                 traces: this.scopes[k].traces.map(({ x, y }) => ({
                     x: histories.indexOf(x),
                     y: histories.indexOf(y),
                 })),
-            })),
-            previews: this.previews.map((p) => ({
-                ...p,
-                value: remap(p.value),
             })),
             uniforms: slots.map((slot, k) => {
                 const u = this.uniforms[slot];
@@ -689,79 +902,15 @@ export class VideoGraphBuilder implements VideoCore {
             }),
         };
     }
-
-    /** The nodes the output, the previews and the buffer writes read, in graph order. */
-    private liveNodes(outputId: string): VideoNode[] {
-        const live = new Set<string>(
-            this.nodes
-                .filter((n) => n.id === outputId || n.kind === 'feedbackWrite')
-                .map((n) => n.id),
-        );
-        for (const preview of this.previews) {
-            if (preview.value.kind === 'node') live.add(preview.value.id);
-        }
-        for (let i = this.nodes.length - 1; i >= 0; i--) {
-            const node = this.nodes[i];
-            if (!live.has(node.id)) continue;
-            for (const input of Object.values(node.inputs)) {
-                if (input.kind === 'node') live.add(input.id);
-            }
-        }
-        const liveNodes = this.nodes.filter((n) => live.has(n.id));
-        const written = new Set(
-            liveNodes.flatMap((n) =>
-                n.kind === 'feedbackWrite' ? [n.buffer] : [],
-            ),
-        );
-        if (
-            liveNodes.some(
-                (n) => n.kind === 'feedbackRead' && !written.has(n.buffer),
-            )
-        ) {
-            throw new Error(
-                '$v.buffer: a buffer is read but never written; give it a signal with .write(...)',
-            );
-        }
-        return liveNodes;
-    }
 }
 
 /** The distinct indices in `indices`, ascending. */
-function keptIndices(indices: (number | undefined)[]): number[] {
-    return [
-        ...new Set(indices.filter((i): i is number => i !== undefined)),
-    ].sort((a, b) => a - b);
-}
-
-/** Rejects a graph that samples more textures than WebGPU guarantees a shader. */
-function checkTextures(
-    buffers: number,
-    histories: number,
-    sources: number,
-    scopes: number,
-): void {
-    if (buffers + histories + sources + scopes <= MAX_SAMPLED_TEXTURES) return;
-    const used = (
-        [
-            [buffers, 'feedback buffer'],
-            [histories, 'audio history'],
-            [sources, 'source'],
-            [scopes, 'XY scope'],
-        ] as const
-    )
-        .filter(([count]) => count > 0)
-        .map(([count, what]) => `${count} ${what}${count === 1 ? '' : 's'}`);
-    const listed =
-        used.length === 1
-            ? used[0]
-            : `${used.slice(0, -1).join(', ')} and ${used[used.length - 1]}`;
-    throw new Error(
-        `$v: a patch can use at most ${MAX_SAMPLED_TEXTURES} textures, counting feedback buffers and frame delays, one for all of $v.fromAudio and the XY scopes' signals, one per media source and one per XY scope; this one uses ${listed}`,
-    );
+function keptIndices(indices: number[]): number[] {
+    return [...new Set(indices)].sort((a, b) => a - b);
 }
 
 /** The settings of a scope that may read uniform slots. */
-const scopeSettings = (scope: VideoScope): VideoScopeSetting[] => [
+const scopeSettings = (scope: VideoScope): VideoSetting[] => [
     scope.intensity,
     scope.lineWidth,
     scope.persistence,

@@ -33,6 +33,9 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
    places and prepares again, up to a limit (`src/main/slotRunCommit.ts`).
 8. **Commit.** The prepared patch goes to the audio thread, to play at once or on
    the next bar or beat.
+   An update that lands while one is sent to play at once makes main send that one
+   again, starting from the parameters and the mixer the engine holds for it, so
+   the moves and clicks it took stay (`src/main/patchUpdateRetry.ts`).
 
 `patchRuns.ts` lets one run wait at a time. A newer run, a stop or a change of
 workspace ends the waiting one.
@@ -48,7 +51,11 @@ and waits for the host to set the bar (`src/main/sessionPatchStaging.ts`).
 
 `executor.ts` runs the patch in a `node:vm` context on the main thread, with a
 time limit so that an endless loop cannot freeze the app. Loading a file counts
-toward the limit, which is why files are decoded first.
+toward the limit, which is why files are decoded first. The functions a patch gives
+`$setEndOfChainCb` and `$v.setEndOfChainCb` run after the script, as the graph is
+built, in what is left of that time (`timeLimit.ts`). The pictures are built first,
+so `$v.toCV`, `$v.preview`, a first read of a file's `_playhead` and what sets their
+Main are errors in `$setEndOfChainCb`.
 
 The context has its own **realm**: its own `Array`, `Object` and `Error`.
 
@@ -104,7 +111,7 @@ from the start (`slots/errorPlaces.ts`), so nothing rewrites a finished message.
 ## Tracks, buses and groups
 
 A label hands its value to the builder (`trackLabelRuntime.ts`). `toPatch()` in
-`GraphBuilder.ts` then builds the mixer:
+`GraphBuilder.ts` then builds the audio mixer:
 
 ```
 track signal → pan and gain → mute gate ─┬→ its group's mix, or the output channels
@@ -118,6 +125,15 @@ output channels → $setEndOfChainCb → main gain → ROOT_OUTPUT
   `busFeedback.ts` refuses it.
 - The graph lists each strip's mute and solo (`mixerSpec.ts`), and the engine
   decides from them which gates open.
+- A label on a picture hands it to the video builder instead
+  (`video/videoTracks.ts`). It has a strip in the same graph, but no modules
+  beyond those of the signals its `.track()` options follow. The run lists its
+  strip for the video mixer, in `videoStrips`, and that of Main after them, each
+  with the blend and levels that the engine holds by then
+  (`src/main/executeResult.ts`). Its name reads as the track's
+  picture (`video/VideoTrackTap.ts`). `$v.group()` is a `VideoGroup`, not a
+  picture, so that nothing but a label shows it. Which tracks play into it is
+  settled once every label has run.
 
 ## Controls
 
@@ -147,9 +163,10 @@ Control moves are written into that text too (`src/shared/playingControls.ts`), 
 says what is heard. So are those made while a run compiles, or while a session's
 patch waits for its run, which the engine applies over the patch, unless the run
 switches buffers. The renderer cannot know which moves a session's patch took, so the
-result of its run says what it plays. Whoever records a run, writes a move into one
-or clears them does it through `src/main/playedRuns.ts`, which tells
-[history](../history/ARCHITECTURE.md) when what plays changes.
+result of its run says what it plays. Every result shows the mutes and solos the
+engine holds for its update (`src/main/executeResult.ts`). Whoever records a run,
+writes a move into one or clears them does it through `src/main/playedRuns.ts`, which
+tells [history](../history/ARCHITECTURE.md) when what plays changes.
 
 ## The editor's type library
 

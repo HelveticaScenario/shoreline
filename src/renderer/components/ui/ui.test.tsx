@@ -255,10 +255,57 @@ describe('Select', () => {
         expect(onChange).not.toHaveBeenCalled();
     });
 
+    test('a pick can report the option already selected, and tells the keys held', () => {
+        const picks: unknown[] = [];
+        mount(
+            <Select
+                aria-label="Blend"
+                value="normal"
+                reportsReselect
+                onChange={(value, keys) => picks.push([value, keys])}
+                options={[
+                    { label: 'Normal', value: 'normal' },
+                    { label: 'Add', value: 'add' },
+                ]}
+            />,
+        );
+        /** Picks `name` as a mouse does, which ends in an event of `type`. */
+        const pick = (name: string, type: string, init: MouseEventInit) => {
+            act(() => queryByRole('combobox', 'Blend')!.click());
+            const option = queryByRole('option', name)!;
+            const event = new MouseEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                detail: 1,
+                ...init,
+            });
+            act(() => {
+                option.dispatchEvent(
+                    new MouseEvent('pointerdown', { bubbles: true }),
+                );
+                option.dispatchEvent(event);
+            });
+            return event;
+        };
+        pick('Normal', 'click', {});
+        pick('Add', 'click', { metaKey: true });
+        const ctrl = pick('Add', 'contextmenu', { ctrlKey: true });
+        expect(ctrl.defaultPrevented).toBe(true);
+        expect(queryByRole('option')).toBeNull();
+        expect(picks).toEqual([
+            ['normal', { ctrlKey: false, metaKey: false }],
+            ['add', { ctrlKey: false, metaKey: true }],
+            ['add', { ctrlKey: true, metaKey: false }],
+        ]);
+    });
+
     test('a menu opened with the pointer can give the focus back to the code', async () => {
         const container = mount(
             <>
-                <textarea />
+                <div className="monaco-editor">
+                    <textarea />
+                </div>
+                <button />
                 <Select
                     aria-label="Timebase"
                     returnFocusAfterPress
@@ -285,6 +332,11 @@ describe('Select', () => {
         await pickFrom(new MouseEvent('pointerdown', { bubbles: true }));
         expect(document.activeElement).toBe(code);
 
+        container.querySelector('button')!.focus();
+        await pickFrom(new MouseEvent('pointerdown', { bubbles: true }));
+        expect(document.activeElement).toBe(trigger);
+
+        code.focus();
         trigger.focus();
         await pickFrom(new KeyboardEvent('keydown', { bubbles: true }));
         expect(document.activeElement).toBe(trigger);

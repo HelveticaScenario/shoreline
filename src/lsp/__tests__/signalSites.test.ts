@@ -28,6 +28,18 @@ describe('static resolution', () => {
         ]);
     });
 
+    test.each([
+        ['a sound', '$saw(1)', ["$('c e')‹cv›"]],
+        ['a picture', '$v.osc(4)', []],
+        ["a picture track's name", 'back', []],
+        ['what may be either', 'either', []],
+    ])('a chain on %s calls a module only on a sound', async (_, on, seen) => {
+        const before =
+            'back: $v.osc(4)\ndeclare const either: Collection | VideoSignal\n';
+        const found = await hints(`${before}${on}.fold($('c e'))`);
+        expect(found.map((hint) => hint.slice(-12))).toEqual(seen);
+    });
+
     test('the clock resolves by input', async () => {
         expect(
             await hints(`$perc($clock)\n$adsr($clock)\n$saw($clock)`),

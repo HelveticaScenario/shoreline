@@ -57,6 +57,7 @@ import { historyTargetOf } from './history/historyTarget';
 import { StarNotice } from './history/StarNotice';
 import { starPatch } from './history/starPatch';
 import { useKeyboardMidi } from './keyboardMidi/useKeyboardMidi';
+import { VideoMixerPanel } from './components/VideoMixerPanel';
 import { VuMeterPanel } from './components/VuMeterPanel';
 import { Button } from './components/ui';
 import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
@@ -69,7 +70,11 @@ import { useKeymap } from './keybindings/useKeymap';
 import { useReservedCtrlEnter } from './keybindings/useReservedCtrlEnter';
 import { MixerController } from './mixer/MixerController';
 import { fetchModuleStates } from './app/moduleStates';
-import { setPlayingModuleParam } from './app/playingModuleParam';
+import {
+    setPlayingModuleParam,
+    setPlayingMuteSolo,
+    setPlayingVideoStrip,
+} from './app/playingModuleParam';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
     isInMultiplayerSession,
@@ -97,8 +102,9 @@ const createKeyframesController = () =>
 
 const createMixer = () =>
     new MixerController({
-        setMixerMuteSolo: electronAPI.synthesizer.setMixerMuteSolo,
+        setMixerMuteSolo: setPlayingMuteSolo,
         setModuleParam: setPlayingModuleParam,
+        setVideoStrip: setPlayingVideoStrip,
     });
 
 const toggleLink = (enabled: boolean) => {
@@ -188,7 +194,7 @@ function App() {
         onGuestSessionLeave: () => {
             playbackGenRef.current += 1;
             files.leaveGuestSession();
-            void patch.stopLocal();
+            void patch.leaveGuestSession();
         },
         onRemoteBufferClosed: (bufferId) => {
             files.closeRemoteBuffer(bufferId);
@@ -346,8 +352,13 @@ function App() {
         jumpTo: controlActions.jumpTo,
         mixer,
         showBuffer: files.setActiveBufferId,
-        visibleBufferId: activeSourceId,
+        visibleBufferId: activeBufferId,
     });
+    const mixerPanelProps = {
+        mixer,
+        onHistory: controlActions.runHistory,
+        onJump: jumpToTrack,
+    };
 
     useEngineFrames({
         onFrame: ({ scopes, meters, moduleStates, transport }: EngineFrame) => {
@@ -522,9 +533,8 @@ function App() {
                     )}
                     <BottomPanel
                         state={bottomPanel}
-                        mixer={
-                            <VuMeterPanel mixer={mixer} onJump={jumpToTrack} />
-                        }
+                        mixer={<VuMeterPanel {...mixerPanelProps} />}
+                        videoMixer={<VideoMixerPanel {...mixerPanelProps} />}
                     />
                 </div>
                 <Sidebar

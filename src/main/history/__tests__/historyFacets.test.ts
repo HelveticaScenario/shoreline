@@ -48,6 +48,19 @@ describe('summarizeFacets', () => {
         ]);
     });
 
+    it.each([
+        ['into a group', 'dot', 'dot$shapes', '$shapes'],
+        ['to another group', 'dot$shapes', 'dot$rings', '$rings'],
+    ])('names where a picture that moved %s plays', (_, was, is, suffix) => {
+        expect(
+            summarizeFacets(
+                `${was}: $v.shape(0.1)`,
+                `${is}: $v.shape(0.1)`,
+                resolve,
+            ),
+        ).toEqual([`dot: routing ${suffix}`]);
+    });
+
     it('names a statement that is no track by what it is', () => {
         expect(
             summarizeFacets(

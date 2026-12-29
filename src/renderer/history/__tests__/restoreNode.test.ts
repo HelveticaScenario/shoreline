@@ -146,6 +146,7 @@ describe('restoreNode', () => {
             land: () => {},
             preview: (_uri, _continuation, _edits, write) => write(),
             formatInGesture: (_uri, fn) => fn(),
+            runHistory: () => {},
             stopUndoCapturing: () => steps.push(`stop ${text()}`),
         });
         try {

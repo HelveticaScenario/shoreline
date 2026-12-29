@@ -12,7 +12,7 @@ import {
     topLevelGlobalCall,
 } from '../topLevelStatements';
 import { parseTrackLabel } from '../trackLabels';
-import { trackMixerOf } from '../trackTypes';
+import { trackKindOf } from '../trackKinds';
 import { declaresTypesOnly } from '../validator';
 import { walkAst } from '../walk';
 import { statementEffects } from './effects';
@@ -170,10 +170,10 @@ export function slotIdentity(
 ): SlotIdentity {
     if (isTrackStatement(stmt)) {
         const name = stmt.label.parsed.name;
-        const mixer = trackMixerOf(stmt.body, scopes);
+        const kind = trackKindOf(stmt.body, scopes);
         return identity({
             key: `track:${name}`,
-            kind: mixer === 'bus' || mixer === 'group' ? mixer : 'track',
+            kind: kind === 'bus' || kind === 'group' ? kind : 'track',
             name,
         });
     }

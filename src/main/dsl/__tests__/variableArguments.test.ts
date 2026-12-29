@@ -63,7 +63,12 @@ function withVariables(code: string): string {
         if (callee.type === 'Identifier' && CONTROLS.has(callee.name)) {
             return false;
         }
-        node.arguments.forEach(collect);
+        const isPictureRead = /^\$v\s*\.src$/.test(
+            code.slice(callee.start, callee.end),
+        );
+        // The number of a picture is written in place, so that the editor can
+        // tell which one is read.
+        node.arguments.slice(isPictureRead ? 1 : 0).forEach(collect);
     });
     let declarations = '';
     let body = code;

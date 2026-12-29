@@ -314,7 +314,6 @@ export class HostPlaybackRunner {
         await this.awaitResetSwitch(normalized, trigger, assertCurrent);
 
         const command = deps.playback.finalizeRun(run, trigger, senderId);
-        deps.controlQueue.clearBuffer(normalized);
         deps.slotClaims.settleCommittedRun(asked);
         return command;
     }

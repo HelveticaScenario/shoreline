@@ -5,9 +5,11 @@ import {
     buildScopes,
     extractControls,
     isIdentifier,
+    isTrackStatement,
     lowerShoreline,
     lowerSlotsForRuntime,
     parseShoreline,
+    trackKindOf,
     validateShorelineAst,
     walkAst,
 } from '@shoreline/lang';
@@ -29,6 +31,21 @@ test('a chain of 5000 calls runs as it is written', () => {
     expect(code).toBe(
         `const a = __sl_in("a", () => ((() => { let seq; return $sine((seq = 1))${CHAIN}.gain(seq); })()));\nconst __sl_t0 = __sl_track(0, __sl_in("lead", () => (a.gain($slider('level', 1, 0, 2)))));`,
     );
+});
+
+test.each([
+    ['of a picture', '$v.osc(1)', '.add(1)', 'video'],
+    ['of a picture through its channels', '$v.osc(1)', '.r', 'video'],
+    ['of a sound', '$sine(1)', '.add(1)', null],
+])('a chain of 5000 links %s tells its kind', (_what, start, link, kind) => {
+    const { program } = parse(
+        `const a = ${start}${link.repeat(5000)}\nlead: a.add(0)`,
+    );
+    const track = program.body[1];
+    expect(
+        isTrackStatement(track) &&
+            trackKindOf(track.body, buildScopes(program)),
+    ).toBe(kind);
 });
 
 test('each call of a chain of 3000 is in the run table', () => {

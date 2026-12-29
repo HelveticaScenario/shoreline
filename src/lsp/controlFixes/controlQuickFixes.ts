@@ -49,7 +49,9 @@ async function controlFixesAt(
     const isBuiltIn = (fix: ControlFix) =>
         !usesPatchNames(fix, atCursor[0], scopes);
     const swapped = controls.at(-1);
-    const swaps = swapped ? swapFixes(swapped, text).filter(isBuiltIn) : [];
+    const swaps = swapped
+        ? swapFixes(swapped, text, scopes).filter(isBuiltIn)
+        : [];
 
     const calls = atCursor.filter(({ type }) => type === 'CallExpression');
     const member = atCursor.find((node) => node.type === 'Property');

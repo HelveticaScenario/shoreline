@@ -1,10 +1,11 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
-import type { VuMeterDef } from '../../shared/dsl/vuMeterTypes';
-import type { MixerController } from '../mixer/MixerController';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMixerSnapshot } from '../mixer/mixerStore';
-import { useJumpModifier } from './controlPanel/controlChrome';
+import { GroupedStrips } from './GroupedStrips';
+import { type MixerPanelProps, useMixerPanel } from './useMixerPanel';
 import { VuMeter } from './VuMeter';
 import { SEND_ROW_HEIGHT, SENDS_PER_ROW } from './VuSendDials';
+import './mixerPanel.css';
+import './mixerStrip.css';
 import './VuMeterPanel.css';
 
 /** Strip height at which the pan knob appears. */
@@ -22,44 +23,17 @@ function busLetter(index: number): string {
     return index < 26 ? letter : busLetter(Math.floor(index / 26) - 1) + letter;
 }
 
-export function VuMeterPanel({
-    mixer,
-    onJump,
-}: {
-    mixer: MixerController;
-    /** Ctrl/Cmd-click on a strip's name: move the cursor to its label. */
-    onJump: (key: string) => void;
-}) {
-    const jump = useJumpModifier();
-    const { outputs, ghosts, folded, gates } = useMixerSnapshot(mixer.store);
+export function VuMeterPanel({ mixer, onHistory, onJump }: MixerPanelProps) {
+    const { outputs, ghosts, gates } = useMixerSnapshot(mixer.store);
     const channelOutputs = outputs.filter((o) => !o.main);
     const trackOutputs = channelOutputs.filter((o) => !o.isBus);
     const busOutputs = channelOutputs.filter((o) => o.isBus);
     const mainOutput = outputs.find((o) => o.main) ?? null;
-    // Each group's members sit beside it; a track naming a group that is
-    // not there stands on its own.
-    const byKey = new Map(channelOutputs.map((o) => [o.key, o]));
-    const parentOf = (o: VuMeterDef) =>
-        o.group != null && byKey.get(o.group)?.isGroup ? o.group : null;
-    const membersOf = (key: string | null) =>
-        trackOutputs.filter((o) => parentOf(o) === key);
-    const audible = (o: VuMeterDef): boolean => {
-        const parent = parentOf(o);
-        return (
-            gates.get(o.key) !== false &&
-            (parent === null || audible(byKey.get(parent)!))
-        );
-    };
-    // Numbered in the order shown, hidden members included.
-    const indexOf = new Map<string, number>();
-    const number = (key: string | null) => {
-        for (const o of membersOf(key)) {
-            indexOf.set(o.key, indexOf.size + 1);
-            number(o.key);
-        }
-    };
-    number(null);
     const panelRef = useRef<HTMLDivElement>(null);
+    const { jumpClass, onPointerMove } = useMixerPanel(panelRef, {
+        mixer,
+        onHistory,
+    });
     // A resize re-renders the strips only when it crosses a threshold.
     const [showPan, setShowPan] = useState(false);
     const [showReadout, setShowReadout] = useState(false);
@@ -101,55 +75,31 @@ export function VuMeterPanel({
 
     const meterProps = { mixer, onJump, sendBuses, showPan, showReadout };
 
-    const renderTrack = (output: VuMeterDef): React.ReactNode => {
-        const strip = (
-            <VuMeter
-                key={output.key}
-                output={output}
-                ghost={ghosts.get(output.key)}
-                index={indexOf.get(output.key)!}
-                suppressed={!audible(output)}
-                fold={
-                    output.isGroup
-                        ? {
-                              folded: folded.has(output.key),
-                              onToggle: () =>
-                                  mixer.store.toggleFold(output.key),
-                          }
-                        : undefined
-                }
-                {...meterProps}
-            />
-        );
-        if (!output.isGroup) {
-            return strip;
-        }
-        return (
-            <div
-                key={output.key}
-                className="vu-group"
-                data-vu-group={output.key}
-            >
-                {strip}
-                {!folded.has(output.key) &&
-                    membersOf(output.key).map(renderTrack)}
-            </div>
-        );
-    };
-
     return (
         <div
             ref={panelRef}
-            className={`vu-meter-panel${jump.armed ? ' jump-armed' : ''}`}
-            onPointerMove={jump.onPointerMove}
+            className={`mixer-panel vu-meter-panel ${jumpClass}`}
+            onPointerMove={onPointerMove}
         >
-            <div className="vu-meter-scroll">
+            <div className="mixer-panel-scroll">
                 {channelOutputs.length === 0 ? (
-                    <div className="vu-meter-empty">
+                    <div className="mixer-panel-empty">
                         no tracks — label a line to hear it: lead: $saw('c3')
                     </div>
                 ) : (
-                    membersOf(null).map(renderTrack)
+                    <GroupedStrips
+                        store={mixer.store}
+                        strips={trackOutputs}
+                        renderStrip={(output, place) => (
+                            <VuMeter
+                                key={output.key}
+                                output={output}
+                                ghost={ghosts.get(output.key)}
+                                {...place}
+                                {...meterProps}
+                            />
+                        )}
+                    />
                 )}
             </div>
             {busOutputs.length > 0 && (
@@ -160,7 +110,7 @@ export function VuMeterPanel({
                             output={output}
                             ghost={ghosts.get(output.key)}
                             index={busLetter(i)}
-                            suppressed={!audible(output)}
+                            suppressed={gates.get(output.key) === false}
                             {...meterProps}
                         />
                     ))}

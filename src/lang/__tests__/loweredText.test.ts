@@ -33,6 +33,24 @@ describe('the text a patch is lowered to', () => {
         `);
     });
 
+    test('a picture in a group', () => {
+        expect(bothModes('dot$shapes: $v.shape(0.1)\nshapes$1: $v.group()'))
+            .toMatchInlineSnapshot(`
+          "
+          --- check
+          void shapes; const __sl_t0 = __sl_video(0, $v.shape(0.1));
+          const __sl_t1 = __sl_video(1, $v.group());
+          export {};
+          declare const dot: __SlVideoTrackTap;
+          declare const shapes: __SlVideoTrackTap;
+
+          --- runtime
+          const __sl_t0 = __sl_video(0, __sl_in("dot", () => ($v.shape(0.1))));
+          const __sl_t1 = __sl_video(1, __sl_in("shapes", () => ($v.group())));
+          "
+        `);
+    });
+
     test("a track's label", () => {
         expect(
             bothModes(
@@ -59,6 +77,24 @@ describe('the text a patch is lowered to', () => {
           const __sl_t0 = __sl_track(0, __sl_in("bass", () => ($saw(1))));
           const __sl_t1 = __sl_track(1, __sl_in("lead", () => ($sine(1))));
           const __sl_t2 = __sl_track(2, __sl_in("drums", () => ($saw(2))));
+          "
+        `);
+    });
+
+    test('a picture', () => {
+        expect(bothModes('_back: $v.osc(10).hsv()\nlead: $saw(1)'))
+            .toMatchInlineSnapshot(`
+          "
+          --- check
+          const __sl_t0 = __sl_video(0, $v.osc(10).hsv());
+          const __sl_t1 = __sl_track(1, $saw(1));
+          export {};
+          declare const back: __SlVideoTrackTap;
+          declare const lead: __SlTrackTap;
+
+          --- runtime
+          const __sl_t0 = __sl_video(0, __sl_in("back", () => ($v.osc(10).hsv())));
+          const __sl_t1 = __sl_track(1, __sl_in("lead", () => ($saw(1))));
           "
         `);
     });

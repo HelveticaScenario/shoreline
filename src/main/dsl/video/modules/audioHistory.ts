@@ -7,18 +7,18 @@ import type { VideoModuleDef } from './types';
  */
 export const audioHistory: VideoModuleDef = {
     inputs: { position: 'number', samples: 'number' },
-    history: true,
+    resource: 'history',
     output: 'gray',
     helpers: [
-        `fn history_sample(row: i32, position: f32, count: f32) -> f32 {
+        `fn history_sample(samples: texture_2d<f32>, row: i32, position: f32, count: f32) -> f32 {
     let x = clamp(position, 0.0, 1.0) * max(count - 1.0, 0.0);
     let i = i32(floor(x));
     let last = max(i32(count) - 1, 0);
-    let a = textureLoad(history_tex, vec2i(min(i, last), row), 0).r;
-    let b = textureLoad(history_tex, vec2i(min(i + 1, last), row), 0).r;
+    let a = textureLoad(samples, vec2i(min(i, last), row), 0).r;
+    let b = textureLoad(samples, vec2i(min(i + 1, last), row), 0).r;
     return mix(a, b, fract(x));
 }`,
     ],
-    emit: ({ position, samples }, _params, { history }) =>
-        `history_sample(${history}, ${position}, ${samples})`,
+    emit: ({ position, samples }, _params, { texture, row }) =>
+        `history_sample(${texture}, ${row}, ${position}, ${samples})`,
 };

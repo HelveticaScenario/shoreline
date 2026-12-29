@@ -1,6 +1,6 @@
 import { applyEdits } from '@shoreline/lang';
 import type { Made } from './backlog';
-import { growth, has, type State, textOf } from './changes';
+import { growth, has, NOBODY, type State, textOf } from './changes';
 import { toldIn } from './goingOn';
 import type { Tracked } from './items';
 
@@ -75,18 +75,25 @@ const movesOthers = (before: State, after: State, author: string): boolean =>
             !has(before.taken, change),
     );
 
+/** Whether a control's value plays and is not written in the text yet. */
+const isWaiting = ({ changes }: State): boolean =>
+    changes.some(({ owner }) => owner === NOBODY);
+
 /**
- * `past` with `now`, to which `author` made the edit that left `next`. Others'
- * edits can have been told anew for it.
+ * `past` with `now`, to which `made` was made and left `next`. Others' edits can
+ * have been told anew for it. Once a control writes the value that it plays, the
+ * text without it is no text to go back to: nobody held that it differed.
  */
 export function pastWith(
     past: readonly Past[],
     { state, steps }: Reached,
     next: Replayed,
-    author: string,
+    { author, kind }: Made,
     isTold: boolean,
 ): readonly Past[] {
     const isMoved = isTold || movesOthers(state, next.state, author);
-    const all = [...past, { author, isMoved, state, steps }].slice(-STEPS);
+    const all = [...past, { author, isMoved, state, steps }]
+        .filter((each) => kind !== 'control' || !isWaiting(each.state))
+        .slice(-STEPS);
     return isMoved ? all.map((each) => ({ ...each, isMoved })) : all;
 }

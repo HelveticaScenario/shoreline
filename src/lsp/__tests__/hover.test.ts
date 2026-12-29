@@ -100,6 +100,8 @@ describe('hover on a track', () => {
         ['drums: $group()\nkick$dr|ums: $saw(1)', 'const drums: GroupTap'],
         ['ve|rb: $bus()', 'const verb: BusTap'],
         ['dru|ms: $group()', 'const drums: GroupTap'],
+        ['ba|ck: $v.osc(10)', 'const back: VideoTrackTap'],
+        ['back: $v.osc(10)\nglow: ba|ck.hue(1)', 'const back: VideoTrackTap'],
         // Tracks that read each other.
         [
             'a|a: $bus((mix) => mix.amp(bb))\nbb: $bus((mix) => mix.amp(aa))',

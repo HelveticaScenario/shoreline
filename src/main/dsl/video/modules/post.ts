@@ -8,6 +8,7 @@ import type { VideoModuleDef } from './types';
 export const scanlines: VideoModuleDef = {
     inputs: { input: 'rgba', count: 'number', strength: 'number' },
     output: 'rgba',
+    fades: true,
     helpers: [
         `fn video_scanlines(c: vec4f, uv: vec2f, count: f32, strength: f32) -> vec4f {
     let dim = 1.0 - clamp(strength, 0.0, 1.0) * (0.5 + 0.5 * cos(6.28318530718 * uv.y * count));
@@ -25,6 +26,7 @@ export const scanlines: VideoModuleDef = {
 export const vignette: VideoModuleDef = {
     inputs: { input: 'rgba', strength: 'number', radius: 'number' },
     output: 'rgba',
+    fades: true,
     helpers: [
         `fn vignette_falloff(uv: vec2f, radius: f32) -> f32 {
     let aspect = vec2f(u.resolution.x / u.resolution.y, 1.0);

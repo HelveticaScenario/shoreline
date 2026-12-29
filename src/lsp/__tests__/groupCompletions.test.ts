@@ -113,6 +113,14 @@ kick$|`;
         expect(await groupsAt(TRACKS + patch)).toEqual([]);
     });
 
+    test.each([
+        'pic$|: $v.osc(1)',
+        'pic$d|: $v.osc(1)',
+        'back: $v.osc(1)\npic$|: back',
+    ])('a picture has none: %s', async (patch) => {
+        expect(await groupsAt(TRACKS + patch)).toEqual([]);
+    });
+
     test('a label has nothing but groups', async () => {
         const { labels } = await complete(`${TRACKS}kick$d|: $saw(1)`);
         expect(labels).toEqual(['drums', 'sc']);

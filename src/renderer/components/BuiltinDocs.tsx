@@ -59,7 +59,7 @@ export const BuiltinDocs: React.FC = () => {
             </p>
             <CodeExample
                 code={quote(
-                    `$scopeXY($svg('${BUILTIN_DRAWINGS[0].path}', $ramp('20hz')))`,
+                    `beam: $v.scopeXY($svg('${BUILTIN_DRAWINGS[0].path}', $ramp('20hz')))`,
                 )}
             />
             {BUILTIN_DRAWINGS.map((drawing) => (

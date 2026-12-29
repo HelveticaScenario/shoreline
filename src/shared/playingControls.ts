@@ -127,7 +127,7 @@ function playingAnchorOf(
 
 export interface PlayingControlOptions extends Pick<
     ControlCommitOptions,
-    'fromTrackOverride' | 'style'
+    'style'
 > {
     liveAnchor?: LiveControlAnchor;
 }

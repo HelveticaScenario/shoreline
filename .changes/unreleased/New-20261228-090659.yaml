@@ -1,0 +1,3 @@
+kind: New
+body: 'Work on the whole picture at once: `$v.setEndOfChainCb((mix) => mix.pixelate(40, 40))` processes everything on screen, and `$v.setMainOpacity(0.5)` fades it to black, by a number, a slider or an audio signal.'
+time: 2026-12-28T09:06:59.668344-05:00

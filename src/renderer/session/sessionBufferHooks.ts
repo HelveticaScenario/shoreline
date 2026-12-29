@@ -1,4 +1,4 @@
-/** Always-on buffer CRDT hooks: state export for Host seeding, and `EditGesture` previews and undo grouping. */
+/** Always-on buffer CRDT hooks: state export for Host seeding, `EditGesture` previews and undo grouping, and undo in a buffer the editor does not show. */
 
 import type { SourceEdit } from '@shoreline/lang';
 
@@ -36,6 +36,7 @@ interface BufferGestureHook {
     ): void;
     land(uri: BufferUri): void;
     formatInGesture(uri: BufferUri, fn: () => void): void;
+    runHistory(bufferId: string, command: 'undo' | 'redo'): void;
     stopUndoCapturing(uri: BufferUri): void;
 }
 
@@ -74,6 +75,17 @@ export function formatInBufferGesture(uri: BufferUri, fn: () => void): void {
     } else {
         fn();
     }
+}
+
+/**
+ * Undo or redo the local user's last edit in the buffer, shown or not. Does
+ * nothing for a closed buffer.
+ */
+export function runBufferHistory(
+    bufferId: string,
+    command: 'undo' | 'redo',
+): void {
+    bufferGestureHook?.runHistory(bufferId, command);
 }
 
 export function stopBufferUndoCapturing(uri: BufferUri): void {

@@ -10,6 +10,7 @@ import {
 } from './changes';
 import {
     boundIn,
+    declaringIn,
     type Fault,
     faultsIn,
     idAt,
@@ -264,11 +265,9 @@ function helpIn(
                 bound.name === name &&
                 idAt(patch, bound.span) === idAt(patch, at);
             const declaring =
-                patch.tree.slots.find(({ declaredNames }) =>
-                    declaredNames.includes(name),
-                ) ?? boundIn(patch).find(isKnown);
+                declaringIn(patch, name) ?? boundIn(patch).find(isKnown)?.span;
             if (declaring) {
-                return statementAt(declaring.span);
+                return statementAt(declaring);
             }
         }
         if (left.some((each) => each.name === name && touches(each.span, at))) {

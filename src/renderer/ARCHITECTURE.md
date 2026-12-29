@@ -1,7 +1,7 @@
 # Interface architecture
 
 The renderer is everything on screen: the code editor, the scopes and panels
-inside it, the mixer, the docs and the settings. It holds the text you are
+inside it, the mixers, the docs and the settings. It holds the text you are
 editing and shows what the engine plays. It asks the main process to run patches,
 read files and reach the engine.
 
@@ -16,7 +16,7 @@ with its client in `components/monaco/languageServer/`.
 
 `renderer.tsx` starts Monaco, the code editor, then mounts `App.tsx`. `App` calls
 a hook for each job (`app/hooks/`) and passes the results to the components. The
-mixer, the EQ and keyframe panels and the scope canvases are plain classes it
+mixers, the EQ and keyframe panels and the scope canvases are plain classes it
 creates once.
 
 State lives in six places:
@@ -123,8 +123,8 @@ setting turns the playing code off, struck through or not, and leaves the outlin
 5. Show it when the patch plays. If the patch waits for a bar, its interface waits
    until the engine reports the swap, and is dropped if the run is cancelled.
 6. Ask the engine for the controls' values, and show those the user has not moved
-   since (`app/engineSync.ts`). They include moves made while the run compiled,
-   which its text lacks.
+   since (`app/engineSync.ts`), a video track's blend and levels among them. They
+   include moves made while the run compiled, which its text lacks.
 
 The engine plays on when the window reloads, and `app/hooks/usePatchPickup.ts`
 picks up the patch that plays, or is about to.
@@ -132,7 +132,7 @@ picks up the patch that plays, or is about to.
 ## Every frame
 
 While the clock runs, `app/hooks/useEngineFrames.ts` asks main for scope samples
-and the transport, and for meters when the mixer is open. It asks again only once
+and the transport, and for meters when the audio mixer is open. It asks again only once
 the last reply has arrived, so slow replies never pile up. Each frame goes to:
 
 - the scope, piano roll and meter canvases and the scopes' readouts, drawn
@@ -148,13 +148,14 @@ moving values, poll the engine's module states on timers of their own.
 
 ## A control move, there and back
 
-The mixer (`mixer/MixerController.ts`), the control panel
+The mixers (`mixer/MixerController.ts`), the control panel
 (`app/hooks/useControls.ts`) and the EQ and keyframe panels
 (`inlinePanel/InlinePanelHost.ts`) work alike. A drag does three things:
 
 1. **Engine.** Send the value to the module that plays it, with the buffer its patch
    was run from (`app/playingModuleParam.ts`). Main drops it once another buffer's
-   patch plays.
+   patch plays. A video track has no module to send to: its key and the engine's
+   video mix take the value (`mixer/mixerVideo.ts`).
 2. **Code.** Replace the value in the model, found through its anchor or its name.
    `app/editGesture.ts` makes the whole drag one undo step.
 3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
@@ -164,16 +165,49 @@ The mixer (`mixer/MixerController.ts`), the control panel
    keyframe call is found there by the text from before the drag, which is how those
    records still have it.
 
+The mixers' faders and knobs share their gestures (`mixer/useControlGesture.ts`): a
+drag and a key held down each end in one commit. In a session, moving a control
+locks it for the others, and a peer that takes the lock cancels the gesture. The
+keymap and keyboard MIDI mode hear a key first, and one they take never reaches a
+control.
+
+The audio mixer and the video mixer share one controller and one store
+(`mixer/mixerStore.ts`), so a mute, a solo or a fader works alike on a track of
+either, also from a peer or while a run is on its way. The engine says which tracks are then
+heard and which show; the renderer never works that out from the solos. Each has a
+panel under the editor (`components/VuMeterPanel.tsx`,
+`components/VideoMixerPanel.tsx`), mounted only while it is open. They share the
+panel's surface and undo keys (`components/useMixerPanel.ts`), and the strip's look
+and buttons. `components/GroupedStrips.tsx` stands a group's tracks beside it in
+both, folds them away, and dims a strip while a group around it is closed, since
+the engine answers for each track apart from its groups. A control that a signal
+or a slider sets is locked, and follows what plays without rendering React: the
+meter loop paints the audio mixer's (`mixer/mixerMeters.ts`), and the frames of
+the picture move the fader and the knobs of a video strip (`mixer/useVideoLevel.ts`).
+
+A video strip also has the live picture of its track (`components/StripPicture.tsx`),
+which the video renderer draws only while it is on screen. In a lower panel a video
+strip hides its knobs, then the picture, then the blend, each by a container query
+in `components/VideoMixerPanel.css` on the height that its parts need.
+
 Going back, the control panel reads its sliders and buttons from the visible text
 and pairs them with the running patch's modules (`app/controlBinding.ts`), so
-typing a number moves the slider. The mixer and the inline panels show the patch
+typing a number moves the slider. The mixers and the inline panels show the patch
 that is playing, and take new values when a run lands.
 
-The mixer writes to the buffer its tracks came from, whichever one the editor
-shows. Once that buffer is closed, a move changes the sound alone.
+The mixers write to the buffer their tracks came from, whichever one the editor
+shows, and undo from one of their controls acts on that buffer too
+(`mixer/tracksBuffer.ts`). That buffer is known by its path alone, which follows a
+rename, a move or a save, open or closed, also after a stop, since the mixers still
+show the tracks. While it is closed, a move changes the sound alone, though a session
+still takes the move for a file that this window closed. A file opened again takes
+the moves of Main while the editor shows it, and all moves from the next update. An untitled buffer
+that closes is gone, since the next one can take its name.
 
-Ctrl/Cmd in the mixer or an EQ panel changes the code alone, and leaves a
-**ghost**: the code's value, drawn beside the one you hear.
+Ctrl/Cmd in a mixer or an EQ panel changes the code alone, and leaves a
+**ghost**: the code's value, drawn beside the one you hear or see. The blend menu
+(`components/BlendMenu.tsx`) has a dot for it. The video mixer shows one only where
+the code can take the value.
 
 ## Docs, settings and commands
 

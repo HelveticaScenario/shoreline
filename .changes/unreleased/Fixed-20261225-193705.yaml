@@ -1,3 +1,3 @@
 kind: Fixed
-body: Renaming a file keeps its undo history, and renaming the patch that is playing keeps its scopes and mixer working.
+body: Renaming a file keeps its undo history, and renaming the patch that is playing keeps its scopes and mixer working. In a session, the mixer also keeps writing to a patch that you rename, move or save after stopping it.
 time: 2026-12-25T19:37:05.031268-06:00

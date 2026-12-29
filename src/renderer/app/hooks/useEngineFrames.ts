@@ -57,7 +57,7 @@ export function useEngineFrames({
     onFrame,
 }: {
     running: boolean;
-    /** Whether to poll the mixer's meters; a hidden mixer costs no IPC. */
+    /** Whether to poll the audio mixer's meters; a hidden one costs no IPC. */
     pollMeters: boolean;
     /** Whether to poll module states, which signal piano rolls and traced pattern rolls draw from. */
     pollModuleStates: () => boolean;

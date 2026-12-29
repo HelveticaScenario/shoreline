@@ -9,6 +9,8 @@ import { NAME_PART } from './nodeQueries';
 export const SL_TRACK_FN = '__sl_track';
 /** Takes the value of a bus or group track, for the checker. */
 export const SL_MIXER_FN = '__sl_mixer';
+/** Takes the value of a track that is a picture. */
+export const SL_VIDEO_FN = '__sl_video';
 /** Names the type of an inline binding's value, keeping literal types. */
 export const SL_BIND_FN = '__sl_bind';
 /** Evaluates a top-level binding or global call under its name for module IDs and patterns. */
@@ -23,9 +25,14 @@ export const SL_TAP_TYPES = {
     bus: '__SlBusTap',
     group: '__SlGroupTap',
     track: '__SlTrackTap',
+    video: '__SlVideoTrackTap',
 } as const;
-/** What a plain track's value is wanted as, where it is a bus or a group. */
+/** What a plain track's value is wanted as, where it is one of another kind. */
 export const SL_UNMIXED_TYPE = '__SlUnmixed';
+/** What a picture in the list of a plain track is wanted as. */
+export const SL_LISTED_TYPE = '__SlListed';
+/** What the value of a track that is a picture is wanted as. */
+export const SL_PICTURE_TYPE = '__SlPicture';
 
 const GENERATED_VALUE_NAME = /^__sl_/;
 const GENERATED_NAME = /^__(?:sl_|Sl)/;
@@ -36,13 +43,17 @@ export const GENERATED_WORDS: ReadonlyMap<string, string> = new Map([
     [SL_TAP_TYPES.bus, 'BusTap'],
     [SL_TAP_TYPES.group, 'GroupTap'],
     [SL_TAP_TYPES.track, 'TrackTap'],
+    [SL_TAP_TYPES.video, 'VideoTrackTap'],
     [SL_UNMIXED_TYPE, 'Collection'],
+    [SL_LISTED_TYPE, 'Collection'],
+    [SL_PICTURE_TYPE, 'VideoSignal'],
     [SL_BIND_FN, ':='],
     [SL_IN_FN, 'binding'],
     [SL_ENTER_FN, 'binding'],
     [SL_LEAVE_FN, 'binding'],
     [SL_MIXER_FN, 'track'],
     [SL_TRACK_FN, 'track'],
+    [SL_VIDEO_FN, 'track'],
 ]);
 
 /** Each name in a text that only lowered code has. */
@@ -79,20 +90,37 @@ export function isGeneratedName(name: string): boolean {
 export const SHORELINE_PRELUDE_DTS = `export {};
 declare global {
     /**
-     * A value that can be a bus or a group is a track's only where the patch
-     * reads it as always one, and ${SL_MIXER_FN} takes it.
+     * A value that can be a bus, a group or a picture is a track's only where
+     * the patch reads it as always one, and ${SL_MIXER_FN} or ${SL_VIDEO_FN}
+     * takes it. A list is of sounds.
      * @internal
      */
     function ${SL_TRACK_FN}<T>(
         index: number,
         value: 0 extends 1 & T
             ? T
-            : [Extract<T, Bus | Group | Track<Bus> | Track<Group>>] extends [never]
-              ? T
+            : [
+                    Extract<
+                        T,
+                        | Bus
+                        | Group
+                        | Track<Bus>
+                        | Track<Group>
+                        | ${SL_PICTURE_TYPE}
+                    >,
+                ] extends [never]
+              ? [Extract<__SlItem<T>, ${SL_PICTURE_TYPE}>] extends [never]
+                  ? T
+                  : __SlSounds<T>
               : ${SL_UNMIXED_TYPE},
     ): T;
     /** @internal */
     function ${SL_MIXER_FN}<T>(index: number, value: T): T;
+    /** @internal */
+    function ${SL_VIDEO_FN}<T extends ${SL_PICTURE_TYPE}>(
+        index: number,
+        value: T,
+    ): T;
     /** @internal */
     function ${SL_BIND_FN}<
         T extends
@@ -103,11 +131,35 @@ declare global {
     /** @internal */
     interface ${SL_UNMIXED_TYPE} extends Collection {}
     /** @internal */
+    interface ${SL_LISTED_TYPE} extends Collection {}
+    /**
+     * What the lists in a value hold, or the value itself where it is no list.
+     * @internal
+     */
+    type __SlItem<T> = 0 extends 1 & T
+        ? never
+        : T extends readonly (infer E)[]
+          ? __SlItem<E>
+          : T;
+    /**
+     * A list with each picture in it wanted as a sound.
+     * @internal
+     */
+    type __SlSounds<T> = T extends ${SL_PICTURE_TYPE}
+        ? ${SL_LISTED_TYPE}
+        : T extends readonly unknown[]
+          ? { [K in keyof T]: __SlSounds<T[K]> }
+          : T;
+    /** @internal */
+    type ${SL_PICTURE_TYPE} = VideoGroup | VideoSignal | VideoTrack;
+    /** @internal */
     type ${SL_TAP_TYPES.bus} = BusTap;
     /** @internal */
     type ${SL_TAP_TYPES.group} = GroupTap;
     /** @internal */
     type ${SL_TAP_TYPES.track} = TrackTap;
+    /** @internal */
+    type ${SL_TAP_TYPES.video} = VideoTrackTap;
 }
 `;
 

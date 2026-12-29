@@ -1,7 +1,6 @@
 /**
  * The DSL's global functions: their TypeScript declarations and docs, which
  * the generated Monaco typings and the Docs panel's Globals page both read.
- * `$scopeXY` is documented with the video namespace (`videoDocs.ts`).
  */
 import type { FunctionDoc, ReferenceEntry } from './referenceDocs';
 import { functionToReferenceEntry } from './referenceDocs';
@@ -554,7 +553,7 @@ export const GLOBALS: FunctionDoc[] = [
         docs: {
             categories: ['mixer'],
             description:
-                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays.',
+                'A group: the sum, as one stereo lane, of every track whose label ends in `$` and this group’s track name. Those tracks play into it after their own pan, gain, mute and solo, and reach the output only through it. Label it to hear it: a track whose value is a group, written `$group(…)` or given by a const or function that always gives one, is the group, and the function given to `$group` processes the sum it plays. Pictures group with `$v.group`.',
             examples: [
                 {
                     code: 'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp()).track({ gain: 4 })',
@@ -567,7 +566,7 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             sections: [
                 {
-                    body: 'A group’s track plays to the main output, to the channels of its own `$N` or `$Nm` suffix, or into another group, so groups nest. A group has one track, a group track can send to buses, and a bus track cannot play into a group. The mixer shows a group with its tracks beside it, and can fold them away.',
+                    body: 'A group’s track plays to the main output, to the channels of its own `$N` or `$Nm` suffix, or into another group, so groups nest. A group has one track, a group track can send to buses, and a bus track cannot play into a group. The Audio Mixer shows a group with its tracks beside it, and can fold them away.',
                     examples: [],
                     title: 'Routing',
                 },
@@ -600,7 +599,7 @@ export const GLOBALS: FunctionDoc[] = [
             ],
             sections: [
                 {
-                    body: 'A bus has one track, and a bus track cannot send to another bus or be soloed: it keeps playing while other tracks are soloed, so a soloed track is heard with its sends. The mixer shows bus tracks on the right, just left of the main strip.',
+                    body: 'A bus has one track, and a bus track cannot send to another bus or be soloed: it keeps playing while other tracks are soloed, so a soloed track is heard with its sends. The Audio Mixer shows bus tracks on the right, just left of the main strip.',
                     examples: [],
                     title: 'Routing',
                 },
@@ -618,7 +617,7 @@ export const GLOBALS: FunctionDoc[] = [
         docs: {
             categories: ['mixer'],
             description:
-                'Follows the track named `name` as it plays, through live mixer changes. A track label already binds its name to the same tap, so `$trackTap` is for a name held in a string; spaces and underscores match alike, and a name no track has is an error.',
+                'Follows the track named `name` as it plays, through live Audio Mixer changes. A track label already binds its name to the same tap, so `$trackTap` is for a name held in a string; spaces and underscores match alike, and a name no track has is an error.',
             examples: [
                 {
                     code: "bass: $saw('c2')\nconst tap = $trackTap('bass')\nlead: $sine('c5')\n  .gain(tap.level)\n  .track({ pan: tap.panning })\nbell: $sine('g5').gain(tap.active)",

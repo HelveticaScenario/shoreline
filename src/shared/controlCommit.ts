@@ -12,6 +12,8 @@ import {
     applyEdit,
     buildScopes,
     computeSetMainGainEdit,
+    computeSetMainOpacityEdit,
+    computeTrackBlendEdit,
     computeTrackOptionEdit,
     computeTrackSendEdit,
     computeTrackStateEdit,
@@ -21,13 +23,14 @@ import {
     isTrackStatement,
     parseShoreline,
     splitTrackPrefix,
-    trackMixerOf,
+    trackKindOf,
     type CodeStyle,
     type SourceEdit,
     type TrackStatement,
 } from '@shoreline/lang';
 import { sliderLiteral } from './dsl/sliderLiteral';
 import type { SemanticControlIntent } from './sessionTypes';
+import { VIDEO_BLENDS, VIDEO_MAIN_KEY } from './video/videoMix';
 import { commitEq, commitKeyframes, commitScope } from './controlCommitInline';
 import {
     DEFAULT_STYLE,
@@ -37,7 +40,7 @@ import {
     type ComputedControlCommit,
 } from './controlCommitValidation';
 
-/** Collect every bus track/variable using `@shoreline/lang`'s `trackMixerOf`. */
+/** Collect every bus track/variable using `@shoreline/lang`'s `trackKindOf`. */
 function collectBusNames(source: string, knownBus?: string): Set<string> {
     const parsed = parseShoreline(source);
     const scopes = buildScopes(parsed.program);
@@ -48,7 +51,7 @@ function collectBusNames(source: string, knownBus?: string): Set<string> {
     for (const stmt of parsed.program.body) {
         if (
             isTrackStatement(stmt) &&
-            trackMixerOf(stmt.body, scopes) === 'bus'
+            trackKindOf(stmt.body, scopes) === 'bus'
         ) {
             buses.add(stmt.name.value);
         }
@@ -137,25 +140,37 @@ function commitGroupCollapse(
     return finalizeEdits(source, applyEdit(source, edit), [edit]);
 }
 
+/** Sets one of the Main faders: that of the sound, or that of the picture. */
+function commitMain(
+    source: string,
+    { action, trackKey }: Extract<SemanticControlIntent, { kind: 'mixer' }>,
+): ComputedControlCommit {
+    const isPicture = action.type === 'video' && action.level === 'opacity';
+    if (
+        (!isPicture && action.type !== 'gain') ||
+        isPicture !== (trackKey === VIDEO_MAIN_KEY)
+    ) {
+        return failCommit('invalid');
+    }
+    const { value } = action;
+    if (value === null || !Number.isFinite(value)) {
+        return failCommit('invalid');
+    }
+    const edit = isPicture
+        ? computeSetMainOpacityEdit(source, value)
+        : computeSetMainGainEdit(source, value);
+    return edit
+        ? finalizeEdits(source, applyEdit(source, edit), [edit])
+        : failCommit('no-change');
+}
+
 function commitMixer(
     source: string,
     intent: Extract<SemanticControlIntent, { kind: 'mixer' }>,
     style: CodeStyle,
-    fromTrackOverride?: boolean,
 ): ComputedControlCommit {
     if (intent.main) {
-        if (intent.action.type !== 'gain') {
-            return failCommit('invalid');
-        }
-        const val = intent.action.value;
-        if (val === null || !Number.isFinite(val)) {
-            return failCommit('invalid');
-        }
-        const edit = computeSetMainGainEdit(source, val);
-        if (!edit) {
-            return failCommit('no-change');
-        }
-        return finalizeEdits(source, applyEdit(source, edit), [edit]);
+        return commitMain(source, intent);
     }
 
     const track = findTrackByName(source, intent.trackKey);
@@ -188,12 +203,13 @@ function commitMixer(
         return finalizeEdits(source, applyEdit(source, edit), [edit]);
     }
 
-    const fromTrack =
-        fromTrackOverride !== undefined
-            ? fromTrackOverride
-            : Boolean(intent.action.fromTrack);
+    const fromTrack = intent.action.fromTrack === true;
 
-    if (intent.action.type === 'gain' || intent.action.type === 'pan') {
+    if (
+        intent.action.type === 'gain' ||
+        intent.action.type === 'pan' ||
+        intent.action.type === 'video'
+    ) {
         const val = intent.action.value;
         if (val !== null && !Number.isFinite(val)) {
             return failCommit('invalid');
@@ -202,7 +218,9 @@ function commitMixer(
             source,
             anchor,
             intent.trackKey,
-            intent.action.type,
+            intent.action.type === 'video'
+                ? intent.action.level
+                : intent.action.type,
             val,
             fromTrack,
             style,
@@ -210,9 +228,26 @@ function commitMixer(
         if (!edit) {
             return failCommit('no-change');
         }
-        return finalizeEdits(source, applyEdit(source, edit), [edit], {
-            dropsTrack: edit.dropsTrack,
-        });
+        return finalizeEdits(source, applyEdit(source, edit), [edit]);
+    }
+
+    if (intent.action.type === 'blend') {
+        const blend = intent.action.value;
+        if (blend !== null && !VIDEO_BLENDS.includes(blend)) {
+            return failCommit('invalid');
+        }
+        const edit = computeTrackBlendEdit(
+            source,
+            anchor,
+            intent.trackKey,
+            blend,
+            fromTrack,
+            style,
+        );
+        if (!edit) {
+            return failCommit('no-change');
+        }
+        return finalizeEdits(source, applyEdit(source, edit), [edit]);
     }
 
     if (intent.action.type !== 'send' && intent.action.type !== 'removeSend') {
@@ -246,17 +281,13 @@ function commitMixer(
     if (!edit) {
         return failCommit('no-change');
     }
-    return finalizeEdits(source, applyEdit(source, edit), [edit], {
-        dropsTrack: edit.dropsTrack,
-    });
+    return finalizeEdits(source, applyEdit(source, edit), [edit]);
 }
 
 export interface ControlCommitOptions {
     style?: CodeStyle;
     /** Resolved character anchor from Yjs RelativePosition (overrides `anchorOffset`). */
     resolvedAnchor?: number;
-    /** Override `fromTrack` when Host has already dropped `.track(...)` on this track. */
-    fromTrackOverride?: boolean;
 }
 
 /**
@@ -280,7 +311,7 @@ export function computeSemanticControlCommit(
         case 'groupCollapse':
             return commitGroupCollapse(source, intent, style);
         case 'mixer':
-            return commitMixer(source, intent, style, opts.fromTrackOverride);
+            return commitMixer(source, intent, style);
         case 'eq':
             return commitEq(
                 source,

@@ -1,5 +1,5 @@
 //! The trace tool's engine: traces a picture into one line drawing with
-//! vtracer and writes it as an SVG that `$svg` draws on `$scopeXY`.
+//! vtracer and writes it as an SVG that `$svg` draws on `$v.scopeXY`.
 //!
 //! Tracing runs on the libuv pool, never on the JS thread. A session keeps
 //! vtracer's segmentation between renders, so moving a curve control does not

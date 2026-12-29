@@ -5,7 +5,7 @@ import type {
     KeyframesSourceOp,
     ScopeConfigPatch,
 } from '@shoreline/lang';
-import type { QueuedTrigger } from '@modular/core';
+import type { QueuedTrigger, VideoBlend } from '@modular/core';
 import type { AssetKind } from './assetFiles';
 import type { FileTreeEntry } from './ipcTypes';
 import type { SessionAssetSyncState } from './sessionAssetSyncTypes';
@@ -13,6 +13,7 @@ import type {
     SessionControlLocks,
     SessionSlotClaims,
 } from './sessionClaimTypes';
+import type { VideoLevel } from './video/videoMix';
 
 export type {
     SessionAssetSyncState,
@@ -156,7 +157,17 @@ export type MixerControlAction =
     | { type: 'gain'; value: number | null; fromTrack?: boolean }
     | { type: 'pan'; value: number | null; fromTrack?: boolean }
     | { type: 'send'; target: string; value: number; fromTrack?: boolean }
-    | { type: 'removeSend'; target: string; fromTrack?: boolean };
+    | { type: 'removeSend'; target: string; fromTrack?: boolean }
+    /** `null` is the level left out of the code. On Main, `opacity` alone, and
+     *  always a number. */
+    | {
+          type: 'video';
+          level: VideoLevel;
+          value: number | null;
+          fromTrack?: boolean;
+      }
+    /** `null` is the blend left out of the code: `'normal'`. */
+    | { type: 'blend'; value: VideoBlend | null; fromTrack?: boolean };
 
 export interface SerializedFieldValue {
     /** Raw literal text (e.g. `'1200'`, `'0.7'`) or unquoted string content when `quoted` is true. */
@@ -271,8 +282,6 @@ export interface ControlCommitResult {
         | 'no-change'
         | 'invalid'
         | 'locked';
-    /** True when a mixer commit removed the track's `.track(...)` call. */
-    dropsTrack?: boolean;
 }
 
 /**

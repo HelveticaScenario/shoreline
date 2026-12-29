@@ -1,8 +1,14 @@
-import type { PatchGraph, QueuedTrigger } from '@modular/core';
+import type {
+    PatchGraph,
+    PatchMixerSpec,
+    QueuedTrigger,
+    VideoMixState,
+} from '@modular/core';
 import { vi } from 'vitest';
 import { transpile } from '../../lsp/__tests__/tscCompiler';
 import type { DslExecuteRequest } from '../../shared/ipcTypes';
 import { AppliedPatchState } from '../appliedPatchState';
+import { withMixerState } from '../executeResult';
 import { createSlotRuns } from '../slotRuns';
 import type { SlotRunHost } from '../slotRunHost';
 import { SubmittedRuns } from '../submittedRuns';
@@ -69,10 +75,12 @@ class FakeEngine {
         this.queued = null;
     }
     beginPatchUpdate = () => 0;
-    getModuleParams = () => ({});
+    getModuleParams = (_ids: string[]): Record<string, unknown> => ({});
     getWavCacheSnapshot = () => [];
     setWavWorkspace = () => {};
-    mixerGates = () => null;
+    mixerGates = (_updateId: number): Record<string, boolean> | null => null;
+    mixerSpec = (_updateId: number): PatchMixerSpec | null => null;
+    videoMix = (_updateId: number): VideoMixState | null => null;
 }
 
 /** Slot runs of the workspace `/ws` against a fake engine. */
@@ -152,7 +160,7 @@ export function slotRunsHarness() {
         };
         const staged = runs.tryCommitStagedSessionPatch(request);
         if (staged) {
-            return staged;
+            return withMixerState(engine, staged);
         }
         const started = runs.startSlotRun(request);
         const preparing = runs.prepareSlotRun(
@@ -160,7 +168,10 @@ export function slotRunsHarness() {
             new AbortController().signal,
         );
         meanwhile();
-        return runs.commitPreparedRun(started, await preparing);
+        return withMixerState(
+            engine,
+            runs.commitPreparedRun(started, await preparing),
+        );
     }
     return { compiledUris, engine, history, moveCut, played, run, runs };
 }

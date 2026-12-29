@@ -1,0 +1,3 @@
+kind: Improved
+body: Video loops, frame delays and XY scope trails keep their picture when you resize the editor or open a panel, instead of starting again from black.
+time: 2026-12-28T05:01:28.739345-05:00

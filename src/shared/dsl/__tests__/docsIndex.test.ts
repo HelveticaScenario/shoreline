@@ -347,7 +347,6 @@ describe('a name', () => {
         ['_clockOutputs', 'module $clock'],
         ['$phase.mirror', 'type PhaseWarp'],
         ['$v.osc', 'video $v.osc'],
-        ['$scopeXY', 'video $v.scopeXY'],
         ['VideoFile._playhead', 'type VideoFile'],
         ['VideoSignal.hsv', 'video .hsv'],
         ['`$sine`', 'module $sine'],

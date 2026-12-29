@@ -1,12 +1,19 @@
+import type { VideoMixState } from '@modular/core';
 import { useEffect, useRef, useState } from 'react';
 import type { VideoShaderUpdate } from '../../../shared/video/videoGraph';
 import electronAPI from '../../electronAPI';
-import { performanceOutput } from '../../video/PerformanceOutput';
+import {
+    performanceOutput,
+    type OutputSize,
+} from '../../video/PerformanceOutput';
 import { openLiveSource } from '../../video/liveSources';
-import { publishPreviewFrame } from '../../video/previewFrames';
+import { previewFrames } from '../../video/previewFrames';
 import { VideoRenderer } from '../../video/VideoRenderer';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const isSameSize = (a: OutputSize | null, b: OutputSize | null) =>
+    a?.width === b?.width && a?.height === b?.height;
 
 /**
  * The patch's video, drawn once and shown behind the code. With no
@@ -32,7 +39,7 @@ export function VideoBackdrop({
     const [shown, setShown] = useState(false);
     /** Whether the latest patch has any video shader (picture, previews, CV or playheads). */
     const [active, setActive] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [errors, setErrors] = useState<readonly string[]>([]);
     const [open, setOpen] = useState(performanceOutput.isOpen);
     const [size, setSize] = useState(performanceOutput.size);
 
@@ -45,21 +52,39 @@ export function VideoBackdrop({
         let latest: VideoShaderUpdate | null = null;
         /** Control values received since `latest`, which it does not carry. */
         const controls = new Map<string, number>();
+        /** How the tracks mix since `latest`, by patch update. */
+        const mixes = new Map<number, VideoMixState>();
         let pushed = false;
+        /**
+         * The size of the performance window when the GPU ran out of memory,
+         * undefined unless the latest shader waits for another.
+         */
+        let tooLarge: OutputSize | null | undefined;
+
+        const addError = (message: string) =>
+            setErrors((shownErrors) =>
+                shownErrors.includes(message)
+                    ? shownErrors
+                    : [...shownErrors, message],
+            );
 
         // The renderer is made when the first shader arrives, so a window
         // that never runs video never opens a GPU device.
         const apply = () => {
             if (abort.signal.aborted) return;
-            const update = latest;
-            if (update === null) return;
+            if (latest === null) return;
+            const update: VideoShaderUpdate = {
+                ...latest,
+                mix: mixes.get(latest.updateId) ?? latest.mix,
+            };
+            tooLarge = undefined;
             setActive(update.shader !== null);
             if (created !== null) {
                 created.setShader(update).then(
-                    (current) => {
-                        if (current) setError(null);
+                    (built) => {
+                        if (built.current) setErrors(built.errors);
                     },
-                    (e: unknown) => setError(errorText(e)),
+                    (e: unknown) => addError(errorText(e)),
                 );
                 for (const [moduleId, value] of controls) {
                     created.setControl(moduleId, value);
@@ -75,30 +100,45 @@ export function VideoBackdrop({
                     made.setPullSource((restart) =>
                         electronAPI.video.pull(restart),
                     );
-                    made.setErrorSink(setError);
+                    made.setErrorSink(addError);
                     made.setLiveSink(setShown);
-                    // A lost GPU device takes the renderer with it; a new
-                    // one starts over from the latest shader.
-                    made.setLostSink(() => {
-                        if (created !== made) return;
+                    const discard = () => {
                         made.dispose();
                         created = null;
                         setRenderer(null);
                         setShown(false);
+                    };
+                    // A lost GPU device takes the renderer with it; a new
+                    // one starts over from the latest shader.
+                    made.setLostSink(() => {
+                        if (created !== made) return;
+                        discard();
                         apply();
+                    });
+                    // The same picture would run out of memory again, so it
+                    // stays off, in the performance window too, until the
+                    // shader or the size changes.
+                    made.setOutOfMemorySink((isSuperseded) => {
+                        discard();
+                        if (isSuperseded) {
+                            apply();
+                            return;
+                        }
+                        tooLarge = performanceOutput.size;
+                        performanceOutput.clear();
                     });
                     made.setCvSink((values, updateId) => {
                         void electronAPI.video
                             .sendCvValues(values, updateId)
                             .catch(() => undefined);
                     });
-                    made.setPreviewSink(publishPreviewFrame);
+                    made.setPreviewSink(previewFrames.publish);
                     setRenderer(made);
                     apply();
                 },
                 (e: unknown) => {
                     creating = false;
-                    if (!abort.signal.aborted) setError(errorText(e));
+                    if (!abort.signal.aborted) addError(errorText(e));
                 },
             );
         };
@@ -107,12 +147,25 @@ export function VideoBackdrop({
             pushed = true;
             latest = update;
             controls.clear();
+            mixes.clear();
             apply();
         });
         const stopUniform = electronAPI.video.onUniform((updates) => {
             for (const { moduleId, value } of updates) {
                 controls.set(moduleId, value);
                 created?.setControl(moduleId, value);
+            }
+        });
+        const stopMix = electronAPI.video.onMix((update) => {
+            for (const mix of update.mixes) mixes.set(mix.updateId, mix);
+            created?.setMix(update);
+        });
+        const stopSize = performanceOutput.subscribe(() => {
+            if (
+                tooLarge !== undefined &&
+                !isSameSize(tooLarge, performanceOutput.size)
+            ) {
+                apply();
             }
         });
         void electronAPI.video.getShader().then((update) => {
@@ -124,6 +177,8 @@ export function VideoBackdrop({
             abort.abort();
             stopShader();
             stopUniform();
+            stopMix();
+            stopSize();
             created?.dispose();
         };
     }, []);
@@ -177,8 +232,8 @@ export function VideoBackdrop({
                     visibility: shown ? 'visible' : 'hidden',
                 }}
             />
-            {(shown || active) && error !== null && (
-                <pre className="video-backdrop-error">{error}</pre>
+            {(shown || active) && errors.length > 0 && (
+                <pre className="video-backdrop-error">{errors.join('\n')}</pre>
             )}
         </>
     );

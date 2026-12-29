@@ -127,7 +127,7 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
 1. **Compose.** Take the text as it was at the press, and from it all of the
    sender's claims and no code of anyone else's (`hostUpdate.ts`). The update is
    refused if the sender's own edits are unfinished. If they need code someone
-   else has not played, such as a new `const`, the sender is asked first. If
+   else has not played, such as a new `const` or track, the sender is asked first. If
    they agree, that code plays as it was at the press, and its owner keeps
    whatever they have changed in it since. They are asked again if the update
    needs anything they were not shown.
@@ -171,9 +171,12 @@ code.
 - **During a drag**, each move goes through the host to every engine
   (`hostLiveControl.ts`) and shows in every editor as a preview that is not yet
   in the shared text (`src/renderer/session/yjsPreview.ts`). These messages may
-  be dropped, as the next one replaces them.
+  be dropped, as the next one replaces them. Sound and picture glide between them
+  (`src/renderer/app/remoteControlPreview.ts`).
 - **While someone holds a control**, it is locked for everyone else
-  (`hostControlLocks.ts`). A lock runs out by itself if its holder goes quiet.
+  (`hostControlLocks.ts`). A lock runs out by itself if its holder goes quiet. Each
+  level of a video track has a lock of its own; a mute, a solo and a blend are one
+  click and have none (`src/shared/controlLockIds.ts`).
 - **On release**, the change is written into the shared text once. The host
   writes the changes that need its copy of the text one at a time
   (`hostControlQueue.ts`), and writes each one in what it counts as playing too

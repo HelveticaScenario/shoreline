@@ -44,7 +44,10 @@ fn open(strips: &[MixerStripSpec]) -> Vec<&str> {
 }
 
 fn mixer(strips: Vec<MixerStripSpec>) -> PatchMixerSpec {
-    PatchMixerSpec { strips }
+    PatchMixerSpec {
+        strips,
+        video: None,
+    }
 }
 
 #[test]

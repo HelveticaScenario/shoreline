@@ -306,7 +306,10 @@ function misplacedIn(
         }
         const core = { end: to, start: head.start };
         const prior = priorOf({ item });
-        const first = prior ? prior.at : liveSpan(places, core);
+        const had = liveSpan(places, core);
+        const first = prior ? prior.at : had;
+        // One that a control writes where it was gone comes from nowhere else.
+        const isBack = !prior && had.start === had.end;
         const at = edits.reduceRight(
             (place, edit) => place && placeAfter(place, edit),
             first,
@@ -319,7 +322,7 @@ function misplacedIn(
             edits.some(
                 ({ end, start }) => start <= first.end && first.start <= end,
             );
-        if (gone.has(item) || !at || (isInPlace && !isCut)) {
+        if (gone.has(item) || isBack || !at || (isInPlace && !isCut)) {
             return [];
         }
         const now = isCut ? codeAt(was, kind, first) : item.code;

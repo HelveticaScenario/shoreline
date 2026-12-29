@@ -37,7 +37,6 @@ const liveSends = () =>
 
 function drags() {
     return new MixerSessionDrags({
-        dropTrack: vi.fn(),
         mainOf: () => false,
         preview: () => true,
         syncIntent: vi.fn(),

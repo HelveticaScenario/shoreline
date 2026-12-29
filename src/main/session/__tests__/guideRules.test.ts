@@ -168,6 +168,19 @@ const RULES: Readonly<Record<string, readonly Case[]>> = {
                 ben: "const root = 'd'\nx: $saw('c')",
             },
         ],
+        [
+            'you are asked for their track',
+            "x: $saw('c')",
+            [
+                ['ben', '||x:', "low: $sine('d')\n"],
+                ['ann', "$saw('c')||", '.add(low)'],
+            ],
+            {
+                ann: null,
+                annNeeds: ['ben'],
+                ben: "low: $sine('d')\nx: $saw('c')",
+            },
+        ],
     ],
     'In code that is playing, each option, value and list entry is its own piece.':
         [

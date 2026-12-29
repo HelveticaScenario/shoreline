@@ -1,8 +1,9 @@
 /// <reference types="@webgpu/types" />
 import { create, globals } from 'webgpu';
 import type { CompiledVideoShader } from '../../../../shared/video/videoGraph';
-import { ShaderProgram } from '../../../../renderer/video/ShaderProgram';
+import { PipelineCache } from '../../../../renderer/video/PipelineCache';
 import { requestVideoDevice } from '../../../../renderer/video/videoDevice';
+import { VideoProgram } from '../../../../renderer/video/VideoProgram';
 
 Object.assign(globalThis, globals);
 
@@ -14,7 +15,7 @@ let device: Promise<GPUDevice> | undefined;
  * One Dawn device shared by every test, the WebGPU implementation Electron
  * uses. Headless Linux needs a software Vulkan driver such as Mesa's lavapipe.
  */
-function gpuDevice(): Promise<GPUDevice> {
+export function gpuDevice(): Promise<GPUDevice> {
     device ??= (async () => {
         const adapter = await dawn.requestAdapter();
         if (!adapter)
@@ -30,10 +31,9 @@ function gpuDevice(): Promise<GPUDevice> {
 
 /**
  * The errors WebGPU reports building `compiled` the way the renderer does:
- * the WGSL compiler's messages or, when the WGSL compiles, any validation,
- * internal or out-of-memory error from the bind group layout and the
- * pipelines. Empty when the renderer would accept
- * the shader.
+ * why it rejected each pass or, when it rejected none, any validation, internal
+ * or out-of-memory error from the bind group layouts and the uniform buffer.
+ * Empty when the renderer would accept every pass.
  */
 export async function shaderErrors(
     compiled: CompiledVideoShader,
@@ -45,15 +45,15 @@ export async function shaderErrors(
         'out-of-memory',
     ];
     for (const filter of scopes) gpu.pushErrorScope(filter);
-    const built = await ShaderProgram.build(gpu, 'bgra8unorm', compiled).then(
-        () => null,
-        (error: unknown) =>
-            error instanceof Error ? error.message : String(error),
+    const { errors } = await VideoProgram.build(
+        gpu,
+        new PipelineCache(gpu),
+        compiled,
     );
     const scoped = [];
     for (let k = scopes.length; k > 0; k--) {
         const error = await gpu.popErrorScope();
         if (error) scoped.push(error.message);
     }
-    return built !== null ? [built] : scoped;
+    return errors.length > 0 ? [...errors] : scoped;
 }

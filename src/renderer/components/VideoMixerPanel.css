@@ -1,0 +1,225 @@
+.video-strip {
+    width: 162px;
+}
+
+.video-strip.vu-meter--main {
+    width: 46px;
+}
+
+.video-strip .vu-meter-header {
+    display: flex;
+    flex-shrink: 0;
+    line-height: var(--leading-tight);
+}
+
+/* The number of the picture a track plays into, whole however long its name. */
+.video-strip-picture {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+}
+
+.jump-armed .video-strip .vu-meter-header:hover .video-strip-picture {
+    color: var(--accent-primary);
+    text-decoration: underline;
+}
+
+/* A track that does not show dims its name and its fader; its buttons stay
+   readable. */
+.video-strip.vu-meter--suppressed .vu-meter-label,
+.video-strip.vu-meter--suppressed .video-strip-picture {
+    color: var(--text-tertiary);
+}
+
+.video-strip.vu-meter--suppressed .opacity-fader {
+    filter: grayscale(1) opacity(0.5);
+}
+
+.video-strip-body {
+    container: video-strip-body / size;
+    display: flex;
+    flex: 1;
+    gap: var(--space-1);
+    min-height: 0;
+}
+
+/* Where groups in groups leave less than the buttons need, `safe` lets them reach
+   over the bands below, not over the name above. */
+.video-strip-controls {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: safe flex-end;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.video-strip-buttons {
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--space-1);
+}
+
+.video-strip-buttons .vu-btn {
+    flex: 1;
+}
+
+.video-strip-buttons svg {
+    display: block;
+    margin: 0 auto;
+}
+
+.blend-menu {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.blend-menu-select {
+    width: 100%;
+}
+
+/* On the corner, so that the menu keeps its width. */
+.blend-menu .control-unsynced {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+}
+
+/* The whole frame, at the top of a strip with room to spare. */
+.strip-picture {
+    display: block;
+    flex-shrink: 0;
+    width: 112px;
+    height: 63px;
+    margin-bottom: auto;
+    background: var(--bg-canvas);
+    border-radius: var(--radius-xs);
+}
+
+/* The marks over the knobs and the names under them have air of their own. */
+.video-knobs {
+    display: flex;
+    flex-shrink: 0;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 33px;
+    margin: calc(-1 * var(--space-0-5)) 0;
+}
+
+.video-knob {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-size: var(--text-xs);
+    line-height: var(--leading-none);
+}
+
+.video-knob svg {
+    width: 18px;
+    height: auto;
+}
+
+/* As a strip gets lower its parts go one by one: the knobs, the picture, then
+   the blend. Each limit is the height that a part and those staying need. */
+@container video-strip-body (height < 146px) {
+    .video-knobs {
+        display: none;
+    }
+}
+
+@container video-strip-body (height < 113px) {
+    .strip-picture {
+        display: none;
+    }
+}
+
+@container video-strip-body (height < 46px) {
+    .blend-menu {
+        display: none;
+    }
+}
+
+.opacity-fader {
+    position: relative;
+    flex-shrink: 0;
+    width: 36px;
+    overflow: hidden;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    cursor: ns-resize;
+    touch-action: none;
+}
+
+/* The way of the thumb, short of the edges by half its height. `--level` is
+   the opacity that a mark on it stands at. Until one is set, as before the
+   first frame of a fader that follows the picture, the thumb is out of sight. */
+.opacity-fader-scale {
+    --level: -9;
+
+    position: absolute;
+    inset: 6px 0;
+}
+
+.opacity-fader-track {
+    position: absolute;
+    inset: 0 auto 0 11px;
+    width: 6px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xs);
+}
+
+.opacity-fader-track::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: calc(var(--level) * 100%);
+    background: var(--text-meter);
+}
+
+.opacity-fader-thumb {
+    position: absolute;
+    bottom: calc(var(--level) * 100%);
+    left: 2px;
+    width: 7px;
+    height: 8px;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+    transform: translateY(50%);
+}
+
+.opacity-fader-thumb--ghost {
+    opacity: 0.35;
+}
+
+.opacity-fader-mark {
+    position: absolute;
+    bottom: calc(var(--level) * 100%);
+    left: 20px;
+    color: var(--text-tertiary);
+    font-size: var(--text-xs);
+    line-height: var(--leading-none);
+    transform: translateY(50%);
+}
+
+.opacity-fader--locked {
+    color: var(--accent-primary);
+    cursor: default;
+}
+
+.opacity-fader--locked .opacity-fader-track::after {
+    background: currentColor;
+}
+
+/* A peer's outline shows over the focus ring, since the keys do nothing. */
+.opacity-fader:focus-visible {
+    outline: 1.5px solid var(--focus-ring);
+    outline-offset: -1.5px;
+}
+
+.opacity-fader--peer-locked,
+.opacity-fader--peer-locked:focus-visible {
+    cursor: not-allowed;
+    outline: 1px solid var(--lock-color, var(--accent-primary));
+    outline-offset: -1px;
+}

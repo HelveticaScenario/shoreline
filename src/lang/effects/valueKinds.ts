@@ -67,6 +67,8 @@ const UNSAFE_METHODS = new Set([
     'bind',
     'call',
     'set',
+    'setEndOfChainCb',
+    'setMainOpacity',
 ]);
 
 const GIVES_BOOLEAN = new Set([

@@ -8,7 +8,7 @@ export interface ControlTap {
 }
 
 /**
- * A mixer control on a track: its fader, pan knob or a send dial. A number
+ * An audio mixer control on a track: its fader, pan knob or a send dial. A number
  * is lifted into a `_smoothControl` the panel drives live; a signal stays
  * wired as written, and the control locks.
  */
@@ -25,7 +25,7 @@ export interface VuControl {
     sourceIndex?: number;
 }
 
-/** A track's send to one bus, as the mixer's send dial shows it. Its value
+/** A track's send to one bus, as the audio mixer's send dial shows it. Its value
  *  is a linear level: 5 for a bus named alone, 0 where none is named. */
 export interface VuSendDef extends VuControl {
     /** The bus's track name: the key of its meter. */
@@ -79,11 +79,11 @@ export interface VuMeterDef {
     group?: string | null;
     /** Whether this track is a group's, which other tracks can play into. */
     isGroup?: boolean;
-    /** Whether this track is a bus's, which the mixer shows beside the main. */
+    /** Whether this track is a bus's, which the audio mixer shows beside the main. */
     isBus?: boolean;
     /**
-     * Whether the track's label labels a `.track(...)` made elsewhere (in a
-     * helper or a const), whose options the mixer cannot rewrite.
+     * Whether the label's value is a `.track(...)` that the label's own code
+     * does not show, so the audio mixer cannot rewrite its options.
      */
     fromTrack?: boolean;
     /**
@@ -94,11 +94,11 @@ export interface VuMeterDef {
 }
 
 /**
- * Code-side control values that diverge from the running audio after a
+ * Code-side control values that diverge from the running patch after a
  * Ctrl/Cmd (code-only) panel gesture. Renderer-only: a missing property
- * means code and audio agree for that control. Cleared per control when a
+ * means code and patch agree for that control. Cleared per control when a
  * plain gesture writes both sides, and wholesale when a patch update
- * applies (the compiled source re-syncs audio to code).
+ * applies (the compiled source re-syncs what plays to the code).
  */
 export interface VuMeterGhost {
     mute?: boolean;
