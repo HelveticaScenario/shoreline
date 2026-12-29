@@ -58,12 +58,17 @@ export function createPanelSetup<P extends WritablePanel>(
             params.set(m.id, withList(m.params as P['params'], listKey));
         }
     }
+    const { decorations, model } = anchorPanels(result, defs, editorInstance);
     return {
+        decorations,
         defs,
+        // The ranges move to another model when their buffer's path changes.
+        get model() {
+            return decorations?.model ?? model;
+        },
         moduleIdRemap: result.moduleIdRemap ?? {},
         params,
         sourceId,
-        ...anchorPanels(result, defs, editorInstance),
     };
 }
 

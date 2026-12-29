@@ -15,40 +15,86 @@ export const Stickiness = {
 
 /** Ranges in a text model that follow the user's edits. */
 export interface ModelRanges {
+    /** The model the ranges are in, which changes when their buffer's path
+     *  does. */
+    readonly model: editor.ITextModel;
     /** The current range of entry `index`, or null when it has none. */
     getRange(index: number): Range | null;
     clear: () => void;
 }
 
+interface CarriedRanges extends ModelRanges {
+    /** Puts the ranges where they are now in `model`, which holds the same
+     *  text, and tracks them there. */
+    moveTo(model: editor.ITextModel): void;
+}
+
+/** The ranges tracked in each model. */
+const rangesByModel = new WeakMap<editor.ITextModel, Set<CarriedRanges>>();
+
 /** One tracked range per entry of `ranges` that is not null. */
 export function createModelRanges(
-    model: editor.ITextModel,
+    initialModel: editor.ITextModel,
     ranges: readonly (IRange | null)[],
     stickiness: number = Stickiness.NeverGrows,
 ): ModelRanges {
-    let ids = model.deltaDecorations(
-        [],
-        ranges.flatMap((range) =>
-            range ? [{ options: { stickiness }, range }] : [],
-        ),
-    );
-    let next = 0;
-    const slots = ranges.map((range) => (range ? next++ : null));
-    return {
+    let model = initialModel;
+    let ids: (string | null)[] = [];
+    const track = (current: readonly (IRange | null)[]) => {
+        const placed = model.deltaDecorations(
+            [],
+            current.flatMap((range) =>
+                range ? [{ options: { stickiness }, range }] : [],
+            ),
+        );
+        let next = 0;
+        ids = current.map((range) => (range ? placed[next++] : null));
+        const tracked = rangesByModel.get(model) ?? new Set();
+        rangesByModel.set(model, tracked.add(modelRanges));
+    };
+    const modelRanges: CarriedRanges = {
         clear() {
             if (!model.isDisposed()) {
-                model.deltaDecorations(ids, []);
+                model.deltaDecorations(
+                    ids.filter((id) => id !== null),
+                    [],
+                );
             }
             ids = [];
+            rangesByModel.get(model)?.delete(modelRanges);
         },
         getRange(index) {
-            const slot = slots[index] ?? null;
-            const id = slot === null ? undefined : ids[slot];
-            return id === undefined || model.isDisposed()
+            const id = ids[index] ?? null;
+            return id === null || model.isDisposed()
                 ? null
                 : model.getDecorationRange(id);
         },
+        get model() {
+            return model;
+        },
+        moveTo(nextModel) {
+            const current = ids.map((_, i) => modelRanges.getRange(i));
+            modelRanges.clear();
+            model = nextModel;
+            track(current);
+        },
     };
+    track(ranges);
+    return modelRanges;
+}
+
+/** Moves every range tracked in `from` to `to`, which holds the same text, in
+ *  place of the ranges tracked there. */
+export function carryModelRanges(
+    from: editor.ITextModel,
+    to: editor.ITextModel,
+): void {
+    for (const replaced of [...(rangesByModel.get(to) ?? [])]) {
+        replaced.clear();
+    }
+    for (const ranges of [...(rangesByModel.get(from) ?? [])]) {
+        ranges.moveTo(to);
+    }
 }
 
 /** The `length` characters after a 1-based line and column. */
@@ -82,10 +128,12 @@ export function createModelAnchors(
     );
     return {
         clear: ranges.clear,
-        model,
+        get model() {
+            return ranges.model;
+        },
         offsetOf(index) {
             const range = ranges.getRange(index);
-            return range && model.getOffsetAt(range.getStartPosition());
+            return range && ranges.model.getOffsetAt(range.getStartPosition());
         },
     };
 }

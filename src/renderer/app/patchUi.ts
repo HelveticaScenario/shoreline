@@ -23,6 +23,7 @@ import {
     createModelAnchors,
     createModelRanges,
 } from './modelAnchors';
+import { remapPath } from './remapPath';
 import { scopeBufferKeyFromLane } from './scopeFrames';
 import { resolveScopeCallRange } from './scopeCallRange';
 import {
@@ -277,6 +278,27 @@ export function buildPatchUi(
             : { decorations: null, zones: [] },
         videoStrips,
         vuOutputs,
+    };
+}
+
+/** `ui` with its editor views at the path its buffer has once `oldPath` moves
+ *  to `newPath`. */
+export function withPathMoved<Ui extends RunningPatchUi>(
+    ui: Ui,
+    oldPath: string,
+    newPath: string,
+): Ui {
+    const moved = <View extends { file: string }>(view: View): View => ({
+        ...view,
+        file: remapPath(view.file, oldPath, newPath),
+    });
+    return {
+        ...ui,
+        scopeViews: ui.scopeViews.map(moved),
+        videoPreviews: {
+            ...ui.videoPreviews,
+            zones: ui.videoPreviews.zones.map(moved),
+        },
     };
 }
 

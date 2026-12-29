@@ -117,7 +117,12 @@ export function useBufferSaving({
             // For multiplayer session files, Host broadcasts `onRemoteFileSaved`
             // with the authoritative merged content that reached disk.
             if (!inSessionFile) {
-                dispatch({ filePath, savedContent, type: 'fileSaved' });
+                dispatch({
+                    filePath,
+                    savedContent,
+                    sourceId: buffer.id,
+                    type: 'fileSaved',
+                });
             }
             void starPatch(filePath, savedContent, true);
             onFileSaved?.(filePath);

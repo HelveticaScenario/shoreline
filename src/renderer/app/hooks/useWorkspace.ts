@@ -10,18 +10,28 @@ export function useWorkspace() {
     const [isLoaded, setIsLoaded] = useState(false);
     const [fileTree, setFileTree] = useState<FileTreeEntry[]>([]);
     const syncGenRef = useRef(0);
-    const treeGenRef = useRef(0);
 
-    const refreshFileTree = async () => {
-        const gen = ++treeGenRef.current;
-        try {
-            const entries = await electronAPI.filesystem.listFiles();
-            if (treeGenRef.current === gen) {
-                setFileTree(entries);
-            }
-        } catch (error) {
-            console.error('Failed to refresh file tree:', error);
-        }
+    /** The latest refresh, whose listing is the one shown. */
+    const refreshRef = useRef(Promise.resolve());
+
+    /** Lists the files again. Resolves once `fileTree` has a listing at least
+     *  as new, which a later refresh may bring. */
+    const refreshFileTree = () => {
+        const refresh: Promise<void> = electronAPI.filesystem
+            .listFiles()
+            .then((entries) => {
+                if (refreshRef.current === refresh) {
+                    setFileTree(entries);
+                }
+            })
+            .catch((error) => {
+                console.error('Failed to refresh file tree:', error);
+            })
+            .then(() =>
+                refreshRef.current === refresh ? undefined : refreshRef.current,
+            );
+        refreshRef.current = refresh;
+        return refresh;
     };
 
     useEffect(() => {
@@ -38,7 +48,7 @@ export function useWorkspace() {
                     if (workspace) {
                         void refreshFileTree();
                     } else {
-                        treeGenRef.current++;
+                        refreshRef.current = Promise.resolve();
                         setFileTree([]);
                     }
                 })

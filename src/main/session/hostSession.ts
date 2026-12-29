@@ -172,14 +172,16 @@ export class HostSession implements HostRpcTarget {
                 this.slotClaims.remapFacets(oldNorm, newNorm);
                 const editorsChanged = this.editors.remapPath(oldNorm, newNorm);
                 this.slotClaims.remapClaimsAndLocks(oldNorm, newNorm);
-                if (editorsChanged) {
-                    this.editors.publish();
-                }
+                // Before the tab list: a guest told of the new tabs first would
+                // close the renamed file's tab and open another.
                 this.peerRegistry.broadcastControl({
                     newPath: newNorm,
                     oldPath: oldNorm,
                     type: 'pathRenamed',
                 });
+                if (editorsChanged) {
+                    this.editors.publish();
+                }
             },
             onWorkspaceRefreshed: (tree, manifest) => {
                 this.fileTree = tree;

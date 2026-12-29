@@ -445,6 +445,7 @@ test('streams throttled live slider moves, acquires/releases lock, and commits o
         applyCodePreviewEdits: () => false,
         encodeRelPos: () => undefined,
         getModelText: () => null,
+        rename: () => {},
         resolveRelPos: () => null,
         resyncModel: () => {},
         syncLocalPreviewToYjs: (bufferId) => {
@@ -590,6 +591,7 @@ test('a patch that lands under a slider held still takes its value', () => {
         applyCodePreviewEdits: () => false,
         encodeRelPos: () => undefined,
         getModelText: () => null,
+        rename: () => {},
         resolveRelPos: () => null,
         resyncModel: () => {},
         syncLocalPreviewToYjs: (bufferId) => {
