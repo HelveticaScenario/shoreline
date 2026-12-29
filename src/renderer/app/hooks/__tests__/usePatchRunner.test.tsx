@@ -537,6 +537,15 @@ describe("the mixer's buffer", () => {
         expect(mixer.edits.showsTracks()).toBe(false);
     });
 
+    test('leaves no edit marks to a new untitled one that takes its id', async () => {
+        const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+        await playInSession(runner, 'untitled-1');
+        expect(getSlotRunState().sourceId).toBe('untitled-1');
+        runner.setBuffers([]);
+        runner.setBuffers([untitled('lead: $saw(2)')]);
+        expect(getSlotRunState().sourceId).toBeNull();
+    });
+
     test('is gone when an untitled one closed before its update applied', async () => {
         inSession.current = false;
         const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);

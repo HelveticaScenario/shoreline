@@ -46,6 +46,7 @@ import {
     beginSlotRun,
     clearSlotRunState,
     dropSlotRun,
+    getSlotRunState,
     recordSlotRun,
     renameSlotRunBuffer,
 } from '../slotRunState';
@@ -149,6 +150,19 @@ export function usePatchRunner({
     } | null>(null);
     const buffersRef = useRef(buffers);
     useEffect(() => {
+        const { sourceId } = getSlotRunState();
+        const isOpenIn = (open: EditorBuffer[]) =>
+            open.some(({ id }) => id === sourceId);
+        // A new untitled buffer can take the id of the one that closed, and
+        // has nothing of what that one plays.
+        if (
+            sourceId !== null &&
+            isUntitledId(sourceId) &&
+            isOpenIn(buffersRef.current) &&
+            !isOpenIn(buffers)
+        ) {
+            clearSlotRunState();
+        }
         buffersRef.current = buffers;
     }, [buffers]);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
