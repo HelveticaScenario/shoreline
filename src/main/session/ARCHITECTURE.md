@@ -145,10 +145,11 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    and only the sender sees it.
 3. **Fetch.** Guests download the samples they lack (`hostAssetFetches.ts`). The
    update leaves the line meanwhile and the others go first. Once every guest has
-   them it joins the end of the line, and is composed again on what plays by then.
+   them it joins the end of the line, and is composed again on what plays by then,
+   where a control that another update set meanwhile keeps that value.
    A guest that cannot get a sample stops the update.
 4. **Prepare.** Every computer compiles the text and builds its modules
-   (`hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
+   (`hostRunPreparation.ts`, `hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
    `src/main/sessionPatchStaging.ts`). The host waits for all of them, but goes
    on without a guest that cannot build the patch or has stopped answering: ten
    seconds without a word from it, or longer without progress.
@@ -171,7 +172,9 @@ update if that is still being prepared, and otherwise the one that waits for its
 whoever sent it, with all that lands with it. The host refuses once the bar is too
 near for word to reach every guest. It remembers what played before the waiting
 update (`standing.ts`) and whose each edit was, so the edits of a cancelled update
-are pending again, along with what was typed since.
+are pending again, along with what was typed since. The cancel names the update that
+plays on, for a guest that never had it: one that joined during the wait got only
+the cancelled one.
 
 ## One clock
 

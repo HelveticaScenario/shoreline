@@ -76,7 +76,7 @@ someone else holds is written as a control's value is, and stays with the holder
 (`isLayoutIn` in `controlEditing.ts`).
 
 What a performer goes on typing or deleting in one place is one edit, however many
-keys it took, so typed code is told as pasted code is. With each key, `moments.ts`
+keys it took, so typed code is told as pasted code is. With each key, `replays.ts`
 makes the whole edit again at once where it was started, and then what others
 typed elsewhere since (`backlog.ts`). What they typed in another statement leaves
 the changes it left then (`merging.ts`), and only what is beside the edit is made

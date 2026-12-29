@@ -52,6 +52,8 @@ export class HostPlaybackController {
     /** The last run committed to land on a bar or a beat, landed or not. */
     private waiting: HeldRun | null = null;
     private holds = 0;
+    /** Give the runs on their way the moves that the waiting runs took over. */
+    private waitingMoves: (() => void)[] = [];
     /** How many waiting runs were cancelled. */
     cancels = 0;
     /**
@@ -290,6 +292,13 @@ export class HostPlaybackController {
                   }
                 : null;
 
+        if (!held) {
+            this.waitingMoves = [];
+        }
+        for (const other of this.comingOf(bufferPath)) {
+            this.waitingMoves.unshift(other.goAfter(source));
+        }
+
         const command = buildRunCommand({
             atBar,
             bufferPath,
@@ -308,10 +317,10 @@ export class HostPlaybackController {
         return command;
     }
 
-    private announce(command: SessionPlaybackCommand): void {
+    private announce(command: SessionPlaybackCommand, own = command): void {
         this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
         this.broadcastPlayback(command);
-        this.bridge.onPlaybackCommand(command);
+        this.bridge.onPlaybackCommand(own);
     }
 
     /**
@@ -340,12 +349,22 @@ export class HostPlaybackController {
             ...before,
             clock: settleClockAtHostMs(before.clock, Date.now()),
         };
-        this.announce({
-            clock: { ...this.clock },
-            kind: 'cancel',
+        this.waitingMoves.forEach((putBack) => putBack());
+        this.waitingMoves = [];
+        const { clock, lastPlayback } = this.getJoinState();
+        const cancel = {
+            clock: { ...clock },
+            kind: 'cancel' as const,
             senderId,
             seq: ++this.playbackSeq,
-        });
+        };
+        this.announce(
+            {
+                ...cancel,
+                run: lastPlayback?.kind === 'run' ? lastPlayback : null,
+            },
+            { ...cancel, run: null },
+        );
         return true;
     }
 

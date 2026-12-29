@@ -107,18 +107,20 @@ const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
     z.record(z.string(), SessionControlLockSchema),
 );
 
+const SessionRunCommandSchema = z.object({
+    atBar: z.number().finite().optional(),
+    bufferPath: z.string(),
+    clock: SessionClockStateSchema,
+    kind: z.literal('run'),
+    senderId: z.string(),
+    seq: z.number().int().nonnegative(),
+    source: z.string(),
+    trigger: QueuedTriggerSchema,
+});
+
 const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
-        z.object({
-            atBar: z.number().finite().optional(),
-            bufferPath: z.string(),
-            clock: SessionClockStateSchema,
-            kind: z.literal('run'),
-            senderId: z.string(),
-            seq: z.number().int().nonnegative(),
-            source: z.string(),
-            trigger: QueuedTriggerSchema,
-        }),
+        SessionRunCommandSchema,
         z.object({
             clock: SessionClockStateSchema,
             kind: z.literal('stop'),
@@ -128,6 +130,7 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
         z.object({
             clock: SessionClockStateSchema,
             kind: z.literal('cancel'),
+            run: SessionRunCommandSchema.nullable(),
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
