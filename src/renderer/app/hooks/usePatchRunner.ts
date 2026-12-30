@@ -19,7 +19,6 @@ import {
 } from '../../session/sessionBridge';
 import { modelShowsBuffer } from '../../components/monaco/monacoHelpers';
 import { flushActiveSliderDrag } from '../../session/sessionControlDrag';
-import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { EqPanelController } from '../../eq/eqPanelController';
@@ -312,9 +311,6 @@ export function usePatchRunner({
         shownRef.current = ui;
         setShownBufferId(ui.bufferId);
         setPatchUi(ui);
-        if (ui.interpolationResolutions) {
-            setInterpolationResolutions(ui.interpolationResolutions);
-        }
         // Control edits made while the run compiled or waited for its bar are
         // in the engine but missing from `ui`.
         syncVideo(ui, gen);
@@ -477,9 +473,6 @@ export function usePatchRunner({
         lastResultRef.current = result;
         if (!result.success) {
             dropSlotRun(slotRun);
-            if (result.interpolationResolutions) {
-                setInterpolationResolutions(result.interpolationResolutions);
-            }
             errors.showFailure(result);
             return;
         }
@@ -797,6 +790,9 @@ export function usePatchRunner({
         applySessionPlayback,
         cancelQueued,
         getLastResult: () => lastResultRef.current,
+        /** The buffer whose steps light up as they play. An untitled one that
+         *  closes leaves its name to the next, which plays nothing. */
+        highlightedBufferId: running.bufferId === null ? null : shownBufferId,
         isClockRunning,
         leaveGuestSession,
         patchUi,

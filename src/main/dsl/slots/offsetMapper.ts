@@ -170,15 +170,10 @@ function buildAlignedLocalOffsetMapper(
 
 interface OffsetMapper {
     readonly mapOffset: (offset: number) => number | null;
-    /**
-     * Maps a span whose ends both align. With `sameText` (the default) the
-     * span must also read the same on both sides, so a span over an edited
-     * pattern is dropped rather than pointing into different text.
-     */
+    /** Maps a span whose ends both align, whatever is between them. */
     readonly mapSpan: (
         start: number,
         end: number,
-        sameText?: boolean,
     ) => { start: number; end: number } | null;
 }
 
@@ -226,7 +221,6 @@ export function buildOffsetMapper(
     const mapSpan = (
         start: number,
         end: number,
-        sameText = true,
     ): { start: number; end: number } | null => {
         const slot = slotWith(start, end);
         if (!slot) {
@@ -244,10 +238,7 @@ export function buildOffsetMapper(
         if (
             mappedStart === null ||
             mappedEnd === null ||
-            mappedEnd < mappedStart ||
-            (sameText &&
-                slot.sourceText.slice(first, last) !==
-                    slot.now.slice(mappedStart, mappedEnd))
+            mappedEnd < mappedStart
         ) {
             return null;
         }

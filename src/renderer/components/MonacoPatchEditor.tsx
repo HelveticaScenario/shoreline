@@ -10,6 +10,7 @@ import type { ScopeCanvasRegistration } from '../app/scopeCanvases';
 import type { ScopeView, VideoPreviewZone } from '../types/editor';
 import electronAPI from '../electronAPI';
 import { resolvePrettierOptions } from '../../shared/dsl/prettierOptions';
+import type { StepLocations } from '../../shared/ipcTypes';
 import type { Schemas } from '../../shared/dsl/schemaTypeResolver';
 import type { EditorViewStates } from '../app/editorViewStates';
 import type { ModelRanges } from '../app/modelAnchors';
@@ -51,7 +52,10 @@ export interface PatchEditorProps {
         registration: ScopeCanvasRegistration,
     ) => void;
     onUnregisterScopeCanvas?: (key: string) => void;
-    runningBufferId?: string | null;
+    /** The buffer whose patch is playing, or null. */
+    highlightedBufferId: string | null;
+    /** Where that patch's pattern steps are written. */
+    stepLocations: StepLocations | null;
     /** `$v.preview` panels, anchored by `videoPreviewDecorations`. */
     videoPreviewZones?: VideoPreviewZone[];
     videoPreviewDecorations?: ModelRanges | null;
@@ -74,7 +78,8 @@ export function MonacoPatchEditor({
     scopeDecorations = null,
     onRegisterScopeCanvas,
     onUnregisterScopeCanvas,
-    runningBufferId,
+    highlightedBufferId,
+    stepLocations,
     videoPreviewZones = NO_VIDEO_PREVIEW_ZONES,
     videoPreviewDecorations = null,
     onRemoteBufferContent,
@@ -136,7 +141,7 @@ export function MonacoPatchEditor({
     });
     useMovedModels({ monaco, moves: bufferMoves, openFiles });
     useSlotDiffHighlights({ editor, monaco, showPlayingCode });
-    useCodeDecorations({ editor, monaco, runningBufferId });
+    useCodeDecorations({ editor, highlightedBufferId, monaco, stepLocations });
     useEditorContextKeys(editor);
     useEditorMouseGestures({
         codeStyle,

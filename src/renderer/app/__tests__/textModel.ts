@@ -57,3 +57,14 @@ export function realTextModel(source: string, uri?: string) {
         undo: () => (model as unknown as { undo(): unknown }).undo(),
     };
 }
+
+/** The highlighted steps of `model` in order: where each starts, and its text. */
+export const highlights = (model: editor.ITextModel) =>
+    model
+        .getAllDecorations()
+        .filter((d) => d.options.className === 'active-seq-step')
+        .map(({ range }): [offset: number, text: string] => [
+            model.getOffsetAt(range.getStartPosition()),
+            model.getValueInRange(range),
+        ])
+        .sort(([a], [b]) => a - b);
