@@ -3,20 +3,23 @@ import type { CodeStyle, SourceEdit } from '@shoreline/lang';
 import { EditGesture, gestureOn } from '../app/editGesture';
 import { cancelFrame, scheduleFrame } from '../app/frameTask';
 import type { HistoryCommand } from '../app/hooks/useControls';
-import type { MixerControlAction } from '../../shared/sessionTypes';
+import { computeSemanticControlCommit } from '../../shared/controlCommit';
+import type {
+    MixerControlAction,
+    SemanticControlIntent,
+} from '../../shared/sessionTypes';
 import {
     commitSessionControl,
     sendSessionLiveControl,
 } from '../session/sessionBridge';
 import { runBufferHistory } from '../session/sessionBufferHooks';
 import {
-    applySessionCodePreview,
-    getSessionModelText,
+    commitOfEdit,
+    previewSemanticIntent,
 } from '../session/sessionEditorBinding';
 import {
     dragKey,
     MixerSessionDrags,
-    previewMixerAction,
     syncMixerIntent,
 } from './mixerSessionDrags';
 import type { MixerStore } from './mixerStore';
@@ -62,9 +65,7 @@ export class MixerSourceEdits {
     private readonly drags = new Map<string, ControlDrag>();
     private readonly sessionDrags = new MixerSessionDrags({
         mainOf: (key) => this.store.strip(key)?.main,
-        preview: (key, makeEdit, target, action) =>
-            this.previewEditOnModel(key, makeEdit, target) ||
-            (action !== undefined && this.previewAction(key, action, target)),
+        preview: (key, edit, target) => this.preview(key, edit, target),
         syncIntent: (key, action, main, bufferPath) =>
             this.syncIntent(key, action, main, bufferPath),
     });
@@ -315,42 +316,36 @@ export class MixerSourceEdits {
         );
     }
 
-    private previewEditOnModel(
+    /** Preview `edit` on `target`'s model: at track `key`'s label, or by the
+     *  track's name where the editor does not show its code. */
+    private preview(
         key: string,
-        makeEdit: MakeTrackEdit,
+        { makeEdit, semanticAction: action }: ControlEdit,
         target: string,
     ): boolean {
-        const anchor = this.labelOffset(key);
-        if (anchor === null || !this.codeStyle) {
+        const style = this.codeStyle;
+        if (!style || !action) {
             return false;
         }
-        const source = getSessionModelText(target);
-        if (source === null) {
-            return false;
-        }
-        const edit = makeEdit(source, anchor, key, this.codeStyle);
-        if (!edit) {
-            return false;
-        }
-        return applySessionCodePreview(target, [edit]);
-    }
-
-    /** Preview `action` where the editor does not show track `key`'s code. */
-    private previewAction(
-        key: string,
-        action: MixerControlAction,
-        target: string,
-    ): boolean {
-        if (!this.codeStyle) {
-            return false;
-        }
-        return previewMixerAction(
-            target,
-            key,
+        const intent: SemanticControlIntent = {
             action,
-            this.store.strip(key)?.main,
-            this.codeStyle,
-        );
+            bufferPath: target,
+            kind: 'mixer',
+            main: this.store.strip(key)?.main,
+            trackKey: key,
+        };
+        const anchor = this.labelOffset(key);
+        return previewSemanticIntent(target, intent, {
+            commit(source) {
+                const edit =
+                    anchor === null
+                        ? null
+                        : makeEdit(source, anchor, key, style);
+                return edit
+                    ? commitOfEdit(source, edit)
+                    : computeSemanticControlCommit(source, intent, style);
+            },
+        });
     }
 
     /** The model that holds the code of the track named `key`, or null when

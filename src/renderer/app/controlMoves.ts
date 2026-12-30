@@ -44,7 +44,7 @@ export function reshapesList(intent: SemanticControlIntent): boolean {
 }
 
 /** What a control intent edits, without the value it sets. */
-function controlIdentity(intent: SemanticControlIntent): unknown {
+export function controlIdentity(intent: SemanticControlIntent): unknown {
     switch (intent.kind) {
         case 'slider':
         case 'button':

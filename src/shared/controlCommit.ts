@@ -39,6 +39,7 @@ import {
     isIdentifierText,
     type ComputedControlCommit,
 } from './controlCommitValidation';
+import { onScale } from './controlLiterals';
 
 /** Collect every bus track/variable using `@shoreline/lang`'s `trackKindOf`. */
 function collectBusNames(source: string, knownBus?: string): Set<string> {
@@ -83,7 +84,7 @@ function commitSlider(
     if (!slider || 'incomplete' in slider) {
         return failCommit('missing');
     }
-    const clamped = Math.min(slider.max, Math.max(slider.min, intent.value));
+    const clamped = onScale(intent.value, slider);
     const currentChar = source[slider.valueRange.start] ?? "'";
     const replacement = sliderLiteral(slider.unit, clamped, currentChar).text;
     const edit: SourceEdit = {
@@ -91,7 +92,10 @@ function commitSlider(
         start: slider.valueRange.start,
         text: replacement,
     };
-    return finalizeEdits(source, applyEdit(source, edit), [edit]);
+    return {
+        ...finalizeEdits(source, applyEdit(source, edit), [edit]),
+        scale: slider,
+    };
 }
 
 function commitButton(
