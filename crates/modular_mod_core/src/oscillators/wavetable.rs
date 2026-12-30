@@ -44,7 +44,7 @@ use modular_runtime::{
 pub(crate) struct WavetableOscParams {
     #[input("oscillator pitch; with `sync` set, the pitch it restarts at", type = pitch)]
     pub(crate) pitch: PolySignal,
-    #[input("WAV file holding the wavetable frames")]
+    #[input("audio file holding the wavetable frames")]
     pub(crate) wav: Wav,
     #[input(
         "which frame plays: 0 the first, 5 the last, blending between neighbours",

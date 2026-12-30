@@ -41,7 +41,7 @@ const MAX_PREDELAY_SECONDS: f32 = 1.0;
 struct ConvolveParams {
     #[input("signal to reverberate, kept in stereo; all lanes are mixed together", type = audio)]
     input: PairSignal,
-    #[input("the WAV file holding the impulse response; a stereo file gives each side its own")]
+    #[input("the audio file holding the impulse response; a stereo file gives each side its own")]
     ir: Wav,
     #[input(
         "gap before the reverb starts, in seconds",
@@ -159,10 +159,10 @@ struct ConvolveState {
 }
 
 const CONVOLVE_DOCS: ModuleDocs = ModuleDocs {
-    summary: "Convolution reverb from a WAV",
+    summary: "Convolution reverb from a file",
     description: "Places the input in the space an impulse response recorded: one of the \
                   halls, rooms, plates and springs built in under `builtin/irs/`, or any \
-                  WAV at all, which smears the input across its shape. Responses are \
+                  sound at all, which smears the input across its shape. Responses are \
                   levelled so music comes out about 6 dB below the input. Output is \
                   fully wet, so blend it with `.wet(mix)` or send to it from a bus.",
     categories: &[ReferenceCategory::Effect],

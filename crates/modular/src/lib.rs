@@ -2048,6 +2048,53 @@ mod wav_cache_tests {
         path
     }
 
+    /// The normalised correlation of `samples` with a 440 Hz sine that starts
+    /// at the first sample: 1 when they line up.
+    fn tone_match(samples: &[f32], sample_rate: u32) -> f32 {
+        let (mut dot, mut energy, mut reference) = (0.0f32, 0.0f32, 0.0f32);
+        for (i, &sample) in samples.iter().enumerate() {
+            let sine = (std::f32::consts::TAU * 440.0 * i as f32 / sample_rate as f32).sin();
+            dot += sample * sine;
+            energy += sample * sample;
+            reference += sine * sine;
+        }
+        dot / (energy * reference).sqrt()
+    }
+
+    #[test]
+    fn every_supported_format_loads_with_its_length_and_start_intact() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let workspace = temp_workspace("formats");
+        // Each fixture is the same half second of a 440 Hz sine.
+        for (extension, sample_rate, bit_depth) in [
+            ("aiff", 44_100, 16),
+            ("flac", 44_100, 16),
+            ("mp3", 44_100, 32),
+            ("ogg", 44_100, 32),
+            ("opus", 48_000, 32),
+        ] {
+            let name = format!("/wavs/tone_120bpm.{extension}");
+            std::fs::copy(
+                fixtures.join(format!("tone.{extension}")),
+                workspace.join(&name[1..]),
+            )
+            .expect("copy fixture");
+            let mut cache = WavCache::new(workspace.clone());
+            let info = load(&mut cache, &name).unwrap_or_else(|e| panic!("{extension}: {e}"));
+
+            assert_eq!(info.channels, 2, "{extension}");
+            assert_eq!(info.sample_rate, sample_rate, "{extension}");
+            assert_eq!(info.frame_count, sample_rate / 2, "{extension}");
+            assert_eq!(info.bit_depth, bit_depth, "{extension}");
+            assert_eq!(info.bpm, Some(120.0), "{extension}");
+            assert_eq!(info.bar_count, Some(0.25), "{extension}");
+            let data = &cache.entries[&name].data;
+            let matched = tone_match(data.channel(0), sample_rate);
+            assert!(matched > 0.98, "{extension}: tone match {matched}");
+        }
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
     #[test]
     fn decode_is_bounded_by_actual_file_size() {
         // The data chunk claims ~80 MB (40M samples) but the file holds 4000

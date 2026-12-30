@@ -259,16 +259,14 @@ pub(crate) fn extract<T: Read + Seek>(
     // smpl pitch overrides acid pitch
     let pitch = smpl_pitch.or(acid_pitch);
 
-    // BPM fallback chain: ACID → filename → audio analysis.
-    let bpm = acid_bpm
-        .or_else(|| path.and_then(parse_bpm_from_filename))
-        .or_else(|| mono_samples.and_then(|s| estimate_bpm_from_audio(s, sr)));
-
-    let bar_count = bpm.map(|b| {
-        let ts = acid_time_sig.unwrap_or((4, 4));
-        let duration_seconds = total_data_frames as f64 / sr as f64;
-        compute_bar_count(duration_seconds, b, ts)
-    });
+    let (bpm, bar_count) = tempo(
+        acid_bpm,
+        acid_time_sig,
+        path,
+        mono_samples,
+        total_data_frames,
+        sr,
+    );
 
     Ok(WavMetadata {
         sample_rate: sr,
@@ -283,6 +281,67 @@ pub(crate) fn extract<T: Read + Seek>(
         loops,
         cue_points,
     })
+}
+
+/// The BPM the file states, or else its name's, or else the one heard in it,
+/// and the number of bars the sample spans at that tempo.
+fn tempo(
+    stated_bpm: Option<f64>,
+    time_signature: Option<(u16, u16)>,
+    path: Option<&Path>,
+    mono_samples: Option<&[f32]>,
+    frames: u64,
+    sample_rate: u32,
+) -> (Option<f64>, Option<f64>) {
+    let bpm = stated_bpm
+        .or_else(|| path.and_then(parse_bpm_from_filename))
+        .or_else(|| mono_samples.and_then(|s| estimate_bpm_from_audio(s, sample_rate)));
+    let bar_count = bpm.map(|bpm| {
+        let duration_seconds = frames as f64 / sample_rate as f64;
+        compute_bar_count(duration_seconds, bpm, time_signature.unwrap_or((4, 4)))
+    });
+    (bpm, bar_count)
+}
+
+/// Whether `stream` starts as a RIFF file, whose chunks `extract` reads.
+/// Leaves the stream at its start.
+pub(crate) fn is_riff<T: Read + Seek>(stream: &mut T) -> std::io::Result<bool> {
+    let mut magic = Vec::with_capacity(4);
+    stream.by_ref().take(4).read_to_end(&mut magic)?;
+    stream.rewind()?;
+    Ok(magic == b"RIFF")
+}
+
+/// The metadata of audio in a container other than RIFF: its format, and the
+/// tempo its name or sound gives.
+pub(crate) fn from_audio(
+    sample_rate: u32,
+    total_data_frames: u64,
+    bit_depth: u16,
+    path: &Path,
+    mono_samples: &[f32],
+) -> WavMetadata {
+    let (bpm, bar_count) = tempo(
+        None,
+        None,
+        Some(path),
+        Some(mono_samples),
+        total_data_frames,
+        sample_rate,
+    );
+    WavMetadata {
+        sample_rate,
+        frame_count: total_data_frames,
+        bit_depth,
+        pitch: None,
+        playback: None,
+        bpm,
+        beats: None,
+        time_signature: None,
+        bar_count,
+        loops: Vec::new(),
+        cue_points: Vec::new(),
+    }
 }
 
 #[cfg(test)]

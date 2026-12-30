@@ -13,7 +13,7 @@ import { reportRunActivity } from './runActivity';
 import type { SlotRunExecutionOptions, SlotRunHost } from './slotRunHost';
 
 const ASSET_LOAD_TIMEOUT_RE =
-    /timed out after \d+(?:\.\d+)?s, .*loading (?:WAV|SVG)/;
+    /timed out after \d+(?:\.\d+)?s, .*loading (?:audio|SVG)/;
 const MAX_DYNAMIC_ASSET_RETRIES = 8;
 
 /** The error that a run of `source` which did not make a patch throws. */
@@ -91,7 +91,7 @@ export function createSlotRunExecution({
     }
 
     /**
-     * Pre-decode the WAVs, video sound and SVGs `source` names, and those of
+     * Pre-decode the audio files, video sound and SVGs `source` names, and those of
      * `accessed`, off the main thread via libuv's worker pool before `node:vm`
      * runs. Prevents both the 5s VM timeout and main-thread event-loop stalls
      * (which can drop Hyperswarm session connections during slow cold-disk

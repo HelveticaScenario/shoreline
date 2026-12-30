@@ -145,7 +145,7 @@ struct GrainsParams {
         "pitch of new grains: 0 plays at the file's own speed, each volt an octave",
         type = pitch, fold)]
     pitch: PolySignal,
-    #[input("the WAV file to granulate")]
+    #[input("the audio file to granulate")]
     wav: Wav,
     #[input(
         "grains spawn while high; each new gate restarts the `loopCount` tally",
@@ -227,7 +227,7 @@ fn grains_derive_lane_count(params: &GrainsParams) -> usize {
 
 const GRAINS_DOCS: ModuleDocs = ModuleDocs {
     summary: "Granular sampler",
-    description: "Sprays short overlapping grains from a WAV file while the gate is high, for \
+    description: "Sprays short overlapping grains from an audio file while the gate is high, for \
                   time-stretched textures, frozen moments and shimmering clouds. Pitch and \
                   position are independent, so a sample can be played slowly without dropping \
                   in pitch.",

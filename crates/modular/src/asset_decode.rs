@@ -72,19 +72,29 @@ fn decode_media_audio_file(
     Ok(Some((entry, info)))
 }
 
-/// Decode a WAV file and extract RIFF/BPM metadata without holding any cache
-/// lock (safe on a worker thread).
+/// Longest compressed sample decoded into memory, in seconds. A WAV's length is
+/// bounded by its file size, but a small compressed file can hold hours.
+const MAX_COMPRESSED_SAMPLE_SECONDS: u64 = 2 * 60 * 60;
+
+/// Decode an audio file and its metadata without holding any cache lock (safe
+/// on a worker thread). The file's content, not its extension, decides how it
+/// is read; only a RIFF file carries pitch, loops and cue points.
 fn decode_wav_file(
     path: &str,
     full_path: &Path,
     mtime: SystemTime,
 ) -> Result<(WavCacheEntry, WavLoadInfo)> {
-    let decoded = media_audio::decode_audio(full_path, None)
-        .map_err(|e| napi::Error::from_reason(format!("Failed to read WAV file: {e}")))?
-        .ok_or_else(|| {
-            napi::Error::from_reason(format!("WAV file has no audio: {}", full_path.display()))
-        })?;
+    let read_error = |e: std::io::Error| {
+        napi::Error::from_reason(format!("Failed to read {}: {e}", full_path.display()))
+    };
+    let mut file = std::fs::File::open(full_path).map_err(read_error)?;
+    let is_riff = wav_metadata::is_riff(&mut file).map_err(read_error)?;
+    let max_seconds = (!is_riff).then_some(MAX_COMPRESSED_SAMPLE_SECONDS);
+    let decoded = media_audio::decode_audio(full_path, max_seconds)
+        .map_err(|e| napi::Error::from_reason(format!("Failed to read audio file: {e}")))?
+        .ok_or_else(|| napi::Error::from_reason(format!("no audio in {}", full_path.display())))?;
     let file_sample_rate = decoded.sample_rate as f32;
+    let bit_depth = decoded.bit_depth.unwrap_or(32) as u16;
     let channels = decoded.channels;
     let num_channels = channels.len();
     let frame_count = channels.first().map_or(0, Vec::len);
@@ -107,27 +117,29 @@ fn decode_wav_file(
         detected_frame_size,
     ));
 
-    // Extract RIFF metadata (re-open file for a clean read)
-    let mut riff_file = std::fs::File::open(full_path).map_err(|e| {
-        napi::Error::from_reason(format!(
-            "Failed to open WAV for metadata: {} ({})",
-            full_path.display(),
-            e
-        ))
-    })?;
-    let metadata = wav_metadata::extract(
-        &mut riff_file,
-        frame_count as u64,
-        Some(full_path),
-        Some(&mono_for_analysis),
-    )
-    .map_err(|e| {
-        napi::Error::from_reason(format!(
-            "Failed to extract WAV metadata from {}: {}",
-            full_path.display(),
-            e
-        ))
-    })?;
+    let metadata = if is_riff {
+        wav_metadata::extract(
+            &mut file,
+            frame_count as u64,
+            Some(full_path),
+            Some(&mono_for_analysis),
+        )
+        .map_err(|e| {
+            napi::Error::from_reason(format!(
+                "Failed to extract WAV metadata from {}: {}",
+                full_path.display(),
+                e
+            ))
+        })?
+    } else {
+        wav_metadata::from_audio(
+            decoded.sample_rate,
+            frame_count as u64,
+            bit_depth,
+            full_path,
+            &mono_for_analysis,
+        )
+    };
 
     let info = build_wav_load_info(
         path,
@@ -144,7 +156,7 @@ fn decode_wav_file(
     Ok((entry, info))
 }
 
-/// Load the WAV file at `path` into `cache` unless it holds it unchanged,
+/// Load the audio file at `path` into `cache` unless it holds it unchanged,
 /// decoding with the lock released. `path` is a workspace or built-in path
 /// (see `asset_file`), and is also the cache key a `Wav` parameter uses to
 /// find the decoded audio. A workspace file decoded across a workspace change

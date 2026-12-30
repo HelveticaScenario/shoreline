@@ -1,8 +1,9 @@
 //! Decodes the audio track of a media file (mp4, m4v, mov, mkv, webm, ogg,
-//! mp3, flac, wav) into per-channel f32 samples.
+//! opus, mp3, flac, aiff, wav) into per-channel f32 samples.
 
 use std::ffi::c_int;
 use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::ptr::NonNull;
 
@@ -39,6 +40,9 @@ const SUPPORTED_CODECS: &str = "AAC, ALAC, FLAC, MP3, Opus, Vorbis and PCM";
 pub(crate) struct DecodedAudio {
     pub channels: Vec<Vec<f32>>,
     pub sample_rate: u32,
+    /// Bits per sample the file stores. `None` for a lossy codec, which has no
+    /// fixed depth.
+    pub bit_depth: Option<u32>,
 }
 
 /// Decodes the first audio track of `path`. `Ok(None)` means the file has no
@@ -50,7 +54,9 @@ pub(crate) fn decode_audio(
     path: &Path,
     max_duration_seconds: Option<u64>,
 ) -> Result<Option<DecodedAudio>, String> {
-    let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let mut file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let is_ogg =
+        starts_with_ogg(&mut file).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let file_len = file.metadata().map_or(0, |m| m.len());
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -85,12 +91,14 @@ pub(crate) fn decode_audio(
             &codec_params,
             file_len,
             max_duration_seconds,
+            is_ogg,
             path,
         );
     }
     let container_rate = track.codec_params.sample_rate.unwrap_or(0);
     let container_frames = track.codec_params.n_frames;
     let coded_bits_per_sample = track.codec_params.bits_per_coded_sample;
+    let bit_depth = track.codec_params.bits_per_sample;
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| {
@@ -152,7 +160,21 @@ pub(crate) fn decode_audio(
         check_duration_limit(&channels, max_frames, max_duration_seconds, path)?;
     }
 
-    Ok(finish_decoded_audio(channels, sample_rate))
+    let stated_frames = container_frames.filter(|_| is_ogg);
+    Ok(finish_decoded_audio(
+        channels,
+        sample_rate,
+        bit_depth,
+        stated_frames,
+    ))
+}
+
+/// Whether `file` is an Ogg file. Leaves the file at its start.
+fn starts_with_ogg(file: &mut File) -> std::io::Result<bool> {
+    let mut magic = Vec::with_capacity(4);
+    file.by_ref().take(4).read_to_end(&mut magic)?;
+    file.rewind()?;
+    Ok(magic == b"OggS")
 }
 
 /// Reads the next packet belonging to `track_id`, returning `Ok(None)` at EOF
@@ -227,13 +249,26 @@ fn check_duration_limit(
     ))
 }
 
-fn finish_decoded_audio(channels: Vec<Vec<f32>>, sample_rate: u32) -> Option<DecodedAudio> {
+/// Cuts `channels` to `stated_frames`, the length an Ogg stream states: the
+/// demuxer leaves the end padding on a stream that fits in a page or two.
+fn finish_decoded_audio(
+    mut channels: Vec<Vec<f32>>,
+    sample_rate: u32,
+    bit_depth: Option<u32>,
+    stated_frames: Option<u64>,
+) -> Option<DecodedAudio> {
+    if let Some(frames) = stated_frames.filter(|&frames| frames > 0) {
+        for channel in &mut channels {
+            channel.truncate(frames as usize);
+        }
+    }
     if channels.first().is_none_or(Vec::is_empty) {
         return None;
     }
     Some(DecodedAudio {
         channels,
         sample_rate,
+        bit_depth,
     })
 }
 
@@ -460,6 +495,7 @@ fn decode_opus(
     codec_params: &CodecParameters,
     file_len: u64,
     max_duration_seconds: Option<u64>,
+    is_ogg: bool,
     path: &Path,
 ) -> Result<Option<DecodedAudio>, String> {
     let header = match codec_params.extra_data.as_deref() {
@@ -519,17 +555,32 @@ fn decode_opus(
         }
         // Trim both header pre-skip and any container-supplied leading trim
         // without double-trimming when a container reports the same skip on
-        // leading packets.
-        let start = pre_skip_remaining
-            .max(packet.trim_start() as usize)
-            .min(frames);
+        // leading packets. In an Ogg file the header and the stated length
+        // settle both ends: the demuxer reports the end padding of a stream
+        // that fits in one page as a leading trim.
+        let (trim_start, trim_end) = if is_ogg {
+            (0, 0)
+        } else {
+            (packet.trim_start() as usize, packet.trim_end() as usize)
+        };
+        let start = pre_skip_remaining.max(trim_start).min(frames);
         pre_skip_remaining = pre_skip_remaining.saturating_sub(start);
-        let end = frames.saturating_sub(packet.trim_end() as usize).max(start);
+        let end = frames.saturating_sub(trim_end).max(start);
         append_frames(&mut channels, &pcm[start * stride..end * stride], stride);
         check_duration_limit(&channels, max_frames, max_duration_seconds, path)?;
     }
 
-    Ok(finish_decoded_audio(channels, OPUS_SAMPLE_RATE))
+    // An Ogg Opus stream's stated length counts the pre-skip (RFC 7845 §4).
+    let stated_frames = codec_params
+        .n_frames
+        .filter(|_| is_ogg)
+        .map(|frames| frames.saturating_sub(header.pre_skip as u64));
+    Ok(finish_decoded_audio(
+        channels,
+        OPUS_SAMPLE_RATE,
+        None,
+        stated_frames,
+    ))
 }
 
 #[cfg(test)]
@@ -810,6 +861,7 @@ mod tests {
             &params,
             1024,
             Some(10),
+            false,
             Path::new("ogg.opus"),
         )
         .unwrap()
@@ -850,6 +902,7 @@ mod tests {
             &params,
             1024,
             Some(10),
+            false,
             Path::new("ogg.opus"),
         )
         .unwrap()
@@ -886,7 +939,15 @@ mod tests {
                 .with_sample_rate(OPUS_SAMPLE_RATE)
                 .with_extra_data(opus_head_v1(1, 0, gain_q78));
             let mut reader = VecFormatReader::new(packets);
-            decode_opus(&mut reader, 0, &params, 2048, max_secs, Path::new("t.opus"))
+            decode_opus(
+                &mut reader,
+                0,
+                &params,
+                2048,
+                max_secs,
+                false,
+                Path::new("t.opus"),
+            )
         };
 
         let unity = decode_with(0, Some(10), true).unwrap().unwrap();
@@ -959,6 +1020,7 @@ mod tests {
             &params,
             4096,
             Some(10),
+            false,
             Path::new("quad.opus"),
         )
         .unwrap()

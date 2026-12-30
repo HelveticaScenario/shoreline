@@ -28,7 +28,7 @@ const ASSET_DETAILS: Record<AssetKind, string> = {
     image: 'Image',
     syx: 'DX7 voices',
     video: 'Video',
-    wav: 'WAV file',
+    wav: 'Audio file',
 };
 
 /** A path to offer, and the words shown beside it. */
