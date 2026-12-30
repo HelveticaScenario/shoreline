@@ -1,10 +1,44 @@
 import { useTransport } from '../app/transportStore';
+import { executeCommand } from '../keybindings/commands';
 import { KeyboardMidiButton } from './KeyboardMidiButton';
+import { useCommandKeysText } from './KeyChips';
 import { Badge } from './ui';
+
+const TAP_TEMPO = 'shoreline.tapTempo';
 
 interface TransportDisplayProps {
     onToggleLink?: (enabled: boolean) => void;
     linkDisabled?: boolean;
+}
+
+/** The tempo, which taps on the beat set. `bpm` is null before the engine has
+ *  given one. */
+function TempoButton({ bpm }: { bpm: number | null }) {
+    const keys = useCommandKeysText(TAP_TEMPO);
+    const tap = (event: Event) => executeCommand(TAP_TEMPO, undefined, event);
+    const shown = bpm?.toFixed(0) ?? '---';
+    return (
+        <button
+            type="button"
+            className="transport-tempo"
+            aria-label={`Tap tempo, ${bpm === null ? 'not set' : `${shown} BPM`}`}
+            title={`Tempo (BPM). Click${keys ? `, or press ${keys},` : ''} on the beat to tap a new one.`}
+            // A press lands on the beat; the click follows its release.
+            onPointerDown={(event) => {
+                if (event.button === 0) {
+                    tap(event.nativeEvent);
+                }
+            }}
+            // Only a key's click has no pointer press before it.
+            onClick={(event) => {
+                if (event.detail === 0) {
+                    tap(event.nativeEvent);
+                }
+            }}
+        >
+            {shown}
+        </button>
+    );
 }
 
 export function TransportDisplay({
@@ -17,6 +51,7 @@ export function TransportDisplay({
     if (!transport) {
         return (
             <div className="transport-display">
+                <TempoButton bpm={null} />
                 <span className="transport-position transport-dim">---.--</span>
                 <KeyboardMidiButton />
             </div>
@@ -46,10 +81,7 @@ export function TransportDisplay({
 
     return (
         <div className="transport-display">
-            {/* Tempo */}
-            <span className="transport-tempo" title="Tempo (BPM)">
-                {bpm.toFixed(0)}
-            </span>
+            <TempoButton bpm={bpm} />
 
             {/* Time signature */}
             <span

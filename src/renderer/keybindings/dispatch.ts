@@ -36,6 +36,9 @@ export interface DispatchOptions {
      * context menu leaves this false — it focuses the editor before dispatch.
      */
     requireEditorFocus?: boolean;
+    /** The event that asked for it, which a registry command takes after its
+     *  args. */
+    event?: Event;
 }
 
 /**
@@ -50,7 +53,7 @@ export function dispatchCommand(
     options?: DispatchOptions,
 ): boolean {
     if (getCommand(id)) {
-        executeCommand(id, args);
+        executeCommand(id, args, options?.event);
         return true;
     }
     if (runSurfaceCommand(id, args)) {

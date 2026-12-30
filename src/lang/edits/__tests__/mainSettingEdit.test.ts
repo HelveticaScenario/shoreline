@@ -3,13 +3,15 @@ import { describe, expect, test } from 'vitest';
 import {
     computeSetMainGainEdit,
     computeSetMainOpacityEdit,
+    computeSetTempoEdit,
 } from '@shoreline/lang';
 import { applied } from './trackEdits';
 
 describe.each([
     ['$setMainGain', computeSetMainGainEdit],
     ['$v.setMainOpacity', computeSetMainOpacityEdit],
-])('the Main fader that writes %s', (SET, compute) => {
+    ['$setTempo', computeSetTempoEdit],
+])('the control that writes %s', (SET, compute) => {
     const master = (source: string, value = 0.4) =>
         applied(source, compute(source, value));
 

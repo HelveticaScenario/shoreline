@@ -165,6 +165,11 @@ The mixers (`mixer/MixerController.ts`), the control panel
    keyframe call is found there by the text from before the drag, which is how those
    records still have it.
 
+Tapping the tempo, with its key or in the header (`app/tapTempo.ts`,
+`app/tempoChange.ts`), is a control move too: the engine's clock takes the value, `$setTempo` is rewritten or added, and a
+run of taps is one undo step. While nothing plays, only the shown buffer's code
+changes. In a session the host writes the code and moves everyone's clock.
+
 The mixers' faders and knobs share their gestures (`mixer/useControlGesture.ts`): a
 drag and a key held down each end in one commit. In a session, moving a control
 locks it for the others, and a peer that takes the lock cancels the gesture. The
@@ -219,7 +224,8 @@ the code can take the value.
   those that change how code and the performance view look. Main sends changes
   back, hand edits included.
 - **Commands** are registered by name (`keybindings/commands.ts`), and the menu,
-  command palette and keymap run them from there.
+  command palette and keymap run them from there. One run by a key or a click also
+  takes that event, which times a tapped tempo.
 - **Look.** Colors, type sizes, spacing and corners come from `design/tokens.css`
   for the page and `design/tokens.ts` for Monaco and canvases. Dialogs, buttons,
   banners, tabs and form fields come from `components/ui/`, which wraps Base UI

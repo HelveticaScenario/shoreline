@@ -17,7 +17,11 @@ import {
 } from './clockSync';
 import { ComingRun } from './comingRun';
 import type { AdoptedRun } from './hostAdoptPlaying';
-import { resetSwitchToAwait, scheduleRunClock } from './hostRunClock';
+import {
+    resetSwitchToAwait,
+    retimeClock,
+    scheduleRunClock,
+} from './hostRunClock';
 import { buildRunCommand } from './hostRunCommand';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import type { SessionHostBridge } from './sessionTypesInternal';
@@ -42,6 +46,7 @@ export class HostPlaybackController {
         private readonly broadcastPlayback: (
             command: SessionPlaybackCommand,
         ) => void,
+        private readonly broadcastClock: (clock: SessionClockState) => void,
     ) {}
 
     getClock(): SessionClockState {
@@ -191,12 +196,36 @@ export class HostPlaybackController {
         if (playing === null || this.lastPlayback?.kind !== 'run') {
             return false;
         }
+        if (intent.kind === 'tempo') {
+            this.retime(intent.value);
+        }
         const source = withControlPlaying(playing, intent, options);
         if (source === null) {
             return false;
         }
         this.lastPlayback = { ...this.lastPlayback, source };
         return true;
+    }
+
+    /** Plays on at `tempo` everywhere, from the same place in the bar. */
+    private retime(tempo: number): void {
+        const now = Date.now();
+        const settled = settleClockAtHostMs(this.clock, now);
+        if (settled.tempo === tempo && (settled.nextTempo ?? tempo) === tempo) {
+            return;
+        }
+        this.clock = retimeClock(settled, now, tempo);
+        const last = this.lastPlayback;
+        // A run that waits for its bar lands by the clock it plays with.
+        if (
+            last?.kind === 'run' &&
+            last.atBar !== undefined &&
+            hostMsAtBar(last.clock, last.atBar) > now
+        ) {
+            this.lastPlayback = { ...last, clock: { ...this.clock } };
+        }
+        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
+        this.broadcastClock({ ...this.clock });
     }
 
     /**
@@ -253,7 +282,7 @@ export class HostPlaybackController {
         trigger: QueuedTrigger,
         senderId: string,
     ): SessionPlaybackCommand {
-        const { bufferPath, source, transport } = run;
+        const { bufferPath, landingTransport: transport, source } = run;
         this.forgetRun(run);
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);

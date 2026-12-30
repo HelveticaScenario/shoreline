@@ -157,6 +157,10 @@ before it plays, and sets the clock to the values that run gives, so they can
 come from a variable or a calculation. A patch that sets neither plays at 120 BPM
 in 4/4.
 
+Tapping the tempo changes it without an update. The host moves its clock from the
+same place in the bar, a change that waits for its bar included, and sends it to
+every guest as a `clock` message.
+
 Guests measure how far their computer's time is from the host's by exchanging
 pings, trusting the quickest replies most (`guestClockSync.ts`, `clockSync.ts`).
 The engine turns that into a position in the bar

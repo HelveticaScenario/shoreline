@@ -53,6 +53,27 @@ export function resetSwitchToAwait(
 }
 
 /**
+ * `clock`, settled at `now`, at `tempo` from then on. The bar carries on from
+ * where it is, and a pending change keeps its bar and takes the tempo too.
+ */
+export function retimeClock(
+    clock: SessionClockState,
+    now: number,
+    tempo: number,
+): SessionClockState {
+    // Playback still on its way starts at the time it was given.
+    const isUnderWay = clock.playing && now > clock.originHostMs;
+    return {
+        ...clock,
+        ...(isUnderWay
+            ? { originBar: barAtHostMs(clock, now), originHostMs: now }
+            : {}),
+        ...(clock.nextTempo === undefined ? {} : { nextTempo: tempo }),
+        tempo,
+    };
+}
+
+/**
  * The clock after committing a run at `now` (from a clock already settled at
  * `now`) and the bar the run lands on. A run that
  * starts playback, or an immediate run that switches buffer, restarts the

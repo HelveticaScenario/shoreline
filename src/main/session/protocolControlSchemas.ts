@@ -1,8 +1,11 @@
 import { z } from 'zod';
-import type {
-    RemoteCursorState,
-    SemanticControlIntent,
-    SessionControlApplyEvent,
+import {
+    MAX_TEMPO,
+    MIN_TEMPO,
+    type RemoteCursorState,
+    type SemanticControlIntent,
+    type SessionControlApplyEvent,
+    type TempoControl,
 } from '../../shared/sessionTypes';
 import {
     VIDEO_BLENDS,
@@ -285,8 +288,15 @@ const KeyframesIntentSchema = z.object({
     ops: z.array(KeyframesOpSchema).max(64),
 });
 
+const TempoControlSchema = z.object({
+    bufferPath: z.string().min(1).max(1024),
+    kind: z.literal('tempo'),
+    value: z.number().min(MIN_TEMPO).max(MAX_TEMPO),
+}) satisfies z.ZodType<TempoControl>;
+
 export const SessionControlApplySchema: z.ZodType<SessionControlApplyEvent> =
     z.discriminatedUnion('kind', [
+        TempoControlSchema,
         z.object({
             bufferPath: z.string().min(1).max(1024),
             group: GroupPathSchema,
@@ -366,6 +376,7 @@ const ScopeConfigPatchSchema = z.object({
 
 export const RpcControlCommitSchema: z.ZodType<SemanticControlIntent> =
     z.discriminatedUnion('kind', [
+        TempoControlSchema,
         z.object({
             bufferPath: z.string().min(1).max(1024),
             codeOnly: z.boolean().optional(),

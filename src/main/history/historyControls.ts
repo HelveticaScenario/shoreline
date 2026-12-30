@@ -19,6 +19,8 @@ export function controlKeyOf(intent: SemanticControlIntent): string | null {
                 intent.group,
                 intent.label,
             ]);
+        case 'tempo':
+            return JSON.stringify([intent.kind, intent.bufferPath]);
         case 'mixer': {
             const { action } = intent;
             return JSON.stringify([

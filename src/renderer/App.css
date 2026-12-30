@@ -250,9 +250,31 @@
 }
 
 .transport-tempo {
-    color: var(--text-primary);
     min-width: 2.5em;
+    min-height: var(--control-md);
+    padding: 0 var(--space-1);
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-base);
+    font-variant-numeric: tabular-nums;
     text-align: right;
+    cursor: pointer;
+    user-select: none;
+    transition:
+        border-color var(--transition-fast),
+        color var(--transition-fast);
+}
+
+.transport-tempo:hover {
+    border-color: var(--border-strong);
+}
+
+.transport-tempo:active {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
 }
 
 .transport-dim {

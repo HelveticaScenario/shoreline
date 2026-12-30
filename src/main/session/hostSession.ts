@@ -119,9 +119,16 @@ export class HostSession implements HostRpcTarget {
                 }
             },
         });
-        this.playback = new HostPlaybackController(bridge, (command) => {
-            this.peerRegistry.broadcastControl({ command, type: 'playback' });
-        });
+        this.playback = new HostPlaybackController(
+            bridge,
+            (command) =>
+                this.peerRegistry.broadcastControl({
+                    command,
+                    type: 'playback',
+                }),
+            (clock) =>
+                this.peerRegistry.broadcastControl({ clock, type: 'clock' }),
+        );
         this.slotClaims = new HostSlotClaims({
             broadcastControl: (msg) => this.peerRegistry.broadcastControl(msg),
             docs: this.docs,

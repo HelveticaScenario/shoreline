@@ -20,7 +20,7 @@ const A_ORIGIN_MS = 1_000_220;
 const SWITCH_MS = A_ORIGIN_MS + 8_000;
 
 function controller(): HostPlaybackController {
-    return new HostPlaybackController(makeBridge(), vi.fn());
+    return new HostPlaybackController(makeBridge(), vi.fn(), vi.fn());
 }
 
 async function runAt(
