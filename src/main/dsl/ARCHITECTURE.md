@@ -20,7 +20,8 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
 1. **Stamp.** The engine gives the run a number. Control moves made after it are
    applied over the new patch, so it must come before the compile.
 2. **Decode.** Samples, drawings and video sound the text names load on worker
-   threads (`src/main/slotRunExecution.ts`).
+   threads (`src/main/slotRunExecution.ts`). A load cannot be stopped, so a run
+   that replaces one still loading the same file joins that load.
 3. **Check and compile.** `patchExecution.ts` has `@shoreline/lang` check and lower
    the patch. The language server strips the types
    (`src/main/languageService/compileRequests.ts`).

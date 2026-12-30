@@ -13,8 +13,9 @@ export class PatchRuns {
 
     /**
      * Compiles with `compile`, then runs what it gave with `apply`. Null when
-     * something ended the run first, which aborts the signal `compile` gets so
-     * that it settles at once. `queued` runs start at a bar or a beat.
+     * something ended the run first, however `compile` settles then: that
+     * aborts the signal it gets, so that it settles soon. `queued` runs start
+     * at a bar or a beat.
      */
     async run<C, R>(
         queued: boolean,
@@ -25,7 +26,15 @@ export class PatchRuns {
         const run = { ended: new AbortController(), queued };
         this.waiting = run;
         const root = this.workspace();
-        const compiled = await compile(run.ended.signal);
+        let compiled: C;
+        try {
+            compiled = await compile(run.ended.signal);
+        } catch (error) {
+            if (run.ended.signal.aborted) {
+                return null;
+            }
+            throw error;
+        }
         if (this.waiting !== run) {
             return null;
         }

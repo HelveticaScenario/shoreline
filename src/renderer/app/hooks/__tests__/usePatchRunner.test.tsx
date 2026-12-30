@@ -537,6 +537,50 @@ describe("the mixer's buffer", () => {
         expect(mixer.edits.showsTracks()).toBe(false);
     });
 
+    test.each(['Immediate', 'NextBar'] as const)(
+        'leaves no edit marks to a new untitled one that takes its id (%s)',
+        async (trigger) => {
+            const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+            await playInSession(runner, 'untitled-1', trigger);
+            runner.setBuffers([]);
+            act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+            runner.setBuffers([untitled('lead: $saw(2)')]);
+            // The controls still reach the patch that plays.
+            expect(getSlotRunState()).toMatchObject({
+                bufferId: null,
+                source: null,
+                sourceId: 'untitled-1',
+            });
+            await act(() => runner.stopLocal());
+            expect(getSlotRunState().sourceId).toBeNull();
+        },
+    );
+
+    test('takes the edit marks along when it is saved, and keeps them when that closes', async () => {
+        const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+        await playInSession(runner, 'untitled-1');
+        const marks = { bufferId: '/w/song.sl', source: 'kick: $saw(1)' };
+        runner.setBuffers([savedAt('/w/song.sl', 'untitled-1')]);
+        expect(getSlotRunState()).toMatchObject(marks);
+        runner.setBuffers([]);
+        expect(getSlotRunState()).toMatchObject(marks);
+    });
+
+    test('takes the edit marks along when it is saved, over an open file too', async () => {
+        const file = savedAt('/w/song.sl');
+        const runner = mountRunner(undefined, [
+            file,
+            untitled('kick: $saw(1)'),
+        ]);
+        await playInSession(runner, 'untitled-1');
+        act(() => runner.renameRunningBuffer('untitled-1', '/w/song.sl'));
+        runner.setBuffers([file]);
+        expect(getSlotRunState()).toMatchObject({
+            bufferId: '/w/song.sl',
+            source: 'kick: $saw(1)',
+        });
+    });
+
     test('is gone when an untitled one closed before its update applied', async () => {
         inSession.current = false;
         const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
