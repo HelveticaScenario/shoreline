@@ -31,6 +31,10 @@ export interface ConnectedGuest {
     peer: SessionPeer;
     openFiles: Set<string>;
     activeAssetStreams: Map<string, AbortController>;
+    /** When it last sent anything. */
+    lastHeardMs: number;
+    /** The hashes of the assets it has reported that it holds. */
+    readonly heldAssets: Set<string>;
 }
 
 export interface HostPeerCallbacks {
@@ -206,6 +210,8 @@ export class HostPeerRegistry {
         const guest: ConnectedGuest = {
             activeAssetStreams: new Map(),
             channels: entry.channels,
+            heldAssets: new Set(),
+            lastHeardMs: Date.now(),
             openFiles: new Set(),
             peer,
         };
@@ -339,6 +345,7 @@ export class HostPeerRegistry {
                             pendingJoinId = reqId;
                         }
                     } else if (peerId) {
+                        this.noteHeard(peerId);
                         this.callbacks.onGuestControl(peerId, msg);
                     }
                 },
@@ -352,6 +359,7 @@ export class HostPeerRegistry {
                     } catch {
                         return;
                     }
+                    this.noteHeard(peerId);
                     const guest = this.guests.get(peerId);
                     if (!guest || !guest.openFiles.has(normalized)) {
                         return;
@@ -371,6 +379,13 @@ export class HostPeerRegistry {
             clearHelloTimer();
             this.pendingSockets.delete(socket);
             socket.destroy();
+        }
+    }
+
+    private noteHeard(peerId: string): void {
+        const guest = this.guests.get(peerId);
+        if (guest) {
+            guest.lastHeardMs = Date.now();
         }
     }
 

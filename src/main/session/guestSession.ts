@@ -38,7 +38,10 @@ import {
     requestPromoteUntitled,
     requestUntitledBuffer,
 } from './guestOpenEditors';
-import type { GuestPrepareRequest } from './guestPrepareAssets';
+import type {
+    GuestFetchRequest,
+    GuestPrepareRequest,
+} from './guestPrepareAssets';
 import { GuestTransport } from './guestTransport';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { sanitizeControlApplyEvent } from './protocolControlSchemas';
@@ -219,6 +222,10 @@ export class GuestSession implements GuestMessageContext {
 
     onPrepareAssets = (request: GuestPrepareRequest): void => {
         this.localAssets.onPrepareAssets(request);
+    };
+
+    onFetchAssets = (request: GuestFetchRequest): void => {
+        this.localAssets.onFetchAssets(request);
     };
 
     sendDocState = (filePath: string): void => {
@@ -443,6 +450,14 @@ export class GuestSession implements GuestMessageContext {
             'playbackStop',
             {},
         ) as Promise<SessionPlaybackCommand>;
+    }
+
+    async cancelQueuedUpdate(): Promise<boolean> {
+        const res = (await this.transport.sendRpc(
+            'cancelQueuedUpdate',
+            {},
+        )) as { ok?: boolean } | null;
+        return Boolean(res?.ok);
     }
 
     async cancelAssetSync(): Promise<boolean> {

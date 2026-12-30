@@ -3169,6 +3169,9 @@ registerIPCHandler('SESSION_PLAYBACK_RUN', (bufferPath, trigger, accepted) =>
 registerIPCHandler('SESSION_PLAYBACK_STOP', () =>
     sessionManager.requestPlaybackStop(),
 );
+registerIPCHandler('SESSION_CANCEL_QUEUED_UPDATE', () =>
+    sessionManager.cancelQueuedUpdate(),
+);
 registerSessionEditingHandlers(registerIPCHandler, sessionManager);
 
 app.on('ready', () => {

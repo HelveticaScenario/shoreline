@@ -109,22 +109,36 @@ export interface AssetManifestEntry {
     kind: AssetKind;
 }
 
-/** Synced Play / Update / Stop command broadcast by the Host. */
+/** Synced Play / Update / Stop / Cancel command broadcast by the Host. */
+export interface SessionRunCommand {
+    kind: 'run';
+    /** Workspace-relative path of the patch buffer to execute. */
+    bufferPath: string;
+    /** Exact source snapshot to compile so every peer runs identical code. */
+    source: string;
+    trigger: QueuedTrigger;
+    atBar?: number;
+    clock: SessionClockState;
+    senderId: string;
+    seq: number;
+}
+
 export type SessionPlaybackCommand =
+    | SessionRunCommand
     | {
-          kind: 'run';
-          /** Workspace-relative path of the patch buffer to execute. */
-          bufferPath: string;
-          /** Exact source snapshot to compile so every peer runs identical code. */
-          source: string;
-          trigger: QueuedTrigger;
-          atBar?: number;
+          kind: 'stop';
           clock: SessionClockState;
           senderId: string;
           seq: number;
       }
     | {
-          kind: 'stop';
+          /** Drops the update that waits for its bar or beat. */
+          kind: 'cancel';
+          /**
+           * What plays instead, for a peer that has only the cancelled update.
+           * Null for the host, whose engine always has it.
+           */
+          run: SessionRunCommand | null;
           clock: SessionClockState;
           senderId: string;
           seq: number;

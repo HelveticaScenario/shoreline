@@ -13,6 +13,7 @@ import { cachedFacetParamResolver } from './facetParamResolver';
 import type { TextEdit } from './changes/changes';
 import type { Moment } from './changes/moments';
 import { SharedBuffer } from './sharedBuffers';
+import { playingSourceIn } from './standing';
 import type { WorkspaceDocStore } from './workspaceDoc';
 
 export interface HostSlotClaimsDeps {
@@ -59,6 +60,8 @@ export class HostSlotClaims {
     private readonly paramResolver: () => FacetParamResolver | undefined;
     /** The buffer that plays, and those that an update waits for. */
     private buffers: SharedBuffer[] = [];
+    /** Which waiting run the buffers are kept for, to be put back as they were. */
+    private hold: number | null = null;
 
     constructor(private readonly deps: HostSlotClaimsDeps) {
         this.paramResolver = cachedFacetParamResolver(deps.getSchemas);
@@ -111,6 +114,10 @@ export class HostSlotClaims {
     /** Attributes a text edit in a buffer that plays or is about to. */
     handleTextMutation(mutation: DocTextMutation): void {
         const { beforeText, filePath, kind } = mutation;
+        if (this.hold !== null && !this.deps.playback.cancellable) {
+            this.keepFor(null);
+            this.dropIdle();
+        }
         const author = mutation.author ?? this.deps.hostId();
         const buffer = this.bufferAt(filePath, beforeText);
         if (!buffer) {
@@ -194,8 +201,8 @@ export class HostSlotClaims {
     /** Forgets the buffers that neither play nor are awaited. */
     private dropIdle(): void {
         this.buffers = this.buffers.filter(
-            ({ isAwaited, path }) =>
-                isAwaited || this.deps.playback.isPlayingBuffer(path),
+            ({ isAwaited, isKept, path }) =>
+                isAwaited || isKept || this.deps.playback.isPlayingBuffer(path),
         );
     }
 
@@ -254,6 +261,7 @@ export class HostSlotClaims {
         normalized,
         senderId,
     }: Omit<AskedRun, 'run' | 'source' | 'trigger'>): void {
+        this.keepBefore();
         const cleared = this.claims.clearExcept(normalized);
         for (const buffer of this.buffers) {
             const playing = this.deps.playback.playingSource(buffer.path);
@@ -271,9 +279,70 @@ export class HostSlotClaims {
         }
     }
 
+    /** Keeps every buffer as it is before a run that can still be cancelled. */
+    private keepBefore(): void {
+        const { docs, playback } = this.deps;
+        const { cancellable } = playback;
+        const hold = cancellable?.hold ?? null;
+        // Runs that land together are cancelled together.
+        if (hold === this.hold) {
+            return;
+        }
+        this.keepFor(null);
+        if (!cancellable) {
+            return;
+        }
+        const path = cancellable.before.activeBufferPath;
+        const playing = path && playingSourceIn(cancellable.before, path);
+        const text = path && docs.getContent(path);
+        if (
+            path !== null &&
+            playing !== null &&
+            text !== null &&
+            !this.buffers.some((buffer) => buffer.path === path)
+        ) {
+            this.track(path, playing).become(
+                text,
+                this.deps.hostId(),
+                'format',
+            );
+        }
+        this.keepFor(hold);
+    }
+
+    private keepFor(hold: number | null): void {
+        this.hold = hold;
+        this.buffers.forEach((buffer) =>
+            hold === null ? buffer.letGo() : buffer.keep(),
+        );
+    }
+
+    /** Makes the edits of a cancelled run pending again. */
+    restoreCancelledRun(): void {
+        const { playback } = this.deps;
+        for (const buffer of this.buffers) {
+            const playing = playback.playingSource(buffer.path);
+            if (buffer.isKept) {
+                buffer.putBack(playing);
+                playback.layOut(buffer.path, buffer.playing);
+            } else {
+                buffer.playingIs(playing);
+            }
+        }
+        this.hold = null;
+        this.dropIdle();
+        const path = playback.getActiveBufferPath();
+        const cleared = this.claims.clearExcept(path);
+        const settled = path !== null && this.syncPlaying(path);
+        if (cleared || settled) {
+            this.broadcastClaims();
+        }
+    }
+
     /** Forgets every edit and claim when playback stops. */
     clearForStop(): void {
         this.buffers = [];
+        this.hold = null;
         if (this.claims.clearExcept(null)) {
             this.broadcastClaims();
         }

@@ -133,18 +133,38 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    needs anything they were not shown.
 2. **Check.** Run the result without playing it. Any error refuses the update,
    and only the sender sees it.
-3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
-   and builds its modules (`hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
+3. **Fetch.** Guests download the samples they lack (`hostAssetFetches.ts`). The
+   update leaves the line meanwhile and the others go first. Once every guest has
+   them it joins the end of the line, and is composed again on what plays by then,
+   where a control that another update set meanwhile keeps that value.
+   A guest that cannot get a sample stops the update.
+4. **Prepare.** Every computer compiles the text and builds its modules
+   (`hostRunPreparation.ts`, `hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
    `src/main/sessionPatchStaging.ts`). The host waits for all of them, but goes
-   on without a guest that cannot build the patch or has stopped answering. A
-   guest that cannot get a sample stops the update.
-4. **Commit.** The host picks where in the bar count the update lands: the next
+   on without a guest that cannot build the patch or has stopped answering: ten
+   seconds without a word from it, or longer without progress.
+5. **Commit.** The host picks where in the bar count the update lands: the next
    bar, the next beat, or a moment from now (`hostRunClock.ts`). It sends
    everyone the text and that position. Each engine already holds the finished
    patch and swaps it in when the position comes.
 
-Updates from different people land one after another. A newer update by the same
-person, or a stop, takes the place of theirs.
+Updates from different people wait in one line (`hostRunLine.ts`) and land one
+after another. A newer update by the same person, or a stop, takes the place of
+theirs.
+
+An engine holds one waiting patch, and a newer one replaces it and plays its
+edits too. So an update never moves one of the same buffer that waits for its
+bar: it lands with it, or, when it is too late for that bar, commits only once
+that one has landed. An immediate update still plays both at once.
+
+Cancel Queued Update cancels for everyone. It ends the sender's own bar or beat
+update if that is still being prepared, and otherwise the one that waits for its bar,
+whoever sent it, with all that lands with it. The host refuses once the bar is too
+near for word to reach every guest. It remembers what played before the waiting
+update (`standing.ts`) and whose each edit was, so the edits of a cancelled update
+are pending again, along with what was typed since. The cancel names the update that
+plays on, for a guest that never had it: one that joined during the wait got only
+the cancelled one.
 
 ## One clock
 
@@ -213,7 +233,8 @@ them in a folder laid out like the host's, so patches need no changes.
   checked against a schema (`protocolSchemas.ts`, `protocolControlSchemas.ts`),
   and every path must stay inside the workspace (`hostWorkspaceFs.ts`).
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
-  place in a preparing update all end when it leaves.
+  place in a preparing update all end when it leaves. One that goes silent without
+  leaving is not waited for again until it is heard from.
 - **All peers run the same version.** A change to the messages changes the topic
   in `roomCode.ts`, so different versions never meet.
 - **Slow work stays off the main thread**, since a stalled one drops

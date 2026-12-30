@@ -180,6 +180,7 @@ const INVOKE_METHODS = {
         sendLiveControl: 'SESSION_SEND_LIVE_CONTROL',
         playbackRun: 'SESSION_PLAYBACK_RUN',
         playbackStop: 'SESSION_PLAYBACK_STOP',
+        cancelQueuedUpdate: 'SESSION_CANCEL_QUEUED_UPDATE',
         openSharedEditor: 'SESSION_OPEN_SHARED_EDITOR',
         createUntitled: 'SESSION_CREATE_UNTITLED',
         closeSharedEditor: 'SESSION_CLOSE_SHARED_EDITOR',

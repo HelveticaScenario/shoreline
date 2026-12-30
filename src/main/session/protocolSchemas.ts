@@ -107,21 +107,30 @@ const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
     z.record(z.string(), SessionControlLockSchema),
 );
 
+const SessionRunCommandSchema = z.object({
+    atBar: z.number().finite().optional(),
+    bufferPath: z.string(),
+    clock: SessionClockStateSchema,
+    kind: z.literal('run'),
+    senderId: z.string(),
+    seq: z.number().int().nonnegative(),
+    source: z.string(),
+    trigger: QueuedTriggerSchema,
+});
+
 const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
-        z.object({
-            atBar: z.number().finite().optional(),
-            bufferPath: z.string(),
-            clock: SessionClockStateSchema,
-            kind: z.literal('run'),
-            senderId: z.string(),
-            seq: z.number().int().nonnegative(),
-            source: z.string(),
-            trigger: QueuedTriggerSchema,
-        }),
+        SessionRunCommandSchema,
         z.object({
             clock: SessionClockStateSchema,
             kind: z.literal('stop'),
+            senderId: z.string(),
+            seq: z.number().int().nonnegative(),
+        }),
+        z.object({
+            clock: SessionClockStateSchema,
+            kind: z.literal('cancel'),
+            run: SessionRunCommandSchema.nullable(),
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
@@ -250,6 +259,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         source: z.string(),
         syncId: z.string().min(1).max(128),
         type: z.literal('prepareAssets'),
+    }),
+    z.object({
+        assets: z.array(AssetManifestEntrySchema),
+        syncId: z.string().min(1).max(128),
+        type: z.literal('fetchAssets'),
     }),
     z.object({
         syncId: z.string().min(1).max(128),

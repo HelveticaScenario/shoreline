@@ -112,7 +112,7 @@ describe('an edit to the incoming buffer committed before a reset switch lands',
             nextOriginBar: 4,
             nextResetBar: true,
         });
-        expect(playback.resetSwitchLandingMs('b.sl', 'NextBar')).toBeNull();
+        expect(playback.landingToAwaitMs('b.sl', 'NextBar')).toBeNull();
     });
 
     it('waits for the switch when it is too close to land with it, then lands in the restarted bars', async () => {
@@ -120,12 +120,12 @@ describe('an edit to the incoming buffer committed before a reset switch lands',
         const playback = await switchPending();
 
         vi.setSystemTime(SWITCH_MS - 100);
-        expect(playback.resetSwitchLandingMs('b.sl', 'NextBar')).toBe(
-            SWITCH_MS,
+        expect(playback.landingToAwaitMs('b.sl', 'NextBar')).toBe(
+            SWITCH_MS + 50,
         );
         // A run of another buffer replaces the switch instead of waiting.
-        expect(playback.resetSwitchLandingMs('c.sl', 'NextBar')).toBeNull();
-        expect(playback.resetSwitchLandingMs('b.sl', 'Immediate')).toBeNull();
+        expect(playback.landingToAwaitMs('c.sl', 'NextBar')).toBeNull();
+        expect(playback.landingToAwaitMs('b.sl', 'Immediate')).toBeNull();
 
         const edit = await runAt(playback, SWITCH_MS, 'b.sl', PATCH_B_EDIT);
         expect(edit.clock.originHostMs).toBe(SWITCH_MS);
