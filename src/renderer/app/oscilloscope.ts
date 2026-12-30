@@ -50,12 +50,7 @@ export const drawOscilloscope = (
         return;
     }
 
-    // Semi-transparent fill so the video backdrop reads through.
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = tokens.color.bg.primary;
-    ctx.globalAlpha = 0.65;
-    ctx.fillRect(0, 0, width, height);
-    ctx.globalAlpha = 1;
     paintOscilloscope(
         ctx,
         { height, pixelRatio: window.devicePixelRatio || 1, width },

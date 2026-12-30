@@ -132,8 +132,6 @@ export function drawEq(
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.width, g.height);
-    ctx.fillStyle = tokens.color.bg.primary;
-    ctx.fillRect(0, 0, g.width, g.height);
     paintEq(ctx, g, scratch, state);
 }
 

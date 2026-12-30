@@ -15,7 +15,6 @@
     height: 100%;
     box-sizing: border-box;
     border: 1px solid var(--border-subtle);
-    background: var(--bg-overlay);
     font-family: var(--font-mono);
     color: var(--text-secondary);
     user-select: none;

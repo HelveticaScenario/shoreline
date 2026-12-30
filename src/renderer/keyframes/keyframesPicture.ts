@@ -15,14 +15,13 @@ export function keyframesPicture(panel: KeyframesPanel): BlockPicture {
     return {
         height: () => KEYFRAMES_GRAPH_HEIGHT + READOUT_HEIGHT,
         paint: (ctx, width) => {
-            const { accent, bg, status, text } = tokens.color;
+            const { accent, status, text } = tokens.color;
             const geometry = makeGeometry(width, KEYFRAMES_GRAPH_HEIGHT);
             const shown = shownKeyframes(panel);
             const { lane, lanes, output, playhead, wrap } = shown;
             paintKeyframes(ctx, geometry, {
                 ...shown,
                 activeHandle: null,
-                handleGround: bg.primary,
                 handles: panel.pen.on
                     ? []
                     : curveHandles(geometry, lanes[lane] ?? [], wrap),

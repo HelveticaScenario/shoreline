@@ -118,9 +118,6 @@ export interface KeyframesDrawState {
     wrap: boolean;
     /** The edited lane's curve handles. */
     handles: CurveHandle[];
-    /** What shows inside the hollow handles, or null for whatever is behind
-     *  the canvas. */
-    handleGround: string | null;
     /** `index:kind` of the hovered or dragged handle. */
     activeHandle: string | null;
     grid: number;
@@ -223,11 +220,7 @@ function drawHandles(
         }
         // Cover the curve inside so the handle reads as hollow.
         ctx.save();
-        if (state.handleGround === null) {
-            ctx.globalCompositeOperation = 'destination-out';
-        } else {
-            ctx.fillStyle = state.handleGround;
-        }
+        ctx.fillStyle = tokens.color.bg.primary;
         ctx.fill();
         ctx.restore();
         ctx.stroke();
