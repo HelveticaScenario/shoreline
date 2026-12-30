@@ -11,8 +11,9 @@ const { electronAPI, editorNow, inSession } = vi.hoisted(() => ({
         executeDSL: vi.fn(),
         getStandingRuns: vi.fn(),
         languageServer: { patchClosed: vi.fn() },
-        session: { playbackRun: vi.fn() },
+        session: { cancelQueuedUpdate: vi.fn(), playbackRun: vi.fn() },
         synthesizer: {
+            cancelQueuedUpdate: vi.fn(),
             getModuleParams: vi.fn(),
             getVideoMix: vi.fn(),
             stop: vi.fn(),
@@ -26,7 +27,8 @@ vi.mock('../../../session/sessionBridge', async (importActual) => ({
     activeSessionBufferPath: (bufferId: string) =>
         inSession.current ? bufferId : null,
     isInMultiplayerSession: () => inSession.current,
-    toSessionBufferPath: (bufferId: string) => bufferId,
+    toSessionBufferPath: (bufferId: string) =>
+        bufferId === 'own.sl' ? null : bufferId,
 }));
 // The mixer writes no code here, so the editor stays out.
 vi.mock('../../editGesture', () => ({ gestureOn: () => null }));
@@ -178,6 +180,108 @@ beforeEach(() => {
     electronAPI.synthesizer.getVideoMix.mockResolvedValue(null);
     editorNow.current = null;
     inSession.current = false;
+});
+
+describe('cancelling the queued update', () => {
+    const { session, synthesizer } = electronAPI;
+
+    test('asks the host in a session, and drops it once the host says so', async () => {
+        const { runner } = opened();
+        inSession.current = true;
+        await act(() => runner.cancelQueued());
+        expect(session.cancelQueuedUpdate).toHaveBeenCalledOnce();
+        expect(synthesizer.cancelQueuedUpdate).not.toHaveBeenCalled();
+        act(() =>
+            runner.applySessionPlayback({ kind: 'cancel', run: null } as never),
+        );
+        expect(synthesizer.cancelQueuedUpdate).toHaveBeenCalledOnce();
+    });
+
+    describe('in a session it joined', () => {
+        const command = (seq: number) => ({
+            bufferPath: 'song.sl',
+            kind: 'run',
+            seq,
+            source: `kick: $saw(${seq})`,
+            trigger: 'NextBar',
+        });
+        const plays = (
+            runner: ReturnType<typeof mountRunner>,
+            seq: number,
+            result: object,
+        ) => {
+            electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, ...result });
+            return act(async () =>
+                runner.applySessionPlayback(command(seq) as never),
+            );
+        };
+        const cancel = (runner: ReturnType<typeof mountRunner>) =>
+            act(async () =>
+                runner.applySessionPlayback({
+                    kind: 'cancel',
+                    run: command(1),
+                } as never),
+            );
+        const sources = () =>
+            electronAPI.executeDSL.mock.calls.map(([{ source }]) => source);
+        const queued = { queued: true, updateId: 2 };
+        const atOnce = { queued: false, updateId: 1 };
+
+        beforeEach(() => {
+            inSession.current = true;
+        });
+
+        test('goes on with what plays', async () => {
+            const { runner } = opened();
+            await plays(runner, 1, atOnce);
+            await plays(runner, 2, queued);
+            await cancel(runner);
+            act(() => runner.settleQueuedUpdate(transport(1, 2)));
+            expect(sources()).toEqual(['kick: $saw(1)', 'kick: $saw(2)']);
+        });
+
+        test('plays what the others go on with when it has only the cancelled one', async () => {
+            const { runner } = opened();
+            await plays(runner, 2, atOnce);
+            await cancel(runner);
+            expect(sources()).toEqual(['kick: $saw(2)', 'kick: $saw(1)']);
+        });
+
+        test('plays it when the cancelled one landed before word came', async () => {
+            const { runner } = opened();
+            await plays(runner, 1, atOnce);
+            await plays(runner, 2, queued);
+            await cancel(runner);
+            expect(sources()).toHaveLength(2);
+            await act(async () => runner.settleQueuedUpdate(transport(2)));
+            expect(sources().at(-1)).toBe('kick: $saw(1)');
+        });
+
+        test('leaves a buffer of its own playing', async () => {
+            const { runner } = opened();
+            electronAPI.executeDSL.mockResolvedValue(PLAYED);
+            await act(() => runner.submit('Immediate', 'own.sl'));
+            await plays(runner, 2, queued);
+            await cancel(runner);
+            expect(sources()).toHaveLength(2);
+        });
+
+        test('drops an update of its own that waits, for itself only', async () => {
+            const { runner } = opened();
+            electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, ...queued });
+            await act(() => runner.submit('NextBar', 'own.sl'));
+            await act(() => runner.cancelQueued());
+            expect(synthesizer.cancelQueuedUpdate).toHaveBeenCalledOnce();
+            expect(session.cancelQueuedUpdate).not.toHaveBeenCalled();
+        });
+    });
+
+    test('drops it at once outside a session', async () => {
+        const { runner } = opened();
+        await act(() => runner.cancelQueued());
+        expect(synthesizer.cancelQueuedUpdate).toHaveBeenCalledOnce();
+        expect(session.cancelQueuedUpdate).not.toHaveBeenCalled();
+    });
 });
 
 describe('a run', () => {
@@ -535,6 +639,50 @@ describe("the mixer's buffer", () => {
         runner.setBuffers([untitled('lead: $saw(2)')]);
         expect(savedPath()).toBeNull();
         expect(mixer.edits.showsTracks()).toBe(false);
+    });
+
+    test.each(['Immediate', 'NextBar'] as const)(
+        'leaves no edit marks to a new untitled one that takes its id (%s)',
+        async (trigger) => {
+            const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+            await playInSession(runner, 'untitled-1', trigger);
+            runner.setBuffers([]);
+            act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+            runner.setBuffers([untitled('lead: $saw(2)')]);
+            // The controls still reach the patch that plays.
+            expect(getSlotRunState()).toMatchObject({
+                bufferId: null,
+                source: null,
+                sourceId: 'untitled-1',
+            });
+            await act(() => runner.stopLocal());
+            expect(getSlotRunState().sourceId).toBeNull();
+        },
+    );
+
+    test('takes the edit marks along when it is saved, and keeps them when that closes', async () => {
+        const runner = mountRunner(undefined, [untitled('kick: $saw(1)')]);
+        await playInSession(runner, 'untitled-1');
+        const marks = { bufferId: '/w/song.sl', source: 'kick: $saw(1)' };
+        runner.setBuffers([savedAt('/w/song.sl', 'untitled-1')]);
+        expect(getSlotRunState()).toMatchObject(marks);
+        runner.setBuffers([]);
+        expect(getSlotRunState()).toMatchObject(marks);
+    });
+
+    test('takes the edit marks along when it is saved, over an open file too', async () => {
+        const file = savedAt('/w/song.sl');
+        const runner = mountRunner(undefined, [
+            file,
+            untitled('kick: $saw(1)'),
+        ]);
+        await playInSession(runner, 'untitled-1');
+        act(() => runner.renameRunningBuffer('untitled-1', '/w/song.sl'));
+        runner.setBuffers([file]);
+        expect(getSlotRunState()).toMatchObject({
+            bufferId: '/w/song.sl',
+            source: 'kick: $saw(1)',
+        });
     });
 
     test('is gone when an untitled one closed before its update applied', async () => {

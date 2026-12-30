@@ -524,6 +524,7 @@ export const IPC_CHANNELS = {
     SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    SESSION_CANCEL_QUEUED_UPDATE: 'modular:session:cancel-queued-update',
     ...SESSION_EDITING_CHANNELS,
     ...HISTORY_CHANNELS,
     SESSION_ON_STATE: 'modular:session:on-state',
@@ -867,6 +868,7 @@ export interface IPCHandlers
         accepted: readonly SessionNeededEdit[],
     ) => Promise<SessionPlaybackRunResult>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
+    [IPC_CHANNELS.SESSION_CANCEL_QUEUED_UPDATE]: () => Promise<boolean>;
     // Multiplayer session (push from main to renderer)
     [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;
     [IPC_CHANNELS.SESSION_ON_YJS_UPDATE]: (

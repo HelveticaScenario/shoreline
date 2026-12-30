@@ -47,12 +47,17 @@ export async function requestUntitledBuffer(
 ): Promise<{ path: string }> {
     const res = (await mirror.transport.sendRpc('createUntitled', {
         content,
-    })) as OpenEditorsReply & { path: string; state: string };
+    })) as OpenEditorsReply & {
+        id: string;
+        path: string;
+        state: string;
+    };
     mirror.docs.ensureDoc(
         res.path,
         undefined,
         new Uint8Array(Buffer.from(res.state, 'base64')),
     );
+    mirror.docs.setId(res.path, res.id);
     applyOpenEditorsReply(mirror, res);
     return { path: res.path };
 }
@@ -67,8 +72,10 @@ export async function requestPromoteUntitled(
         content,
         filePath: normalizeRelativePath(filePath),
         untitledPath: normalizeRelativePath(untitledPath),
-    })) as { path: string; savedContent: string };
-    mirror.docs.rename(normalizeRelativePath(untitledPath), res.path);
-    mirror.docs.markSaved(res.path, res.savedContent);
-    return res;
+    })) as { id: string; path: string; savedContent: string };
+    const { id, path, savedContent } = res;
+    mirror.docs.rename(normalizeRelativePath(untitledPath), path);
+    mirror.docs.setId(path, id);
+    mirror.docs.markSaved(path, savedContent);
+    return { path, savedContent };
 }

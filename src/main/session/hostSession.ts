@@ -8,6 +8,7 @@ import type {
     HostSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
+    SessionAssetSyncState,
     SessionControlApplyEvent,
     SessionNeededEdit,
     SessionPlaybackCommand,
@@ -19,10 +20,11 @@ import type {
 import { sanitizeCursor } from './clockSync';
 import { adoptedRun } from './hostAdoptPlaying';
 import { HostAssetBarrier, type AssetProgressUpdate } from './hostAssetBarrier';
+import { HostAssetFetches } from './hostAssetFetches';
 import { HostAssetStore } from './hostAssetStore';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
-import { HostHeldGates } from './hostHeldGates';
+import { HeldGates } from './heldGates';
 import {
     applyHostControlEvent,
     type HostControlDeps,
@@ -69,6 +71,7 @@ export class HostSession implements HostRpcTarget {
 
     private readonly assetStore: HostAssetStore;
     private readonly assetBarrier: HostAssetBarrier;
+    private readonly assetFetches: HostAssetFetches;
     readonly docs: WorkspaceDocStore;
     private readonly files: HostFileStore;
     readonly peerRegistry: HostPeerRegistry;
@@ -76,7 +79,7 @@ export class HostSession implements HostRpcTarget {
     private readonly slotClaims: HostSlotClaims;
     private readonly runner: HostPlaybackRunner;
     private readonly controlQueue: HostControlCommitQueue;
-    private readonly heldGates = new HostHeldGates();
+    private readonly heldGates = new HeldGates();
     private readonly initialPlaying: HostSessionOptions['initialPlaying'];
 
     readonly history: SessionHostBridge['history'];
@@ -85,7 +88,7 @@ export class HostSession implements HostRpcTarget {
 
     constructor(
         private readonly bridge: SessionHostBridge,
-        private readonly createSwarm: () => Hyperswarm,
+        private readonly createSwarm: (roomCode: string) => Hyperswarm,
         workspaceRoot: string,
         options: HostSessionOptions,
     ) {
@@ -95,10 +98,15 @@ export class HostSession implements HostRpcTarget {
             ? normalizeRoomCode(options.roomCode)
             : generateRoomCode();
         this.assetStore = new HostAssetStore(workspaceRoot);
-        this.assetBarrier = new HostAssetBarrier((state) => {
-            this.peerRegistry.broadcastControl({ state, type: 'assetSync' });
+        const showAssetSync = () => {
+            this.peerRegistry.broadcastControl({
+                state: this.getAssetSync(),
+                type: 'assetSync',
+            });
             this.emitState();
-        });
+        };
+        this.assetBarrier = new HostAssetBarrier(showAssetSync);
+        this.assetFetches = new HostAssetFetches(showAssetSync);
         this.docs = new WorkspaceDocStore({
             onNetworkUpdate: (filePath, update, { excludePeerId }) => {
                 const payload = this.docs.encodeUpdateWire(update);
@@ -237,6 +245,7 @@ export class HostSession implements HostRpcTarget {
                 onPeerDisconnected: (peerId) => {
                     this.bridge.onCursor?.({ cursor: null, peerId });
                     this.assetBarrier.handlePeerDisconnected(peerId);
+                    this.assetFetches.handlePeerDisconnected(peerId);
                     this.slotClaims.releaseLocksOf(peerId);
                     for (const release of this.heldGates.releaseAll(peerId)) {
                         this.onControlApply(release, peerId);
@@ -246,6 +255,7 @@ export class HostSession implements HostRpcTarget {
         );
         this.runner = new HostPlaybackRunner({
             assetBarrier: this.assetBarrier,
+            assetFetches: this.assetFetches,
             assetStore: this.assetStore,
             bridge,
             controlQueue: this.controlQueue,
@@ -262,7 +272,7 @@ export class HostSession implements HostRpcTarget {
 
     getSnapshot(): SessionSnapshot {
         return {
-            assetSync: this.assetBarrier.getState(),
+            assetSync: this.getAssetSync(),
             claims: this.slotClaims.getClaimsSnapshot(),
             clockOffsetMs: 0,
             controlLocks: this.slotClaims.getControlLocksSnapshot(),
@@ -279,6 +289,13 @@ export class HostSession implements HostRpcTarget {
             status: this.status,
             workspaceRoot: this.workspaceRoot,
         };
+    }
+
+    /** What the guests are downloading, to show everyone. */
+    private getAssetSync(): SessionAssetSyncState | null {
+        return (
+            this.assetFetches.getShown()?.state ?? this.assetBarrier.getState()
+        );
     }
 
     isConnected(): boolean {
@@ -328,7 +345,7 @@ export class HostSession implements HostRpcTarget {
 
         this.emitState(true);
 
-        const swarm = this.createSwarm();
+        const swarm = this.createSwarm(this.roomCode);
         this.swarm = swarm;
         swarm.on('connection', (socket: Duplex) => {
             this.peerRegistry.handleConnection(socket);
@@ -386,7 +403,7 @@ export class HostSession implements HostRpcTarget {
 
     private async runDispose(): Promise<void> {
         this.slotClaims.dispose();
-        this.runner.abortHostPrepare();
+        this.runner.cancelPending();
         this.assetBarrier.cancel();
         await this.peerRegistry.disposeAll();
         this.files.clearPendingOpens();
@@ -617,6 +634,10 @@ export class HostSession implements HostRpcTarget {
         return this.runner.run(bufferPath, trigger, senderId, accepted);
     }
 
+    cancelQueuedUpdate(senderId = this.peerRegistry.selfId): boolean {
+        return this.runner.cancelQueued(senderId);
+    }
+
     cancelAssetSync(): boolean {
         return this.runner.cancelAssetSync();
     }
@@ -632,6 +653,7 @@ export class HostSession implements HostRpcTarget {
 
     onAssetSyncProgress(peerId: string, update: AssetProgressUpdate): void {
         this.assetBarrier.handlePeerProgress(peerId, update);
+        this.assetFetches.handlePeerProgress(peerId, update);
     }
 
     loadFile(

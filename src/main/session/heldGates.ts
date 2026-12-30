@@ -3,10 +3,10 @@ import type { SessionControlApplyEvent } from '../../shared/sessionTypes';
 type GateEvent = Extract<SessionControlApplyEvent, { kind: 'button' }>;
 
 /**
- * The momentary buttons each peer holds down, so that every peer lets go of
- * them when the peer holding them leaves the session.
+ * The momentary buttons each peer holds down, so that they are let go of when
+ * that peer leaves the session, or a guest loses the host it hears them from.
  */
-export class HostHeldGates {
+export class HeldGates {
     private readonly byPeer = new Map<string, Map<string, GateEvent>>();
 
     /** Note `event` from `peerId` when it presses or releases a momentary button. */

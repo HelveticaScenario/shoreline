@@ -1,9 +1,10 @@
 import type { QueuedTrigger } from '@modular/core';
 import type { SessionClockState } from '../../shared/sessionTypes';
-import { barAtHostMs, barsPerMsOf, hostMsAtBar } from './clockSync';
+import { barAtHostMs, barsPerMsOf } from './clockSync';
 import type { PatchTransport } from './sessionTypesInternal';
 
-const PLAY_START_LEAD_MS = 220;
+/** How long every peer has to hear of something before it happens. */
+export const PLAY_START_LEAD_MS = 220;
 
 /**
  * The bar a quantized run committed at `now` lands on, in the bars of
@@ -26,41 +27,64 @@ function quantizedLanding(
     return Math.ceil(earliest / beatStep) * beatStep;
 }
 
+/** A committed run that waits for its bar in every engine. */
+export interface WaitingRun {
+    atBar: number;
+    /** The host time `atBar` comes. */
+    landsMs: number;
+}
+
 /**
- * When a quantized run of the buffer a pending transport-resetting switch
- * brings in (`clock` settled at `now`) cannot land with that switch, the host
- * time the switch lands at, which the run waits for so it lands in the
- * restarted transport's bars. Null for any other run.
+ * How long after its bar a run counts as waiting: an engine whose clock runs
+ * slightly behind the host's still holds it.
  */
-export function resetSwitchToAwait(
+const LANDING_MARGIN_MS = 50;
+/** Bars this close are the same bar, whatever rounding made of them. */
+const SAME_BAR = 1e-6;
+
+/**
+ * The host time a quantized run waits for before it commits, or null when it
+ * can commit at `now` (`clock` settled at `now`). An engine holds one waiting
+ * run and drops it for a newer one, which plays its edits too. So a run that
+ * cannot land with `waiting` commits only once that has landed, or it would
+ * take the edits of `waiting` to a later bar. A run of another buffer replaces
+ * `waiting` instead.
+ */
+export function landingToAwait(
     clock: SessionClockState,
     now: number,
     trigger: QueuedTrigger,
+    waiting: WaitingRun | null,
     switchingBuffer: boolean,
 ): number | null {
     if (
         trigger === 'Immediate' ||
         switchingBuffer ||
         !clock.playing ||
-        clock.nextResetBar !== true ||
-        clock.nextOriginBar === undefined
+        waiting === null
     ) {
         return null;
     }
-    return quantizedLanding(clock, now, trigger) > clock.nextOriginBar
-        ? hostMsAtBar(clock, clock.nextOriginBar)
-        : null;
+    const landedMs = waiting.landsMs + LANDING_MARGIN_MS;
+    const landsWithIt =
+        now < waiting.landsMs &&
+        quantizedLanding(clock, now, trigger) <= waiting.atBar + SAME_BAR;
+    return landsWithIt || now >= landedMs ? null : landedMs;
 }
 
 /**
  * `clock`, settled at `now`, at `tempo` from then on. The bar carries on from
- * where it is, and a pending change keeps its bar and takes the tempo too.
+ * where it is, and a pending change keeps its bar and takes the tempo too. While
+ * another patch plays until that change, only the change takes it.
  */
 export function retimeClock(
     clock: SessionClockState,
     now: number,
     tempo: number,
 ): SessionClockState {
+    if (clock.nextResetBar) {
+        return { ...clock, nextTempo: tempo };
+    }
     // Playback still on its way starts at the time it was given.
     const isUnderWay = clock.playing && now > clock.originHostMs;
     return {
@@ -75,12 +99,11 @@ export function retimeClock(
 
 /**
  * The clock after committing a run at `now` (from a clock already settled at
- * `now`) and the bar the run lands on. A run that
- * starts playback, or an immediate run that switches buffer, restarts the
- * transport; a quantized run holds the active rate until `atBar`. A
- * quantized run of the buffer a pending reset switch brings in lands with
- * that switch, keeping its bar; one that cannot waits for it first
- * (`resetSwitchToAwait`).
+ * `now`) and the bar the run lands on. A run that starts playback, or an
+ * immediate run that switches buffer, restarts the transport; a quantized run
+ * holds the active rate until `atBar`. It never lands before `waiting`, a run
+ * of the same buffer whose edits it plays too; one that cannot land with it
+ * waits for it first (`landingToAwait`).
  */
 export function scheduleRunClock(
     clock: SessionClockState,
@@ -88,6 +111,7 @@ export function scheduleRunClock(
     trigger: QueuedTrigger,
     transport: PatchTransport,
     switchingBuffer: boolean,
+    waiting: WaitingRun | null,
 ): { clock: SessionClockState; atBar: number | undefined } {
     const {
         denominator: nextDen,
@@ -118,11 +142,12 @@ export function scheduleRunClock(
             : quantizedLanding(clock, now, trigger);
     if (
         atBar !== undefined &&
-        pendingResetSwitch &&
         !switchingBuffer &&
-        clock.nextOriginBar !== undefined
+        waiting !== null &&
+        now < waiting.landsMs &&
+        atBar <= waiting.atBar + SAME_BAR
     ) {
-        atBar = Math.max(atBar, clock.nextOriginBar);
+        atBar = waiting.atBar;
     }
     const rateChanged =
         nextTempo !== clock.tempo ||

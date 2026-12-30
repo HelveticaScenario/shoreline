@@ -237,6 +237,29 @@ describe('slot runs against the engine', () => {
         expect(engine.committed).toEqual([staged]);
     });
 
+    it('waits for the load of a sample that a run it replaces is still loading', async () => {
+        const { engine, runs } = slotRunsHarness();
+        const update = (signal: AbortSignal) => {
+            const started = runs.startSlotRun({
+                source: "kick: $sampler('/wavs/kick.wav', $clock.beat)",
+                sourceId: 'song',
+            });
+            return Promise.resolve(runs.prepareSlotRun(started, signal));
+        };
+        const replaced = new AbortController();
+        const first = update(replaced.signal);
+        await vi.waitFor(() => expect(engine.preloads).toHaveLength(1));
+        replaced.abort();
+        const second = update(new AbortController().signal);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(engine.preloads).toEqual(['/wavs/kick.wav']);
+        const settled = Promise.allSettled([first, second]);
+        engine.loadSamples();
+        // The file may have changed since, so it is asked for once more.
+        await vi.waitFor(() => expect(engine.preloads).toHaveLength(2));
+        await settled;
+    });
+
     it('notes for the history the file of each run', async () => {
         const { history, run } = slotRunsHarness();
         const sent = await run(['bass: $saw("c2")'], undefined, {

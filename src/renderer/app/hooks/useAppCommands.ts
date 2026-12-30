@@ -17,6 +17,7 @@ export interface AppCommandHandlers {
     stop: () => void;
     /** A tap on the beat at `atMs`, in the time of `performance.now()`. */
     tapTempo: (atMs: number) => void;
+    cancelQueuedUpdate: () => void;
     newFile: () => void;
     closeActiveBuffer: () => void;
     save: () => void;
@@ -98,7 +99,7 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
             ],
             [
                 'shoreline.cancelQueuedUpdate',
-                () => void electronAPI.synthesizer.cancelQueuedUpdate(),
+                () => run('cancelQueuedUpdate'),
                 {
                     category: 'Patch',
                     label: 'Cancel Queued Update',

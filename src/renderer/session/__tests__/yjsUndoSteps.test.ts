@@ -301,3 +301,25 @@ describe('undoing many steps in a long patch', () => {
         expect(take('undo')).toBe(added);
     }, 5000);
 });
+
+describe('undoing one edit of many lines', () => {
+    it('gives each line back, and the edit again on redo', async () => {
+        const lines = Array.from(
+            { length: 400 },
+            (_, i) => `t${i}: $saw('c${i % 5}', { fm: ${i}, sync: 2 })`,
+        );
+        const source = lines.join('\n');
+        const written = lines
+            .filter((_, i) => i % 7 !== 0)
+            .map((line) => line.replace('$saw', '$sine').replace(' 2 ', ' 3 '))
+            .join('\n');
+        const { binding, hostText, model, type } = await inSession(source);
+        type(0, written, source.length);
+        binding.undo('main.sl');
+        expect(model.getValue()).toBe(source);
+        expect(hostText()).toBe(source);
+        binding.redo('main.sl');
+        expect(model.getValue()).toBe(written);
+        expect(hostText()).toBe(written);
+    });
+});

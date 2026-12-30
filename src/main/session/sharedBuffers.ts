@@ -117,6 +117,28 @@ export class SharedBuffer {
         this.timeline.land(moment, author, withNeeds, playing);
     }
 
+    /** Whether it is remembered as it was before an update that waits. */
+    get isKept(): boolean {
+        return this.timeline.isKept;
+    }
+
+    /** Remembers the buffer before an update plays, in case it is cancelled. */
+    keep(): void {
+        this.timeline.keep();
+    }
+
+    letGo(): void {
+        this.timeline.letGo();
+    }
+
+    /**
+     * Makes pending again what the cancelled update played. `playing` is what
+     * plays instead, or null if none of the buffer does.
+     */
+    putBack(playing: string | null): void {
+        this.timeline.putBack(playing);
+    }
+
     /** Who holds each slot and facet that differs from what plays. */
     get owners(): SlotOwners {
         this.held = heldParts(

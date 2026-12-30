@@ -49,6 +49,7 @@ import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
+import { SessionReconnectBanner } from './components/SessionReconnectBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { TransportDisplay } from './components/TransportDisplay';
@@ -147,6 +148,7 @@ function App() {
         onFileSaved: keybindingsFile.onFileSaved,
         quotes: prettierOptions.quotes,
         refreshFileTree: workspace.refreshFileTree,
+        showError: errors.show,
         workspaceRoot: workspace.root,
     });
     const { buffers, activeBufferId, patchCode } = files;
@@ -398,6 +400,7 @@ function App() {
     );
 
     useAppCommands({
+        cancelQueuedUpdate: () => void patch.cancelQueued(),
         closeActiveBuffer: () => {
             if (activeBufferId) {
                 void files.closeBuffer(activeBufferId);
@@ -464,6 +467,7 @@ function App() {
                 />
             </header>
 
+            <SessionReconnectBanner onLeave={() => void session.leave()} />
             <SessionAssetSyncBanner
                 onCancel={() => void electronAPI.session.cancelAssetSync()}
             />

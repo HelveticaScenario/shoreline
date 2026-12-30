@@ -27,6 +27,7 @@ describe('the restart epoch of a run', () => {
                 trigger,
                 { denominator: 4, numerator: 4, tempo },
                 switchingBuffer,
+                null,
             ).clock.restartEpoch;
 
         expect(run(playing, 'Immediate', true)).toBe(4);
@@ -53,6 +54,21 @@ describe('a tempo that changes without a run', () => {
         const next = retimeClock(playing, 900, 60);
         expect(hostMsAtBar(next, 0)).toBe(1_000);
         expect(next.tempo).toBe(60);
+    });
+
+    it('leaves another patch as it plays until the change lands', () => {
+        const switching: SessionClockState = {
+            ...playing,
+            nextDenominator: 4,
+            nextNumerator: 4,
+            nextOriginBar: 4,
+            nextResetBar: true,
+            nextTempo: 90,
+        };
+        expect(retimeClock(switching, 6_000, 60)).toEqual({
+            ...switching,
+            nextTempo: 60,
+        });
     });
 
     it('reaches a change that waits for its bar', () => {

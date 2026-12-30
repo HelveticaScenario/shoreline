@@ -5,6 +5,7 @@ import type {
     SessionPeerAssetProgress,
 } from '../../shared/sessionTypes';
 import type { ConnectedGuest } from './hostPeers';
+import type { ControlMessage } from './protocolSchemas';
 import {
     createProgressThrottle,
     PROGRESS_INTERVAL_MS,
@@ -17,7 +18,14 @@ import {
  * compile can wait 30 s for a language server and then retry once.
  */
 export const PEER_STALL_MS = 75_000;
+/**
+ * How long a guest may send nothing at all before the host goes on without it.
+ * A guest that is there pings every few seconds, also while it compiles.
+ */
+export const PEER_SILENT_MS = 10_000;
 const STALL_CHECK_INTERVAL_MS = 1_000;
+/** A check this late means the host itself was held up, or its clock was set. */
+const LATE_CHECK_MS = 3_000;
 
 export interface AssetBarrierResult {
     ready: boolean;
@@ -37,6 +45,12 @@ export interface AssetProgressUpdate {
     prepareFailed?: boolean;
 }
 
+const isSilent = (
+    { lastHeardMs }: ConnectedGuest,
+    now: number,
+    listeningSinceMs = 0,
+): boolean => now - Math.max(lastHeardMs, listeningSinceMs) >= PEER_SILENT_MS;
+
 interface ActiveBarrier {
     syncId: string;
     /** The most assets any guest is downloading. */
@@ -47,6 +61,9 @@ interface ActiveBarrier {
     resolve: (result: AssetBarrierResult) => void;
     emitThrottle: ProgressThrottle<void>;
     lastHeardMs: Map<string, number>;
+    lastCheckMs: number;
+    /** What guests sent before this can still be unread. */
+    listeningSinceMs: number;
     stallTimer: ReturnType<typeof setInterval> | null;
 }
 
@@ -57,11 +74,12 @@ interface ActiveBarrier {
  * actually lacks a cached copy (avoiding any flicker when assets are cached
  * everywhere), resolving once all participating guests have the patch's assets
  * and staged the patch (or disconnects/cancels cleanly without deadlocking).
- * A guest silent for `PEER_STALL_MS` is dropped from the barrier and told to
- * cancel, and the run goes ahead without it, so one unresponsive guest never
- * holds Play/Update for the whole session; that guest compiles the patch when
- * the run arrives. A guest whose own staged compile fails is dropped the same
- * way; only a failure to fetch the shared assets fails the run.
+ * A guest that reports nothing for `PEER_STALL_MS`, or sends nothing at all for
+ * `PEER_SILENT_MS`, is dropped from the barrier and told to cancel, and the run
+ * goes ahead without it, so one unresponsive guest never holds Play/Update for
+ * the whole session; that guest compiles the patch when the run arrives. A
+ * guest whose own staged compile fails is dropped the same way; only a failure
+ * to fetch the shared assets fails the run.
  */
 export class HostAssetBarrier {
     private active: ActiveBarrier | null = null;
@@ -70,6 +88,8 @@ export class HostAssetBarrier {
         private readonly broadcastState: (
             state: SessionAssetSyncState | null,
         ) => void,
+        /** Runs once a guest has done its part without a failure. */
+        private readonly onPeerReady: (peerId: string) => void = () => {},
     ) {}
 
     isActive(): boolean {
@@ -89,21 +109,45 @@ export class HostAssetBarrier {
         guests: ReadonlyMap<string, ConnectedGuest>,
         source: string,
     ): Promise<AssetBarrierResult> {
+        return this.start(guests, (syncId) => ({
+            assets: [...assets],
+            bufferPath,
+            source,
+            syncId,
+            type: 'prepareAssets',
+        }));
+    }
+
+    /** Has the guests download `assets` without staging a patch. */
+    fetch(
+        assets: readonly AssetManifestEntry[],
+        guests: ReadonlyMap<string, ConnectedGuest>,
+    ): Promise<AssetBarrierResult> {
+        return this.start(guests, (syncId) => ({
+            assets: [...assets],
+            syncId,
+            type: 'fetchAssets',
+        }));
+    }
+
+    private start(
+        guests: ReadonlyMap<string, ConnectedGuest>,
+        messageFor: (syncId: string) => ControlMessage,
+    ): Promise<AssetBarrierResult> {
         // The new prepare supersedes the old one on every guest, which keeps
         // the downloads the two share.
         if (this.active) {
             this.finishActive({ ready: false }, this.active.revealed, false);
         }
-        if (guests.size === 0) {
-            return Promise.resolve({ ready: true });
-        }
-
         const syncId = randomUUID();
         const peers = new Map<string, SessionPeerAssetProgress>();
         const participatingGuests = new Map<string, ConnectedGuest>();
         const lastHeardMs = new Map<string, number>();
         const startMs = Date.now();
         for (const [peerId, guest] of guests) {
+            if (isSilent(guest, startMs)) {
+                continue;
+            }
             lastHeardMs.set(peerId, startMs);
             participatingGuests.set(peerId, guest);
             peers.set(peerId, {
@@ -115,6 +159,10 @@ export class HostAssetBarrier {
             });
         }
 
+        if (peers.size === 0) {
+            return Promise.resolve({ ready: true });
+        }
+
         return new Promise<AssetBarrierResult>((resolve) => {
             const barrier: ActiveBarrier = {
                 assetCount: 0,
@@ -124,7 +172,9 @@ export class HostAssetBarrier {
                     }
                 }, PROGRESS_INTERVAL_MS),
                 guests: participatingGuests,
+                lastCheckMs: startMs,
                 lastHeardMs,
+                listeningSinceMs: 0,
                 peers,
                 resolve,
                 revealed: false,
@@ -137,15 +187,9 @@ export class HostAssetBarrier {
                 STALL_CHECK_INTERVAL_MS,
             );
 
-            const assetList = [...assets];
+            const message = messageFor(syncId);
             for (const guest of participatingGuests.values()) {
-                guest.channels.sendControl({
-                    assets: assetList,
-                    bufferPath,
-                    source,
-                    syncId,
-                    type: 'prepareAssets',
-                });
+                guest.channels.sendControl(message);
             }
         });
     }
@@ -180,6 +224,8 @@ export class HostAssetBarrier {
         peer.done = update.done;
         if (update.error) {
             peer.error = update.error;
+        } else if (update.done) {
+            this.onPeerReady(peerId);
         }
         barrier.assetCount = Math.max(barrier.assetCount, update.assetCount);
 
@@ -214,13 +260,25 @@ export class HostAssetBarrier {
             return;
         }
         const now = Date.now();
+        if (Math.abs(now - barrier.lastCheckMs) >= LATE_CHECK_MS) {
+            barrier.listeningSinceMs = now;
+        }
+        barrier.lastCheckMs = now;
         let dropped = false;
         for (const [peerId, peer] of [...barrier.peers]) {
-            const heard = barrier.lastHeardMs.get(peerId) ?? now;
-            if (peer.done || now - heard < PEER_STALL_MS) {
+            const heard = Math.max(
+                barrier.lastHeardMs.get(peerId) ?? now,
+                barrier.listeningSinceMs,
+            );
+            const guest = barrier.guests.get(peerId);
+            if (
+                peer.done ||
+                (now - heard < PEER_STALL_MS &&
+                    !(guest && isSilent(guest, now, barrier.listeningSinceMs)))
+            ) {
                 continue;
             }
-            barrier.guests.get(peerId)?.channels.sendControl({
+            guest?.channels.sendControl({
                 syncId: barrier.syncId,
                 type: 'cancelPrepareAssets',
             });
