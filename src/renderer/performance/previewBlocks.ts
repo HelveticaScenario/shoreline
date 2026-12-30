@@ -21,7 +21,7 @@ class PreviewPanel {
     private drawn: VideoPreviewFrame | null = null;
     frame: VideoPreviewFrame | null = null;
 
-    constructor(private readonly view: VideoPreviewView) {}
+    constructor(readonly view: VideoPreviewView) {}
 
     paint(ctx: CanvasRenderingContext2D, zoneHeight: number): void {
         const { canvas, frame, view } = this;
@@ -54,16 +54,16 @@ export class PreviewBlocks implements InlineBlockSource {
 
     /** Takes the running patch's previews, and the ranges of their calls. */
     setPreviews(anchors: VideoPreviewAnchors): void {
-        // The ranges are one patch's, so while they stay, a picture that holds
-        // still keeps its last frame.
-        if (anchors.decorations !== this.anchors.decorations) {
-            this.panels = new Map(
-                anchors.zones.map(({ index, view }) => [
+        // A preview keeps its last frame until the running patch draws one.
+        this.panels = new Map(
+            anchors.zones.map(({ index, view }) => {
+                const panel = this.panels.get(index);
+                return [
                     index,
-                    new PreviewPanel(view),
-                ]),
-            );
-        }
+                    panel?.view === view ? panel : new PreviewPanel(view),
+                ];
+            }),
+        );
         this.anchors = anchors;
     }
 

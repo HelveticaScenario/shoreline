@@ -51,4 +51,32 @@ describe('PreviewBlocks', () => {
         previewFrames.publish(frame(2));
         expect(changed).toHaveBeenCalledTimes(1);
     });
+
+    it('keeps a frame over an update, while the preview shows the same view', () => {
+        const blocks = new PreviewBlocks();
+        const paints = () => {
+            const ctx = { translate: vi.fn() };
+            // Only a panel with a frame gets as far as moving the context.
+            try {
+                blocks
+                    .blocksIn(model)[0]
+                    .paint(ctx as unknown as CanvasRenderingContext2D, 1, 1);
+            } catch {
+                // The stub context paints nothing more.
+            }
+            return ctx.translate.mock.calls.length > 0;
+        };
+        blocks.setPreviews({ decorations: rangesAt(1), zones: [zone(0, 0)] });
+        const stop = blocks.onBlocksChange(() => {});
+        expect(paints()).toBe(false);
+        previewFrames.publish(frame(0));
+        blocks.setPreviews({ decorations: rangesAt(1), zones: [zone(0, 0)] });
+        expect(paints()).toBe(true);
+        blocks.setPreviews({
+            decorations: rangesAt(1),
+            zones: [{ ...zone(0, 0), view: 'waveform' }],
+        });
+        expect(paints()).toBe(false);
+        stop();
+    });
 });

@@ -3,7 +3,7 @@ import type { ScopeTraceLane } from './oscilloscope';
 import type { ScopeFrames } from './scopeFrames';
 import { mergeActiveMode } from './scopeViewState';
 
-/** What one engine poll holds for the lanes a pane draws. */
+/** What the engine's scope frames hold for the lanes a pane draws. */
 export interface PaneReading {
     lanes: ScopeTraceLane[];
     bufferKeys: ScopeBufferKey[];
@@ -19,7 +19,7 @@ export interface PaneReading {
     allGateOrTrig: boolean;
 }
 
-/** Read the lanes `laneKeys` name, or null when the poll has none of them. */
+/** Read the lanes `laneKeys` name, or null when `frames` has none of them. */
 export function readPane(
     laneKeys: readonly string[],
     frames: ScopeFrames,

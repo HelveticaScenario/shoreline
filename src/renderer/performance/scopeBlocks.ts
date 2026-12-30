@@ -1,5 +1,6 @@
 import type { editor } from 'monaco-editor';
 import { endLineOf, type ModelRanges } from '../app/modelAnchors';
+import type { LastPianoroll } from '../app/pianoroll/pianorollCanvases';
 import type { ScopeCanvases } from '../app/scopeCanvases';
 import type { ScopeView } from '../types/editor';
 import type { InlineBlock, InlineBlockSource } from './inlineBlocks';
@@ -12,6 +13,10 @@ export class ScopeBlocks implements InlineBlockSource {
     private decorations: ModelRanges | null = null;
     /** Each oscilloscope view's readouts, by view key. */
     private readouts = new Map<string, ScopeReadouts>();
+
+    /** What each piano roll showed when the views last changed, by view key.
+     *  It stays up until the running patch's roll is first drawn. */
+    private rolls = new Map<string, LastPianoroll>();
 
     constructor(private readonly canvases: ScopeCanvases) {}
 
@@ -28,7 +33,17 @@ export class ScopeBlocks implements InlineBlockSource {
                 this.readouts.get(key) ?? new ScopeReadouts(),
             ]),
         );
+        this.rolls = new Map(
+            views.flatMap(({ key }) => {
+                const last = this.lastRoll(key);
+                return last ? [[key, last]] : [];
+            }),
+        );
         this.canvases.setViews(views);
+    }
+
+    private lastRoll(key: string): LastPianoroll | undefined {
+        return this.canvases.lastRoll(key) ?? this.rolls.get(key);
     }
 
     blocksIn(model: editor.ITextModel): InlineBlock[] {
@@ -38,7 +53,7 @@ export class ScopeBlocks implements InlineBlockSource {
             const line = endLineOf(decorations, view.decorationIndex);
             if (line === null) return [];
             const picture = view.pianoroll
-                ? pianorollPicture(view.pianoroll, canvases.lastRoll(view.key))
+                ? pianorollPicture(view.pianoroll, this.lastRoll(view.key))
                 : scopePicture(view, canvases, this.readouts.get(view.key)!);
             return [{ ...picture, line: line - 1 }];
         });
