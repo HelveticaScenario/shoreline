@@ -53,6 +53,7 @@ import { registerSessionEditingHandlers } from './sessionEditingIpcHandlers';
 import {
     fromSessionRelativePath,
     isSessionUntitledPath,
+    normalizeLf,
     normalizeSessionRelPath,
     toSessionRelativePath,
 } from '../shared/sessionPaths';
@@ -112,6 +113,7 @@ import {
 import { setRunActivityTarget } from './runActivity';
 import { SyphonBridge, type SyphonStatus } from './syphon/SyphonBridge';
 import { syphonAction, type SyphonTarget } from './syphon/syphonTarget';
+import { withLineEndingsOf } from './lineEndings';
 import { requestCameraAccess, screenSource } from './liveSources';
 import {
     getPerformanceWindow,
@@ -1745,9 +1747,10 @@ registerIPCHandler('FS_LIST_FILES', () => {
 });
 
 // Patch files carry an invisible version-stamp block at the top; strip it so
-// the editor only ever sees the user's own source.
+// the editor only ever sees the user's own source. The editor holds every line
+// ending as `\n`, so positions in a patch are the same everywhere.
 function readEditorContent(absolutePath: string): string {
-    const content = fs.readFileSync(absolutePath, 'utf-8');
+    const content = normalizeLf(fs.readFileSync(absolutePath, 'utf-8'));
     return isPatchPath(absolutePath)
         ? stripPatchVersionStamp(content)
         : content;
@@ -1978,7 +1981,11 @@ registerIPCHandler(
                       )
                     : content;
 
-                fs.writeFileSync(absolutePath, toWrite, 'utf-8');
+                fs.writeFileSync(
+                    absolutePath,
+                    withLineEndingsOf(absolutePath, toWrite),
+                    'utf-8',
+                );
                 lastWrittenContent.set(absolutePath, content);
                 if (untitledId !== undefined) {
                     histories.recorder.noteUntitledSaved(
@@ -3106,7 +3113,11 @@ const sessionManager = new SessionManager({
         // Record before writing (under both raw and realpath spellings) so the
         // file watcher firing synchronously on write recognises our own save.
         noteOwnContent(absPath, content);
-        await fs.promises.writeFile(absPath, toWrite, 'utf-8');
+        await fs.promises.writeFile(
+            absPath,
+            withLineEndingsOf(absPath, toWrite),
+            'utf-8',
+        );
     },
 });
 

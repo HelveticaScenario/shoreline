@@ -64,3 +64,31 @@ test('during a session, a tab outside its workspace takes an outside change in i
     const shared = reload('/workspace/song.sl', 'a: $sine(1)', 'a: $sine(2)');
     expect(shared.docText()).toBe('a: $sine(1)');
 });
+
+test('a model with the line endings of Windows gets those of the app', () => {
+    const { model } = boundTextModel('a: $sine(1)\r\n', 'file:///w/a.sl.mts');
+    const typed: string[] = [];
+    function Tab() {
+        useBufferModels({
+            currentFile: '/w/a.sl',
+            editor: {
+                executeEdits: () => true,
+                getModel: () => model,
+                onDidChangeModel: () => ({ dispose: () => {} }),
+                pushUndoStop: () => true,
+                restoreViewState: () => {},
+                saveViewState: () => null,
+            } as unknown as editor.IStandaloneCodeEditor,
+            monaco: null,
+            onChange: (text) => typed.push(text),
+            openFiles: ['/w/a.sl'],
+            tabSize: 4,
+            value: 'a: $sine(1)\n',
+            viewStates: createEditorViewStates(),
+        });
+        return null;
+    }
+    mount(createElement(Tab));
+    expect(model.getValue()).toBe('a: $sine(1)\n');
+    expect(typed).toEqual([]);
+});

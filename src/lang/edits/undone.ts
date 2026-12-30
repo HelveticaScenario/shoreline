@@ -78,8 +78,13 @@ function undoneAs(
     });
     const textOf = (from: number, to: number) =>
         versionOf(all.slice(from, to), (_, i) => stays[from + i]).text;
+    /** Where each character is in the text, and where the text ends. */
+    const starts = [0];
+    all.forEach(({ text }, i) =>
+        starts.push(starts[i] + (stays[i] ? text.length : 0)),
+    );
     const moving = moves.flatMap(({ first, last, to }) => {
-        const [start, next] = [first, to].map((i) => textOf(0, i).length);
+        const [start, next] = [starts[first], starts[to]];
         const text = textOf(first, last + 1);
         return text === ''
             ? []
@@ -89,11 +94,12 @@ function undoneAs(
               ];
     });
     const breaks = at.flatMap((from, i) => {
+        if (from !== null || !left.stays[i]) {
+            return [];
+        }
         const next = at.slice(i).find((each) => each !== null) ?? all.length;
-        const start = textOf(0, next).length;
-        return from === null && left.stays[i]
-            ? [{ end: start, start, text: chars[i].text }]
-            : [];
+        const start = starts[next];
+        return [{ end: start, start, text: chars[i].text }];
     });
     const first = [...moving, ...breaks].sort((a, b) => a.start - b.start);
     return {

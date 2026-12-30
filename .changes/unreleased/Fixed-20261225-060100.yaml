@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'In a session, switching to another patch while one plays starts `$clock`''s triggers, `$drumMap` and `$clockDivider` from the first beat, as it does on your own. After Update Patch (Next Beat) they could stay silent until the next beat or bar.'
+time: 2026-12-25T06:01:00.000000-05:00

@@ -78,6 +78,74 @@ describe('gateFrom', () => {
         }
     });
 
+    describe("$arp's indexGate", () => {
+        function gates(source: string) {
+            const { patch } = runPatch(source);
+            const arp = patch.modules.find((m) => m.moduleType === '$arp')!;
+            const ids = new Map(patch.modules.map((m) => [m.id, m.moduleType]));
+            const read = (gate: unknown) =>
+                (gate as Cable[] | undefined)?.map((c) => [
+                    ids.get(c.module),
+                    c.port,
+                    c.lane,
+                ]);
+            return {
+                gate: read(arp.params.gate),
+                indexGate: read(arp.params.indexGate),
+            };
+        }
+
+        test("follows a pattern index's _gate beside the notes' own", () => {
+            expect(
+                gates(
+                    'const midi = $midiCV({ lanes: 2 })\nkeys: $saw($arp(midi, $`0 ~ 2`))',
+                ),
+            ).toEqual({
+                gate: [
+                    ['$midiCV', 'gate', 0],
+                    ['$midiCV', 'gate', 1],
+                ],
+                indexGate: [['$cycle', 'gate', 0]],
+            });
+        });
+
+        test('follows a $midiCV index, lane for lane', () => {
+            expect(
+                gates(
+                    "const midi = $midiCV({ lanes: 2 })\nkeys: $saw($arp('c3:M7', midi))",
+                ),
+            ).toEqual({
+                gate: undefined,
+                indexGate: [
+                    ['$midiCV', 'gate', 0],
+                    ['$midiCV', 'gate', 1],
+                ],
+            });
+        });
+
+        test('stays unpatched for an index without a _gate', () => {
+            for (const index of [
+                '0',
+                "$saw('1hz').range(0, 8)",
+                '$step([0, 2], $clock._beatTrigger)',
+                '[$`0 1`, 2]',
+            ]) {
+                expect(
+                    gates(`keys: $saw($arp('c3:M7', ${index}))`).indexGate,
+                    index,
+                ).toBeUndefined();
+            }
+        });
+
+        test('undefined leaves it unpatched, and the notes gated', () => {
+            const { gate, indexGate } = gates(
+                'const midi = $midiCV({ lanes: 2 })\nkeys: $saw($arp(midi, $`0 1`, { indexGate: undefined }))',
+            );
+            expect(gate).toHaveLength(2);
+            expect(indexGate).toBeUndefined();
+        });
+    });
+
     test("$inversion follows its input's _gate", () => {
         const { gate, ids } = moduleGate(
             'const midi = $midiCV({ lanes: 3 })\nchord: $saw($inversion(midi, 1))',
