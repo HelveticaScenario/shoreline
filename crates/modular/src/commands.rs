@@ -96,7 +96,8 @@ pub(crate) struct PatchUpdate {
     /// applied. `None` when the patch has no ROOT_CLOCK.
     pub transport_meta: Option<TransportMeta>,
 
-    /// Restart ROOT_CLOCK's transport when this update applies.
+    /// Restart ROOT_CLOCK's transport when this update applies. An active
+    /// session clock restarts it by its own timeline, whatever this says.
     pub reset_clock: bool,
 
     /// When set under an active session clock, hold this update until the
