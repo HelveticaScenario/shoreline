@@ -15,7 +15,7 @@ export const TRACK_TYPES: readonly LibText[] = [
  */
 type WavMeta = {
   readonly path: string;
-  readonly lanes: number;
+  readonly channels: number;
   readonly sampleRate: number;
   readonly frameCount: number;
   readonly duration: number;

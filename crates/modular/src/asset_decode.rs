@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use napi::Result;
 use parking_lot::Mutex;
 
+use crate::audio_container::Container;
 use crate::{
     BUILTIN_PREFIX, WavCache, WavCacheEntry, WavLoadInfo, build_wav_load_info,
     detect_wavetable_frame_size, drawing_cache, media_audio, mtime_to_epoch_millis, wav_metadata,
@@ -72,8 +73,8 @@ fn decode_media_audio_file(
     Ok(Some((entry, info)))
 }
 
-/// Longest compressed sample decoded into memory, in seconds. A WAV's length is
-/// bounded by its file size, but a small compressed file can hold hours.
+/// Longest compressed sample decoded into memory, in seconds. A WAV's or
+/// AIFF's length is bounded by its file size, but a small compressed file can hold hours.
 const MAX_COMPRESSED_SAMPLE_SECONDS: u64 = 2 * 60 * 60;
 
 /// Decode an audio file and its metadata without holding any cache lock (safe
@@ -88,8 +89,11 @@ fn decode_wav_file(
         napi::Error::from_reason(format!("Failed to read {}: {e}", full_path.display()))
     };
     let mut file = std::fs::File::open(full_path).map_err(read_error)?;
-    let is_riff = wav_metadata::is_riff(&mut file).map_err(read_error)?;
-    let max_seconds = (!is_riff).then_some(MAX_COMPRESSED_SAMPLE_SECONDS);
+    let container = Container::of(&mut file).map_err(read_error)?;
+    let max_seconds = match container {
+        Container::Riff | Container::Aiff => None,
+        Container::Ogg | Container::Other => Some(MAX_COMPRESSED_SAMPLE_SECONDS),
+    };
     let decoded = media_audio::decode_audio(full_path, max_seconds)
         .map_err(|e| napi::Error::from_reason(format!("Failed to read audio file: {e}")))?
         .ok_or_else(|| napi::Error::from_reason(format!("no audio in {}", full_path.display())))?;
@@ -117,7 +121,7 @@ fn decode_wav_file(
         detected_frame_size,
     ));
 
-    let metadata = if is_riff {
+    let metadata = if container == Container::Riff {
         wav_metadata::extract(
             &mut file,
             frame_count as u64,

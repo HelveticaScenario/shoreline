@@ -244,9 +244,9 @@ export const VALUE_TYPE_DOCS: Record<ValueTypeName, CheckedTypeDocumentation> =
         },
         WavMeta: {
             definition:
-                '{ path; lanes; sampleRate; frameCount; duration; bitDepth; pitch?; bpm?; beats?; loops; cuePoints; … }',
+                '{ path; channels; sampleRate; frameCount; duration; bitDepth; pitch?; bpm?; beats?; loops; cuePoints; … }',
             description:
-                'What `$wavMeta` reads from an audio file: its lanes, length and format, and its tempo. A WAV file can also carry a pitch, loops and cue points. Times are in seconds.',
+                'What `$wavMeta` reads from an audio file: its channels, length and format, and its tempo. A WAV file can also carry a pitch, loops and cue points. Times are in seconds.',
             examples: [
                 "const loop = '/wavs/loop.wav'\n$setTempo($wavMeta(loop).bpm ?? 120)",
             ],

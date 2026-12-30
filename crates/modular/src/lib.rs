@@ -4,6 +4,7 @@ mod alloc_detector;
 mod asset_decode;
 mod asset_preload;
 mod audio;
+mod audio_container;
 mod commands;
 #[cfg(target_os = "macos")]
 mod coreaudio_devices;
@@ -2093,6 +2094,47 @@ mod wav_cache_tests {
             assert!(matched > 0.98, "{extension}: tone match {matched}");
         }
         let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// The length in frames of the fixture `name`, loaded as a sample.
+    fn loaded_frames(name: &str) -> u32 {
+        let workspace = temp_workspace("fixture");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+            workspace.join("wavs").join(name),
+        )
+        .expect("copy fixture");
+        let result = load(
+            &mut WavCache::new(workspace.clone()),
+            &format!("/wavs/{name}"),
+        );
+        let _ = std::fs::remove_dir_all(&workspace);
+        result.unwrap_or_else(|e| panic!("{name}: {e}")).frame_count
+    }
+
+    #[test]
+    fn a_chunk_after_an_aiffs_sound_is_not_played() {
+        // A tenth of a second, followed by an ID3 chunk.
+        assert_eq!(loaded_frames("tagged.aiff"), 4410);
+    }
+
+    #[test]
+    fn an_mp3_that_states_no_length_loads_whole() {
+        // Two seconds at a variable bitrate, largest in its first frames, with
+        // no Xing header.
+        let frames = loaded_frames("no-length.mp3");
+        assert!(frames >= 88_200, "frames = {frames}");
+    }
+
+    #[test]
+    fn an_ogg_cut_from_a_longer_one_keeps_its_end() {
+        // Both hold every packet of a four-second stream whose positions start
+        // half a second in, so the first page states less than it holds.
+        assert_eq!(loaded_frames("cut.opus"), 192_000);
+        let frames = loaded_frames("cut.ogg");
+        assert!((176_400..178_448).contains(&frames), "frames = {frames}");
     }
 
     #[test]

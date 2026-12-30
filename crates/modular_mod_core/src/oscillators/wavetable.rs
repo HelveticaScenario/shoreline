@@ -29,7 +29,7 @@ use crate::{
     phase_warp::{PhaseWarp, PhaseWarpGlides, PhaseWarpState, ResolvedWarp},
     utils::sanitize,
 };
-use modular_runtime::module_docs::{DocExample, ModuleDocs};
+use modular_runtime::module_docs::{DocExample, DocSection, ModuleDocs};
 use modular_runtime::reference_category::ReferenceCategory;
 use modular_runtime::{
     poly::{PORT_MAX_LANES, PolyOutput, PolySignal, PolySignalExt},
@@ -317,13 +317,20 @@ pub fn wavetable_derive_lane_count(params: &WavetableOscParams) -> usize {
 
 const WAVETABLE_DOCS: ModuleDocs = ModuleDocs {
     summary: "Wavetable oscillator",
-    description: "Plays the single-cycle frames of a wavetable WAV and blends \
+    description: "Plays the single-cycle frames of a wavetable file and blends \
                   between them, for evolving glassy, vocal or digital timbres. \
                   Sweep `position` with an LFO or envelope, and bend each cycle \
                   further with a `$phase.*` warp. Tables bundled with the app \
                   live under `'builtin/tables/'`.",
     categories: &[ReferenceCategory::Oscillator],
-    sections: &[],
+    sections: &[DocSection {
+        title: "Frame size",
+        body: "A WAV can state how many samples each frame holds, as Serum and Surge tables do. \
+               Any other file is read as frames of 2048 samples, so keep a table with another \
+               frame size as a WAV.",
+        table: None,
+        examples: &[],
+    }],
     examples: &[
         DocExample {
             title: "Scanning pad",

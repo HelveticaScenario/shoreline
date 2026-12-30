@@ -303,15 +303,6 @@ fn tempo(
     (bpm, bar_count)
 }
 
-/// Whether `stream` starts as a RIFF file, whose chunks `extract` reads.
-/// Leaves the stream at its start.
-pub(crate) fn is_riff<T: Read + Seek>(stream: &mut T) -> std::io::Result<bool> {
-    let mut magic = Vec::with_capacity(4);
-    stream.by_ref().take(4).read_to_end(&mut magic)?;
-    stream.rewind()?;
-    Ok(magic == b"RIFF")
-}
-
 /// The metadata of audio in a container other than RIFF: its format, and the
 /// tempo its name or sound gives.
 pub(crate) fn from_audio(
