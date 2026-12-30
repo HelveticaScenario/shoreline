@@ -6,14 +6,21 @@ import {
 import { slotsOf } from '../../shared/patchSlots';
 import {
     controlApplyEventToIntent,
+    isLiveAppliedControlIntent,
     type LiveControlAnchor,
-    type PlayingControlOptions,
     withControlPlaying,
 } from '../../shared/playingControls';
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
+import {
+    callOf,
+    type ControlMove,
+    ControlMoves,
+    reshapesList,
+} from './controlMoves';
+import { CONTROL_SETTLE_MS } from './controlWrites';
 import { remapPath } from './remapPath';
 
 /** The patch that plays. */
@@ -24,7 +31,10 @@ export interface SlotRunState {
     runSeq: number;
     /** The slots the last recorded run added or edited. */
     changedSlotIds: ReadonlySet<string>;
-    /** What plays, with each control moved since; null while no buffer shows it. */
+    /**
+     * What plays, with the controls that have settled since; null while no buffer
+     * shows it. `playingSource` has those that still move too.
+     */
     source: string | null;
     /** The stable id of its buffer, which Main knows the run by. */
     sourceId: string | null;
@@ -186,71 +196,56 @@ export function closeSlotRunBuffer(bufferId: string): void {
     }
 }
 
-/** How long a control holds still before its move counts as settled, so a
- *  drag is written once, at its resting value, rather than every step. */
-const SETTLE_MS = 120;
+/**
+ * Moves that `source` lacks yet. Finding a control's place takes reading the
+ * whole patch, which is too slow for each step of a drag.
+ */
+const unwritten = new ControlMoves();
 
-/** The latest move of each control yet to settle, oldest first. */
-const unsettled = new Map<
-    string,
-    {
-        liveAnchor: LiveControlAnchor | undefined;
-        settle: () => void;
-        timer: ReturnType<typeof setTimeout>;
+/** Moves in `source` that the pending runs and Main have yet to hear of. */
+const untold = new ControlMoves();
+
+/** The timer that settles the move of each control. */
+const settling = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Tells the pending runs of the same buffer, and Main's record of what plays,
+ *  of a move that the playing patch took live. */
+function tell({ intent, liveAnchor, madeAt, style }: ControlMove): void {
+    const { sourceId } = currentState;
+    const options = { liveAnchor, style };
+    for (const run of pendingRuns) {
+        if (run.sourceId === sourceId) {
+            run.moves.push(
+                (source) =>
+                    withControlPlaying(source, intent, options) ?? source,
+            );
+        }
     }
->();
+    const synth =
+        typeof window === 'undefined'
+            ? undefined
+            : window.electronAPI?.synthesizer;
+    void synth
+        ?.commitLiveControl?.(sourceId, intent, madeAt, liveAnchor)
+        .catch(() => {});
+}
 
-/** Settles every move at once. */
-function settleMoves(): void {
-    for (const { settle, timer } of unsettled.values()) {
-        clearTimeout(timer);
-        settle();
+/** Settles the move of control `key`. */
+function settle(key: string): void {
+    settling.delete(key);
+    writeMoves();
+    const move = untold.take(key);
+    if (move) {
+        tell(move);
     }
 }
 
-/**
- * Once `intent`, which the playing patch took live, settles, writes it in the
- * pending runs of the same buffer and in Main's record of what plays.
- */
-function settleLater(
-    intent: SemanticControlIntent,
-    options: PlayingControlOptions,
-): void {
-    const { sourceId } = currentState;
-    const madeAt = Date.now();
-    const key = JSON.stringify(controlIdentity(intent));
-    const last = unsettled.get(key);
-    clearTimeout(last?.timer);
-    unsettled.delete(key);
-    // The runs and Main's record have the control as it was before its first
-    // unsettled move, so they find its call by the text from before that one.
-    const { liveAnchor } = last ?? options;
-    const settle = () => {
-        unsettled.delete(key);
-        for (const run of pendingRuns) {
-            if (run.sourceId === sourceId) {
-                run.moves.push(
-                    (source) =>
-                        withControlPlaying(source, intent, {
-                            ...options,
-                            liveAnchor,
-                        }) ?? source,
-                );
-            }
-        }
-        const synth =
-            typeof window === 'undefined'
-                ? undefined
-                : window.electronAPI?.synthesizer;
-        void synth
-            ?.commitLiveControl?.(sourceId, intent, madeAt, liveAnchor)
-            .catch(() => {});
-    };
-    unsettled.set(key, {
-        liveAnchor,
-        settle,
-        timer: setTimeout(settle, SETTLE_MS),
-    });
+/** Settles every move at once. */
+function settleMoves(): void {
+    settling.forEach(clearTimeout);
+    settling.clear();
+    writeMoves();
+    untold.takeAll().forEach(tell);
 }
 
 /**
@@ -264,53 +259,51 @@ const unplaced = new Map<
     { before: LiveControlAnchor; moved: string }
 >();
 
-/** What a control intent edits, without the value it sets. An op that
- *  reshapes a list (EQ, keyframes) is its own identity. */
-function controlIdentity(intent: SemanticControlIntent): unknown {
-    switch (intent.kind) {
-        case 'slider':
-        case 'button':
-        case 'groupCollapse':
-            return [intent.kind, intent.group, intent.label];
-        case 'mixer': {
-            const { action } = intent;
-            return [
-                intent.kind,
-                intent.trackKey,
-                intent.main,
-                action.type,
-                action.type === 'state' ? action.prop : undefined,
-                'target' in action ? action.target : undefined,
-                'level' in action ? action.level : undefined,
-            ];
+/** Writes `move` in what plays, unless it leaves that as it is. */
+function writeMove(move: ControlMove): void {
+    const { intent, style } = move;
+    const isInline = intent.kind === 'eq' || intent.kind === 'keyframes';
+    const call = JSON.stringify(isInline ? callOf(intent) : intent.kind);
+    const last = unplaced.get(call);
+    const isAsLeft =
+        last !== undefined &&
+        (move.liveAnchor === undefined ||
+            [last.before.source, last.moved].includes(move.liveAnchor.source));
+    const liveAnchor = isAsLeft ? last.before : move.liveAnchor;
+    const source = withControlPlaying(currentState.source ?? '', intent, {
+        liveAnchor,
+        style,
+    });
+    if (source === null) {
+        const moved =
+            move.liveAnchor &&
+            withControlPlaying(move.liveAnchor.source, intent, {
+                liveAnchor: move.liveAnchor,
+                style,
+            });
+        if (moved && liveAnchor) {
+            unplaced.set(call, { before: liveAnchor, moved });
         }
-        case 'eq':
-            return [
-                intent.kind,
-                intent.anchorRelPos ?? intent.anchorOffset,
-                intent.target,
-                intent.laneOp,
-                intent.ops.map((op) =>
-                    op.kind === 'set' ? [op.index, op.field] : op,
-                ),
-            ];
-        case 'keyframes':
-            return [
-                intent.kind,
-                intent.anchorRelPos ?? intent.anchorOffset,
-                intent.expectedCount,
-                intent.ops.map((op) => {
-                    if (op.kind === 'setLiteral') {
-                        return [op.index, op.field, op.lane];
-                    }
-                    return op.op.kind === 'curve'
-                        ? [op.op.index, op.op.kind]
-                        : op;
-                }),
-            ];
-        default:
-            return intent;
+        return;
     }
+    unplaced.delete(call);
+    untold.add({ ...move, liveAnchor });
+    currentState = { ...currentState, source };
+}
+
+/** Writes in `source` the moves it lacks. */
+function writeMoves(): void {
+    const before = currentState;
+    unwritten.takeAll().forEach(writeMove);
+    if (currentState !== before) {
+        notify();
+    }
+}
+
+/** What plays, with every control move until now; null while no buffer shows it. */
+export function playingSource(): string | null {
+    writeMoves();
+    return currentState.source;
 }
 
 /**
@@ -330,38 +323,23 @@ export function syncCommittedControlIntent(
     if (
         !bufferId ||
         currentState.bufferId !== bufferId ||
-        currentState.source === null
+        currentState.source === null ||
+        !isLiveAppliedControlIntent(intent)
     ) {
         return;
     }
-    const call = JSON.stringify(
-        intent.kind === 'eq' || intent.kind === 'keyframes'
-            ? [intent.kind, intent.anchorRelPos ?? intent.anchorOffset]
-            : intent.kind,
-    );
-    const last = unplaced.get(call);
-    const isAsLeft =
-        last !== undefined &&
-        (liveAnchor === undefined ||
-            [last.before.source, last.moved].includes(liveAnchor.source));
-    const options = { liveAnchor: isAsLeft ? last.before : liveAnchor, style };
-    const source = withControlPlaying(currentState.source, intent, options);
-    if (source === null) {
-        const moved =
-            liveAnchor &&
-            withControlPlaying(liveAnchor.source, intent, {
-                liveAnchor,
-                style,
-            });
-        if (moved && options.liveAnchor) {
-            unplaced.set(call, { before: options.liveAnchor, moved });
-        }
+    const key = unwritten.add({
+        intent,
+        liveAnchor,
+        madeAt: Date.now(),
+        style,
+    });
+    if (reshapesList(intent)) {
+        settleMoves();
         return;
     }
-    unplaced.delete(call);
-    settleLater(intent, options);
-    currentState = { ...currentState, source };
-    notify();
+    clearTimeout(settling.get(key));
+    settling.set(key, setTimeout(settle, CONTROL_SETTLE_MS, key));
 }
 
 /**

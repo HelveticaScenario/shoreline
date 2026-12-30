@@ -3,11 +3,15 @@ import type { editor } from 'monaco-editor';
 import { afterEach, beforeEach, vi } from 'vitest';
 
 vi.mock('../../monaco/slotDiffHighlights.css', () => ({}));
-vi.mock('../../../app/moduleSchemasStore', () => ({
-    useModuleSchemas: () => [],
-}));
+vi.mock('../../../app/moduleSchemasStore', () => {
+    const schemas: [] = [];
+    return { useModuleSchemas: () => schemas };
+});
 
+import '../../../app/__tests__/realTextModel';
 import { mount, unmount } from '../../../__tests__/mount';
+import { CONTROL_SETTLE_MS } from '../../../app/controlWrites';
+import { EditGesture } from '../../../app/editGesture';
 import {
     beginSlotRun,
     type PendingSlotRun,
@@ -38,6 +42,11 @@ afterEach(() => {
 
 export const wait = (ms = PASS_MS) =>
     act(() => void vi.advanceTimersByTime(ms));
+/** Waits for the pass that comes after controls hold still. */
+export const waitForControls = () => {
+    wait(CONTROL_SETTLE_MS);
+    wait();
+};
 export const begin = (source: string) =>
     beginSlotRun({ bufferId: SONG, source, sourceId: SONG });
 export const land = (run: string | PendingSlotRun) =>
@@ -85,6 +94,30 @@ export const moveSlider = (value: number) =>
             value,
         }),
     );
+
+/** Drags the number after `code` of `song` through `values`, a frame apart. */
+export function dragNumber(
+    song: ReturnType<typeof layoutEditor>,
+    code: string,
+    values: readonly number[],
+    onStep: (value: number) => void = () => {},
+): void {
+    const start = endOf(song, code);
+    const end = start + /^[\d.]+/.exec(song.text().slice(start))![0].length;
+    const gesture = new EditGesture(song.editor.getModel()!);
+    for (const value of values) {
+        act(() =>
+            song.write(() =>
+                gesture.writeLiterals(
+                    [{ key: 'value', text: () => String(value) }],
+                    () => new Map([['value', { end, start }]]),
+                ),
+            ),
+        );
+        onStep(value);
+        wait(16);
+    }
+}
 
 export const ANA: SessionPeer = {
     color: PEER_PALETTE[0],

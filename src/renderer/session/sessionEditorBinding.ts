@@ -1,6 +1,7 @@
 import type { CodeStyle } from '@shoreline/lang';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import { writeFromControl } from '../app/controlWrites';
 import { unformatPath } from '../components/monaco/monacoHelpers';
 import { fromSessionBufferPath } from './sessionBridge';
 import type { PreviewOptions } from './yjsPreviewOps';
@@ -83,12 +84,13 @@ export function applySessionCodePreview(
     edits: readonly SourceEdit[],
     owner?: string,
 ): boolean {
-    return (
-        editorBinding?.applyCodePreviewEdits(
-            bufferIdOf(pathOrBufferId),
-            edits,
-            { owner },
-        ) ?? false
+    return writeFromControl(
+        () =>
+            editorBinding?.applyCodePreviewEdits(
+                bufferIdOf(pathOrBufferId),
+                edits,
+                { owner },
+            ) ?? false,
     );
 }
 

@@ -6,8 +6,10 @@ import {
     clearSlotRunState,
     dropSlotRun,
     getSlotRunState,
+    playingSource,
     recordSlotRun,
     renameSlotRunBuffer,
+    subscribeSlotRunState,
     syncCommittedControlEvent,
     syncCommittedControlIntent,
 } from '../slotRunState';
@@ -44,6 +46,7 @@ describe('a control that moves', () => {
         play(SOURCE);
         const recorded = getSlotRunState();
         setLevel(0.75);
+        expect(playingSource()).toBe(atLevel(0.75));
         expect(getSlotRunState()).toEqual({
             ...recorded,
             source: atLevel(0.75),
@@ -61,6 +64,7 @@ describe('a control that moves', () => {
             live: false,
             value: 0.25,
         });
+        expect(playingSource()).toBe(atLevel(0.25));
         expect(getSlotRunState()).toEqual({
             ...recorded,
             source: atLevel(0.25),
@@ -69,10 +73,10 @@ describe('a control that moves', () => {
 
     it('changes nothing of a buffer that does not play', () => {
         setLevel(0.75);
-        expect(getSlotRunState().source).toBeNull();
+        expect(playingSource()).toBeNull();
         play(SOURCE, 'other');
         setLevel(0.75);
-        expect(getSlotRunState().source).toBe(SOURCE);
+        expect(playingSource()).toBe(SOURCE);
     });
 
     it('lands in the EQ it is in when there are several', () => {
@@ -100,7 +104,31 @@ describe('a control that moves', () => {
             undefined,
             { offset, source: live },
         );
-        expect(getSlotRunState().source).toBe(live.replace('700', '1200'));
+        expect(playingSource()).toBe(live.replace('700', '1200'));
+    });
+});
+
+describe('a drag', () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it('reads the patch only once it holds still', () => {
+        const heard = vi.fn();
+        play(SOURCE);
+        const unsubscribe = subscribeSlotRunState(heard);
+        vi.mocked(withControlPlaying).mockClear();
+        for (let step = 1; step <= 100; step++) {
+            setLevel(step / 100);
+            vi.advanceTimersByTime(16);
+        }
+        expect(withControlPlaying).not.toHaveBeenCalled();
+        expect(heard).not.toHaveBeenCalled();
+
+        vi.runAllTimers();
+        expect(withControlPlaying).toHaveBeenCalledOnce();
+        expect(heard).toHaveBeenCalledOnce();
+        expect(getSlotRunState().source).toBe(atLevel(1));
+        unsubscribe();
     });
 });
 
@@ -111,13 +139,11 @@ describe('recordSlotRun', () => {
         const waiting = begin(SOURCE);
         setLevel(0.75);
         recordSlotRun(waiting);
-        expect(getSlotRunState().source).toBe(atLevel(0.75));
+        expect(playingSource()).toBe(atLevel(0.75));
 
         setLevel(0.9);
         play(SOURCE);
-        expect(getSlotRunState().source, 'a run read after the move').toBe(
-            SOURCE,
-        );
+        expect(playingSource(), 'a run read after the move').toBe(SOURCE);
     });
 
     it('keeps each level of a video track that moved while it waited', () => {
@@ -137,7 +163,7 @@ describe('recordSlotRun', () => {
             });
         }
         recordSlotRun(waiting);
-        expect(getSlotRunState().source).toBe(
+        expect(playingSource()).toBe(
             'back: $v.osc(9).track({ x: 0.5, zoom: 2 })\n',
         );
     });
@@ -149,19 +175,20 @@ describe('recordSlotRun', () => {
         setLevel(0.75);
         dropSlotRun(refused);
         recordSlotRun(waiting);
-        expect(getSlotRunState().source).toBe(atLevel(0.75));
+        expect(playingSource()).toBe(atLevel(0.75));
     });
 
-    it('writes a control dragged while the run waited once', () => {
+    it('writes a control dragged while the run waited once in each patch', () => {
         play(SOURCE);
         const waiting = begin(SOURCE);
+        vi.mocked(withControlPlaying).mockClear();
         for (let step = 1; step <= 100; step++) {
             setLevel(step / 100);
         }
-        vi.mocked(withControlPlaying).mockClear();
+        expect(withControlPlaying).not.toHaveBeenCalled();
         recordSlotRun(waiting);
-        expect(getSlotRunState().source).toBe(atLevel(1));
-        expect(withControlPlaying).toHaveBeenCalledOnce();
+        expect(playingSource()).toBe(atLevel(1));
+        expect(withControlPlaying).toHaveBeenCalledTimes(2);
     });
 
     it('plays a run that switches buffers as it was sent', () => {
@@ -170,9 +197,9 @@ describe('recordSlotRun', () => {
         const back = begin(SOURCE);
         setLevel(0.75);
         recordSlotRun(other);
-        expect(getSlotRunState().source).toBe(SOURCE);
+        expect(playingSource()).toBe(SOURCE);
         recordSlotRun(back);
-        expect(getSlotRunState().source).toBe(SOURCE);
+        expect(playingSource()).toBe(SOURCE);
     });
 
     it('follows a rename, while it waits and once it plays, without a new run', () => {
@@ -291,7 +318,7 @@ describe('the statements a run changed', () => {
     it('are none when it played before the window loaded', () => {
         recordSlotRun(begin(AFTER), true);
         expect(changedIn(AFTER)).toEqual([]);
-        expect(getSlotRunState().source).toBe(AFTER);
+        expect(playingSource()).toBe(AFTER);
     });
 
     it('are found where the text has them now', () => {
