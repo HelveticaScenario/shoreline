@@ -357,6 +357,13 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
+                    "Draw this pattern's signal on a scope and give back the pattern, so other pattern methods still apply. The scope draws the output the result is first used as, or the pitch when only a pattern made from it is used. Its options are those of `ScopeConfig`",
+                example: '$`c4 e4 g4`.scope().fast(2)',
+                name: 'scope',
+                signature: 'scope(config?: ScopeConfig): this',
+            },
+            {
+                description:
                     'Play this pattern through a `$cycle` of its own, with `$cycle` settings',
                 example: '$`c e g`.cycle({ ribbon: [0, 2] })',
                 name: 'cycle',

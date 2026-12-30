@@ -16,8 +16,8 @@ export function patternTypeDeclarations(): readonly LibText[] {
                 'PatternModule',
                 `/**
  * The \`$cycle\` sequencer a pattern plays through, as the pattern has it.
- * What a member gives back (a lane, a slice, what \`.scope()\` returns)
- * is that sequencer's signal, not a pattern.
+ * What a member gives back (a lane, a slice) is that sequencer's signal, not
+ * a pattern.
  */
 type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
             ),
@@ -34,7 +34,7 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * of one pattern shares one sequencer, whichever tracks read it.
  * \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`,
  * \`.shift\`, \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
- * give a new pattern, and \`.pianoroll\` gives back this one; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through
+ * give a new pattern, and \`.pianoroll\` and \`.scope\` give back this one; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through
  * an explicit sequencer of its own with other settings.
  */
 interface Pattern extends PatternModule {
@@ -275,6 +275,18 @@ ${renderOptionsJsDocList(PIANOROLL_OPTIONS)}
    */
   pianoroll(config?: PianorollConfig): this;
   /**
+   * Draw this pattern's sequencer on a scope, and give back the pattern, so
+   * other pattern methods still apply. The scope draws the output the result
+   * is first used as (the trigger in \`$perc(seq.scope())\`), or the pitch
+   * when only a changed pattern such as \`seq.scope().fast(2)\` is used.
+   *
+   * \`\`\`js
+   * melody: $\`c4 e4 g4\`.scope().fast(2).saw()
+   * \`\`\`
+   * @param config Scope options ({@link ScopeConfig})
+   */
+  scope(config?: ScopeConfig): this;
+  /**
    * Play this pattern's words as hits of a kit: each symbol has a lane of
    * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
    * by position (\`drums[1]\`). \`drums.k.sd\` is also a pattern of those
@@ -383,7 +395,9 @@ interface KitPattern<K extends string> extends PatternModule {
   /** {@link Pattern.velocity}, keeping the kit. */
   velocity(velocity: LaneSum<Signal>): KitPattern<K>;
   /** {@link Pattern.pianoroll}, giving back this kit. */
-  pianoroll(config?: PianorollConfig): this;`,
+  pianoroll(config?: PianorollConfig): this;
+  /** {@link Pattern.scope}, giving back this kit. */
+  scope(config?: ScopeConfig): this;`,
                 documented(
                     'KitPattern.cycle',
                     page('module', '$cycle'),

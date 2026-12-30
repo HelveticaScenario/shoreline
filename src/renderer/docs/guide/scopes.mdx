@@ -13,6 +13,13 @@ another timebase or range in its header, or click **Auto** to fit the
 timebase, range and triggering to the signal; either way the scope writes
 them into your code.
 
+On a pattern, `.scope()` gives back the pattern, so you can keep shaping it
+afterwards. The scope draws the pattern as it is at the call:
+
+```js
+melody: $saw($`c3 e3 g3`.scope().fast(2))
+```
+
 ## Triggering
 
 Triggering holds a repeating wave in place so it stops scrolling past.

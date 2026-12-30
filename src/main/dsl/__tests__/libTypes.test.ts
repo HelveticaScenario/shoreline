@@ -60,13 +60,16 @@ describe('generated DSL lib', () => {
         ).toHaveLength(1);
     });
 
-    test('.pianoroll() keeps a pattern a pattern, and a kit a kit', async () => {
+    test('.pianoroll() and .scope() keep a pattern a pattern, and a kit a kit', async () => {
         expect(
             await errorsIn(`
                 const seq: Pattern = $\`0 2 4\`.pianoroll({ trace: true }).fast(2).scale('c(major)');
                 lead: $saw(seq.pianoroll()).amp($perc(seq.pianoroll()));
                 const drums = $\`bd sd\`.kit().pianoroll();
                 kick: $tr808.kick(drums.k.bd.pianoroll().fast(2));
+                const scoped: Pattern = $\`0 2 4\`.scope({ range: [0, 5] }).fast(2).scale('c(major)');
+                snare: $tr808.snare($\`bd sd\`.kit().scope().k.sd.scope().fast(2));
+                saw: $saw(scoped.scope()).amp($perc(scoped.scope()._gate));
                 sine: $sine($sine('1hz').pianoroll().range('c3', 'c4'));
             `),
         ).toEqual([]);
