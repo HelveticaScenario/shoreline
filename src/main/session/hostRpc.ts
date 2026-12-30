@@ -28,6 +28,7 @@ import {
     RpcPlaybackRunParamSchema,
     RpcPromoteUntitledParamSchema,
     RpcRenamePathParamSchema,
+    RpcReopenFileParamSchema,
     RpcWriteFileParamSchema,
     type ControlMessage,
 } from './protocolSchemas';
@@ -127,10 +128,8 @@ export function registerHostRpcResponders(
     // Renaming a guest replaces its `peer`.
     const guestName = () => guest.peer.name;
 
-    rpc.respond('openFile', async (params) => {
-        const { path: rawPath } = RpcPathParamSchema.parse(params);
-        const normalized = normalizeRelativePath(rawPath);
-        const loaded = await target.loadFile(normalized);
+    /** Syncs a loaded file with the guest, both ways, from now on. */
+    const share = (normalized: string) => {
         guest.openFiles.add(normalized);
         const step2 = target.docs.encodeSyncStep2(normalized);
         const step1 = target.docs.encodeSyncStep1(normalized);
@@ -140,7 +139,35 @@ export function registerHostRpcResponders(
         if (step1) {
             guest.channels.sendYjs({ filePath: normalized, payload: step1 });
         }
-        return { savedContent: loaded.savedContent };
+    };
+
+    rpc.respond('openFile', async (params) => {
+        const { path: rawPath } = RpcPathParamSchema.parse(params);
+        const normalized = normalizeRelativePath(rawPath);
+        const { savedContent } = await target.loadFile(normalized);
+        share(normalized);
+        return { id: target.docs.getId(normalized), savedContent };
+    });
+
+    // A guest back from a lost connection merges its text with the host's
+    // document `id`, wherever that is by now. Merged with another document, the
+    // text would be there twice, so one that is gone is not shared.
+    rpc.respond('reopenFile', async (params) => {
+        const { id, path } = RpcReopenFileParamSchema.parse(params);
+        const current = target.docs.pathOf(id);
+        if (current === null) {
+            return { savedContent: null };
+        }
+        const { savedContent } = await target.loadFile(current);
+        if (current !== path) {
+            guest.channels.sendControl({
+                id,
+                newPath: current,
+                type: 'fileMoved',
+            });
+        }
+        share(current);
+        return { savedContent };
     });
 
     rpc.respond('closeFile', (params) => {
@@ -165,6 +192,7 @@ export function registerHostRpcResponders(
         return {
             ...res,
             ...target.getOpenEditorsState(),
+            id: target.docs.getId(res.path),
             state: state ? Buffer.from(state).toString('base64') : '',
         };
     });
@@ -189,7 +217,7 @@ export function registerHostRpcResponders(
         if (step2) {
             guest.channels.sendYjs({ filePath: res.path, payload: step2 });
         }
-        return res;
+        return { ...res, id: target.docs.getId(res.path) };
     });
 
     rpc.respond('saveFile', (params) => {
@@ -207,7 +235,7 @@ export function registerHostRpcResponders(
         if (step2) {
             guest.channels.sendYjs({ filePath: normalized, payload: step2 });
         }
-        return res;
+        return { ...res, id: target.docs.getId(normalized) };
     });
 
     rpc.respond('historyGet', async (params) => {

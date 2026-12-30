@@ -391,6 +391,8 @@ export interface SessionSnapshot {
     pendingJoinRequests?: PendingJoinRequest[];
     /** True on a Guest while connected to the Host and waiting to be admitted. */
     awaitingApproval?: boolean;
+    /** True on a Guest that lost the connection to the Host and is on its way back. */
+    reconnecting?: boolean;
     clockOffsetMs: number;
     /** Local session workspace root (host's real folder, or guest's cache mirror). */
     workspaceRoot: string | null;

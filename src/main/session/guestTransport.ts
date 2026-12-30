@@ -5,6 +5,9 @@ import type { AssetChunkMessage, SessionChannels } from './protocol';
 const RPC_TIMEOUT_MS = 15_000;
 const ASSET_INACTIVITY_TIMEOUT_MS = 45_000;
 
+const NOT_CONNECTED =
+    'Not connected to the host. Try again once the connection is back.';
+
 interface PendingAssetDownload {
     writer: AssetBlobWriter;
     receivedWireBytes: number;
@@ -32,16 +35,36 @@ function unwrapRpcError(err: unknown): Error {
 export class GuestTransport {
     private readonly pendingAssets = new Map<string, PendingAssetDownload>();
 
-    constructor(private readonly getChannels: () => SessionChannels | null) {}
+    constructor(
+        private readonly getChannels: () => SessionChannels | null,
+        /** Whether the host has everything that was typed here. */
+        private readonly isInSync: () => boolean,
+    ) {}
 
+    /**
+     * Asks something of the host. It refuses while the guest is on its way
+     * back, as an update or a save would leave out what was typed meanwhile.
+     */
     async sendRpc(
+        method: string,
+        params: unknown,
+        timeoutMs?: number,
+    ): Promise<unknown> {
+        if (!this.isInSync()) {
+            throw new Error(NOT_CONNECTED);
+        }
+        return this.sendRpcBeforeSync(method, params, timeoutMs);
+    }
+
+    /** Asks something that does not depend on the text being in sync. */
+    async sendRpcBeforeSync(
         method: string,
         params: unknown,
         timeoutMs = RPC_TIMEOUT_MS,
     ): Promise<unknown> {
         const channels = this.getChannels();
         if (!channels) {
-            throw new Error('Not connected to session host');
+            throw new Error(NOT_CONNECTED);
         }
         try {
             return await channels.rpc.request(method, params, {
@@ -58,7 +81,7 @@ export class GuestTransport {
     ): Promise<void> {
         const channels = this.getChannels();
         if (!channels) {
-            return Promise.reject(new Error('Not connected to session host'));
+            return Promise.reject(new Error(NOT_CONNECTED));
         }
         if (signal?.aborted) {
             return Promise.reject(new Error('Asset sync cancelled'));
@@ -213,12 +236,16 @@ export class GuestTransport {
     dispose(activeChannels?: SessionChannels | null): void {
         const channels = activeChannels ?? this.getChannels();
         channels?.rpc.destroy(new Error('Session closed'));
+        this.failDownloads('Session closed', channels);
+    }
 
+    /** Ends every download, telling the host over `channels` if it is there. */
+    failDownloads(reason: string, channels: SessionChannels | null): void {
         for (const [reqId, dl] of this.pendingAssets) {
             clearTimeout(dl.timer);
             dl.failed = true;
             channels?.sendControl({ reqId, type: 'assetCancel' });
-            dl.reject(new Error('Session closed'));
+            dl.reject(new Error(reason));
         }
         this.pendingAssets.clear();
     }

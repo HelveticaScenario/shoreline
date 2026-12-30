@@ -24,7 +24,7 @@ import { HostAssetFetches } from './hostAssetFetches';
 import { HostAssetStore } from './hostAssetStore';
 import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
-import { HostHeldGates } from './hostHeldGates';
+import { HeldGates } from './heldGates';
 import {
     applyHostControlEvent,
     type HostControlDeps,
@@ -79,7 +79,7 @@ export class HostSession implements HostRpcTarget {
     private readonly slotClaims: HostSlotClaims;
     private readonly runner: HostPlaybackRunner;
     private readonly controlQueue: HostControlCommitQueue;
-    private readonly heldGates = new HostHeldGates();
+    private readonly heldGates = new HeldGates();
     private readonly initialPlaying: HostSessionOptions['initialPlaying'];
 
     readonly history: SessionHostBridge['history'];
@@ -88,7 +88,7 @@ export class HostSession implements HostRpcTarget {
 
     constructor(
         private readonly bridge: SessionHostBridge,
-        private readonly createSwarm: () => Hyperswarm,
+        private readonly createSwarm: (roomCode: string) => Hyperswarm,
         workspaceRoot: string,
         options: HostSessionOptions,
     ) {
@@ -338,7 +338,7 @@ export class HostSession implements HostRpcTarget {
 
         this.emitState(true);
 
-        const swarm = this.createSwarm();
+        const swarm = this.createSwarm(this.roomCode);
         this.swarm = swarm;
         swarm.on('connection', (socket: Duplex) => {
             this.peerRegistry.handleConnection(socket);

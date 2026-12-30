@@ -35,6 +35,30 @@ The host remembers each guest by a key made from a secret on the guest's
 computer and the room code (`installIdentity.ts`). A guest that rejoins gets its
 color and its pending edits back, and no host can recognise it in another room.
 
+A guest that loses the host stays in the session and looks for it until the user
+leaves (`guestConnection.ts`). Its patch plays on, its files stay open, and the
+user can type and stop their own sound. Found again, the host lets it back in
+without the lobby (`hostPeers.ts`), and each goes by the key that the other's
+connection proves it holds (`peerKey.ts`):
+
+- The guest greets no one but its host. Anyone with the room code can say that
+  they serve the room, and could repeat what the guest tells them.
+- The host lets back in only the copy of the app it let in last. If the user
+  joins from a second copy, the first leaves.
+- A host's key is the same each time it hosts a room (`hostSeedFor` in
+  `roomCode.ts`), so it can tell a guest that the session it was in has ended.
+
+Back in, the guest plays what the host plays, a stop included, and opens each file
+again to send what was typed meanwhile (`guestSession.ts`). It can ask for updates
+and saves once that is done, as before then they would leave that out. The host
+finds each file by its document's ID (`workspaceDoc.ts`), so one that was renamed
+is renamed here too. One that was deleted closes, with what was typed in it, and
+so does one made anew at the same path, whose text would otherwise be there twice.
+
+A guest that is not told that the session has ended looks for the host in vain. So
+a host that ends it, or quits, keeps each connection open until its guest has
+heard, for a second at most (`closeOnceHeard` in `hostJoinGate.ts`).
+
 Each connection carries four channels (`protocol.ts`):
 
 | Channel   | Carries                                                                                                    |
@@ -216,7 +240,7 @@ code.
   in it. Text that peers merge, as when one rejoins, counts as typed. See
   [whose edit is whose](changes/ARCHITECTURE.md).
 - **A held `$btn`** is let go for everyone if its holder leaves
-  (`hostHeldGates.ts`).
+  (`heldGates.ts`).
 
 ## Samples
 

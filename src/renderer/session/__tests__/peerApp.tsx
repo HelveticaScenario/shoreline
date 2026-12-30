@@ -86,6 +86,7 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
     const files = m.useEditorBuffers({
         quotes: 'single',
         refreshFileTree: async () => {},
+        showError: () => {},
         workspaceRoot,
     });
     const openFiles = files.buffers.map((b) =>
@@ -140,8 +141,8 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
             }),
         onRemoteFileOpened: files.openRemoteFile,
         onRemoteFileSaved: () => {},
-        onRemotePathDeleted: () => {},
-        onRemotePathRenamed: () => {},
+        onRemotePathDeleted: files.applyRemotePathDeleted,
+        onRemotePathRenamed: files.applyRemotePathRenamed,
         onRemotePlayback: (command) => {
             peer.playbacks.push(command);
         },

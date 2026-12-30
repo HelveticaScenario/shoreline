@@ -6,6 +6,8 @@ import type { SessionChannels } from './protocol';
 
 const APPROVAL_TIMEOUT_MS = 60_000;
 const MAX_PENDING_JOIN_REQUESTS = 16;
+/** How long a guest has to take in the last thing it is told. */
+const CLOSE_TIMEOUT_MS = 1_000;
 
 export interface PendingJoinEntry {
     request: PendingJoinRequest;
@@ -14,6 +16,16 @@ export interface PendingJoinEntry {
     guestKey: string;
     timer: ReturnType<typeof setTimeout>;
     onAdmitted: (peerId: string) => void;
+}
+
+/** Tells a guest why it is not let in, then closes its connection. */
+export function refuseGuest(channels: SessionChannels, reason: string): void {
+    const { socket } = channels;
+    channels.sendControl({ reason, type: 'joinDenied' });
+    if (!socket.destroyed) {
+        socket.end();
+    }
+    void closeOnceHeard([socket]);
 }
 
 /**
@@ -39,16 +51,7 @@ export class HostJoinGate {
         onAdmitted: (peerId: string) => void,
     ): string | null {
         if (this.pending.size >= MAX_PENDING_JOIN_REQUESTS) {
-            channels.sendControl({
-                reason: 'Host has too many pending join requests.',
-                type: 'joinDenied',
-            });
-            channels.socket.end();
-            setTimeout(() => {
-                if (!channels.socket.destroyed) {
-                    channels.socket.destroy();
-                }
-            }, 500);
+            refuseGuest(channels, 'Host has too many pending join requests.');
             return null;
         }
         const reqId = randomUUID();
@@ -109,15 +112,7 @@ export class HostJoinGate {
         }
         this.pending.delete(requestId);
         clearTimeout(entry.timer);
-        entry.channels.sendControl({ reason, type: 'joinDenied' });
-        if (!entry.channels.socket.destroyed) {
-            entry.channels.socket.end();
-        }
-        setTimeout(() => {
-            if (!entry.channels.socket.destroyed) {
-                entry.channels.socket.destroy();
-            }
-        }, 500);
+        refuseGuest(entry.channels, reason);
         this.emitState();
         return true;
     }
@@ -151,16 +146,31 @@ export class HostJoinGate {
     }
 }
 
-export async function flushAndDestroySockets(
-    endingSockets: readonly Duplex[],
+/**
+ * Waits for each of the ended `sockets` to close, which its other end does once
+ * it has taken in all it was sent, and closes those that take too long. A packet
+ * that gets lost is only sent again while its connection is open.
+ */
+export async function closeOnceHeard(
+    sockets: readonly Duplex[],
 ): Promise<void> {
-    if (endingSockets.length === 0) {
-        return;
-    }
-    await new Promise((r) => setTimeout(r, 30));
-    for (const sock of endingSockets) {
-        if (!sock.destroyed) {
-            sock.destroy();
-        }
-    }
+    await Promise.all(
+        sockets.map(
+            (socket) =>
+                new Promise<void>((resolve) => {
+                    if (socket.destroyed) {
+                        resolve();
+                        return;
+                    }
+                    const timer = setTimeout(
+                        () => socket.destroy(),
+                        CLOSE_TIMEOUT_MS,
+                    );
+                    socket.once('close', () => {
+                        clearTimeout(timer);
+                        resolve();
+                    });
+                }),
+        ),
+    );
 }

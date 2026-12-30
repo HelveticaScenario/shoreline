@@ -38,6 +38,7 @@ function start() {
         const hook = useEditorBuffers({
             quotes: 'single',
             refreshFileTree: async () => {},
+            showError: () => {},
             workspaceRoot: '/workspace',
         });
         useEffect(() => {
