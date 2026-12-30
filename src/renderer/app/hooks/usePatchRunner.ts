@@ -46,6 +46,7 @@ import {
     type PendingSlotRun,
     beginSlotRun,
     clearSlotRunState,
+    closeSlotRunBuffer,
     dropSlotRun,
     recordSlotRun,
     renameSlotRunBuffer,
@@ -158,6 +159,13 @@ export function usePatchRunner({
     const wentBackRef = useRef<SessionRunCommand | null>(null);
     const buffersRef = useRef(buffers);
     useEffect(() => {
+        // One that is saved keeps its id.
+        const open = new Set(buffers.map(({ id }) => id));
+        for (const { id, kind } of buffersRef.current) {
+            if (kind === 'untitled' && !open.has(id)) {
+                closeSlotRunBuffer(id);
+            }
+        }
         buffersRef.current = buffers;
     }, [buffers]);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);

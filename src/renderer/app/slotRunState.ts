@@ -18,12 +18,13 @@ import { remapPath } from './remapPath';
 
 /** The patch that plays. */
 export interface SlotRunState {
+    /** The buffer that shows what differs from it; null once that closed. */
     bufferId: string | null;
     /** Bumped by each recorded run and each clear, never by control syncs. */
     runSeq: number;
     /** The slots the last recorded run added or edited. */
     changedSlotIds: ReadonlySet<string>;
-    /** What plays, with each control moved since; null while nothing does. */
+    /** What plays, with each control moved since; null while no buffer shows it. */
     source: string | null;
     /** The stable id of its buffer, which Main knows the run by. */
     sourceId: string | null;
@@ -63,6 +64,8 @@ export interface PendingSlotRun {
     readonly sourceId: string | null;
     /** The source it was sent with, or the one Main says it plays of that. */
     source: string;
+    /** Whether its untitled buffer has closed, whose id a new one can take. */
+    isClosed: boolean;
     /** Writes each control moved since in a source, as the engine moves it in
      *  the run's patch too. */
     readonly moves: ((source: string) => string)[];
@@ -79,7 +82,7 @@ export function beginSlotRun(
 ): PendingSlotRun {
     // Its source has the controls moved until here.
     settleMoves();
-    const run: PendingSlotRun = { ...sent, moves: [] };
+    const run: PendingSlotRun = { ...sent, isClosed: false, moves: [] };
     pendingRuns.add(run);
     return run;
 }
@@ -114,6 +117,15 @@ export function recordSlotRun(run: PendingSlotRun, wasPlaying = false): void {
         const was = played.get(slot.id);
         return !was || !isSameButLayout(was, slot);
     };
+    if (run.isClosed) {
+        currentState = {
+            ...EMPTY_STATE,
+            runSeq: currentState.runSeq + 1,
+            sourceId,
+        };
+        notify();
+        return;
+    }
     currentState = {
         bufferId,
         changedSlotIds: new Set(
@@ -149,6 +161,27 @@ export function renameSlotRunBuffer(oldId: string, newId: string): void {
     const movedId = bufferId && remapPath(bufferId, oldId, newId);
     if (movedId !== bufferId) {
         currentState = { ...currentState, bufferId: movedId };
+        notify();
+    }
+}
+
+/**
+ * Forgets what the untitled buffer `bufferId` plays or is about to, as it has
+ * closed and a new one can take its id. Its patch plays on, so the controls
+ * still reach it by its `sourceId`.
+ */
+export function closeSlotRunBuffer(bufferId: string): void {
+    for (const run of pendingRuns) {
+        run.isClosed ||= run.bufferId === bufferId;
+    }
+    if (currentState.bufferId === bufferId) {
+        settleMoves();
+        unplaced.clear();
+        currentState = {
+            ...EMPTY_STATE,
+            runSeq: currentState.runSeq + 1,
+            sourceId: currentState.sourceId,
+        };
         notify();
     }
 }
@@ -350,7 +383,7 @@ export function syncCommittedControlEvent(
 export function clearSlotRunState(): void {
     settleMoves();
     unplaced.clear();
-    if (currentState.bufferId === null) {
+    if (currentState.sourceId === null && currentState.bufferId === null) {
         return;
     }
     currentState = { ...EMPTY_STATE, runSeq: currentState.runSeq + 1 };

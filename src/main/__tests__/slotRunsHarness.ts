@@ -80,6 +80,14 @@ class FakeEngine {
     getModuleParams = (_ids: string[]): Record<string, unknown> => ({});
     getWavCacheSnapshot = () => [];
     setWavWorkspace = () => {};
+    /** Each sample asked for, in order; loading one takes until `loadSamples`. */
+    preloads: string[] = [];
+    private readonly loads = Promise.withResolvers<void>();
+    loadSamples = () => this.loads.resolve();
+    preloadWav(path: string) {
+        this.preloads.push(path);
+        return this.loads.promise;
+    }
     mixerGates = (_updateId: number): Record<string, boolean> | null => null;
     mixerSpec = (_updateId: number): PatchMixerSpec | null => null;
     videoMix = (_updateId: number): VideoMixState | null => null;

@@ -75,6 +75,10 @@ other (`src/main/pathMoves.ts`). The
 tree rebuilds every row when a prop changes, so its handlers reach the rows
 through a ref.
 
+The app holds every line ending as `\n`, so an offset means the same in a model, a
+buffer and main. A file that has Windows line endings keeps them when it is saved
+(`src/main/lineEndings.ts`).
+
 Unsaved buffers are kept in local storage, so they survive a restart. When a file
 changes on disk, a buffer without edits takes the new text. One with edits keeps
 them, and its next save reports a conflict (`components/SaveConflicts.tsx`).
