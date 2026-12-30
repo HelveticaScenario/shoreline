@@ -258,6 +258,7 @@ describe('agreement with the runtime', () => {
         `const seq = $('c e')\nout: $saw(seq, { restart: seq })`,
         `const voice = (s) => {\n    return $saw(s).amp($perc(s))\n}\nout: voice($('c e g'))`,
         `out: $perc($clock)\nout2: $tr808.kick($clock)`,
+        `const seq = $('c e').pianoroll()\nout: $saw(seq).amp($perc($('c e').pianoroll()))`,
         `const seq = $('c e')\nout: seq\nout2: $sine('c').amp(seq)`,
         'out: $perc($`0`.scope())\nconst f = (s) => {\n    return $adsr(s.scope())\n}\nconst _ = f($`0 1`)',
         `out: $sine('c').lpf($('c5 c6'))`,

@@ -349,6 +349,14 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             },
             {
                 description:
+                    'Draw this pattern as a piano roll under the call and give back the pattern itself, so other pattern methods still apply. The roll draws the pattern as it stands at the call. Its options are those of `PianorollConfig`',
+                example:
+                    "$`<c3:M7 a2:m7>`.pianoroll({ color: 'rainbow' }).struct('x ~ x x')",
+                name: 'pianoroll',
+                signature: 'pianoroll(config?: PianorollConfig): this',
+            },
+            {
+                description:
                     'Play this pattern through a `$cycle` of its own, with `$cycle` settings',
                 example: '$`c e g`.cycle({ ribbon: [0, 2] })',
                 name: 'cycle',

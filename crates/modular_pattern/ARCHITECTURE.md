@@ -71,6 +71,9 @@ Besides `.cycle`, there are two kinds of method:
   `.velocity`, `.lanes`) leave the notes alone. They travel with the handle and
   become params of its `$cycle`, unless the `$cycle` call names them itself.
 
+`.pianoroll` does neither: it draws the handle's `$cycle` and returns the same
+handle, so pattern methods still apply after it.
+
 ## Pattern as a question
 
 In Rust, a `Pattern<T>` (`src/lib.rs`) stores no list of notes. It answers a

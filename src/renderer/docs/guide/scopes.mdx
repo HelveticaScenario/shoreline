@@ -65,6 +65,14 @@ chords: $saw(seq.pianoroll({ color: 'rainbow' }))
   .track({ gain: 4 })
 ```
 
+On a pattern, `.pianoroll()` gives back the pattern, so you can keep shaping it
+afterwards. The roll draws the pattern as it is at the call:
+
+```js
+const chords = $`<c3:M7 a2:m7>`.pianoroll()
+stabs: $saw(chords.struct('x ~ x x')).track({ gain: 4 })
+```
+
 | Option    | Sets                                                          |
 | --------- | ------------------------------------------------------------- |
 | `color`   | `'rainbow'` gives each voice its own hue                      |
