@@ -1,0 +1,3 @@
+kind: New
+body: '`$follow` is an envelope follower: it turns the loudness of a sound into a control signal, so one sound can shape another. `pad: $saw(''c3:m9'').amp($follow(kick).range(3, 0))` ducks a pad under the kick. Set how quickly it reacts with `attack` and `release`, and raise `gain` for quiet sounds.'
+time: 2026-12-30T12:00:00.000000-05:00
