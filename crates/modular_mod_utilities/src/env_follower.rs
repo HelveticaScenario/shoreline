@@ -15,7 +15,7 @@ const DB_PER_VOLT: f32 = 4.8;
 #[derive(Clone, Deserr, JsonSchema, Connect, LaneCount)]
 #[serde(rename_all = "camelCase")]
 #[deserr(rename_all = camelCase, deny_unknown_fields)]
-struct FollowParams {
+struct EnvFollowerParams {
     #[input("the sound whose loudness drives the output", type = audio)]
     input: PolySignal,
     #[input(
@@ -48,7 +48,7 @@ struct FollowParams {
 
 #[derive(Outputs, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct FollowOutputs {
+struct EnvFollowerOutputs {
     #[output("output", "how loud the sound is, 0 V in silence", type = cv, default, range = (0.0, 5.0))]
     sample: PolyOutput,
 }
@@ -70,7 +70,7 @@ fn gain_from_volts(volts: f32) -> f32 {
 }
 
 #[derive(Default, Clone, Copy, SeedSide)]
-struct FollowLaneState {
+struct EnvFollowerLaneState {
     /// Catches each peak at once and falls at the release time.
     peak: f32,
     /// `peak` smoothed by the attack time. Smoothing the held peak rather than
@@ -81,7 +81,7 @@ struct FollowLaneState {
     gain: Cached<f32>,
 }
 
-const FOLLOW_DOCS: ModuleDocs = ModuleDocs {
+const ENV_FOLLOWER_DOCS: ModuleDocs = ModuleDocs {
     summary: "Envelope follower",
     description: "Turns the loudness of a sound into a control signal, so one sound can \
                   shape another: a drum loop opening a filter, or a kick ducking a pad. \
@@ -94,7 +94,7 @@ const FOLLOW_DOCS: ModuleDocs = ModuleDocs {
             code: r#"
                 kick: $tr808.kick($`x ~ x ~`)
                 bass: $saw('c2').lpf(
-                  $follow(kick, { release: 0.3 }).range('c3', 'c6'),
+                  $envFollower(kick, { release: 0.3 }).range('c3', 'c6'),
                   2,
                 )
             "#,
@@ -103,37 +103,41 @@ const FOLLOW_DOCS: ModuleDocs = ModuleDocs {
             title: "Pad ducking under the kick",
             code: r#"
                 kick: $tr808.kick($`x*4`)
-                pad: $saw('c3:m9').lpf('c5').amp($follow(kick).range(3, 0))
+                pad: $saw('c3:m9')
+                  .lpf('c5')
+                  .amp($envFollower(kick).range(3, 0))
             "#,
         },
     ],
 };
 
-#[module(name = "$follow", docs = FOLLOW_DOCS, args(input), experimental)]
-pub struct Follow {
-    outputs: FollowOutputs,
-    params: FollowParams,
-    lane_state: Box<[FollowLaneState]>,
+#[module(name = "$envFollower", docs = ENV_FOLLOWER_DOCS, args(input), experimental)]
+pub struct EnvFollower {
+    outputs: EnvFollowerOutputs,
+    params: EnvFollowerParams,
+    lane_state: Box<[EnvFollowerLaneState]>,
 }
 
-impl Follow {
+impl EnvFollower {
     pub fn update(&mut self, sample_rate: f32) {
         for lane in 0..self.lane_count() {
             let state = &mut self.lane_state[lane];
             let attack = state.attack.get(
                 self.params
                     .attack
-                    .value_or(lane, FollowParams::ATTACK_DEFAULT),
+                    .value_or(lane, EnvFollowerParams::ATTACK_DEFAULT),
                 |secs| keep_coeff(secs, sample_rate),
             );
             let release = state.release.get(
                 self.params
                     .release
-                    .value_or(lane, FollowParams::RELEASE_DEFAULT),
+                    .value_or(lane, EnvFollowerParams::RELEASE_DEFAULT),
                 |secs| keep_coeff(secs, sample_rate),
             );
             let gain = state.gain.get(
-                self.params.gain.value_or(lane, FollowParams::GAIN_DEFAULT),
+                self.params
+                    .gain
+                    .value_or(lane, EnvFollowerParams::GAIN_DEFAULT),
                 gain_from_volts,
             );
 
@@ -151,7 +155,7 @@ impl Follow {
     }
 }
 
-message_handlers!(impl Follow {});
+message_handlers!(impl EnvFollower {});
 
 #[cfg(test)]
 mod tests {
@@ -164,18 +168,18 @@ mod tests {
         Some(PolySignal::mono(Signal::Volts(v)))
     }
 
-    fn make(lanes: usize) -> Follow {
-        let mut outputs = FollowOutputs::default();
+    fn make(lanes: usize) -> EnvFollower {
+        let mut outputs = EnvFollowerOutputs::default();
         outputs.set_all_lanes(lanes);
-        Follow {
+        EnvFollower {
             outputs,
-            params: FollowParams {
+            params: EnvFollowerParams {
                 input: PolySignal::mono(Signal::Volts(0.0)),
                 attack: None,
                 release: None,
                 gain: None,
             },
-            lane_state: vec![FollowLaneState::default(); lanes].into_boxed_slice(),
+            lane_state: vec![EnvFollowerLaneState::default(); lanes].into_boxed_slice(),
             _lane_count: lanes,
             _channels: 1,
             _block_index: Default::default(),
@@ -183,18 +187,18 @@ mod tests {
         }
     }
 
-    fn step(module: &mut Follow, input: f32) -> f32 {
+    fn step(module: &mut EnvFollower, input: f32) -> f32 {
         module.params.input = PolySignal::mono(Signal::Volts(input));
         module.update(SR);
         module.outputs.sample.get(0)
     }
 
-    fn hold(module: &mut Follow, input: f32, secs: f32) -> f32 {
+    fn hold(module: &mut EnvFollower, input: f32, secs: f32) -> f32 {
         (0..(secs * SR) as usize).fold(0.0, |_, _| step(module, input))
     }
 
     /// The lowest and highest output over the last half of `secs` of a sine.
-    fn sine(module: &mut Follow, freq: f32, amp: f32, secs: f32) -> (f32, f32) {
+    fn sine(module: &mut EnvFollower, freq: f32, amp: f32, secs: f32) -> (f32, f32) {
         let n = (secs * SR) as usize;
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for i in 0..n {
