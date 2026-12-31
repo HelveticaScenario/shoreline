@@ -77,7 +77,8 @@ afterwards. The roll draws the pattern as it is at the call:
 
 ```js
 const chords = $`<c3:M7 a2:m7>`.pianoroll()
-stabs: $saw(chords.struct('x ~ x x')).track({ gain: 4 })
+const hits = chords.struct('x ~ x x')
+stabs: $saw(hits).amp($perc(hits)).track({ gain: 4 })
 ```
 
 | Option    | Sets                                                          |

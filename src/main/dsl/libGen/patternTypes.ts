@@ -5,6 +5,7 @@ import {
 import { ALIGNMENT_MODES } from '../alignmentModes';
 import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
 import { DEFAULT_KIT } from '../miniNotation/kit';
+import { SCOPE_PARAMS_JSDOC } from './collectionTypes';
 import { declared, documented, extending, page, type LibText } from './libText';
 
 /** Patterns and what their methods take. */
@@ -34,8 +35,10 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * of one pattern shares one sequencer, whichever tracks read it.
  * \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`,
  * \`.shift\`, \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
- * give a new pattern, and \`.pianoroll\` and \`.scope\` give back this one; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through
- * an explicit sequencer of its own with other settings.
+ * give a new pattern; \`.pianoroll\` and \`.scope\` draw this one and leave
+ * its notes and its sequencer as they are. \`$cycle(pattern, …)\` and
+ * \`.cycle(…)\` play it through an explicit sequencer of its own with other
+ * settings.
  */
 interface Pattern extends PatternModule {
   /**
@@ -269,21 +272,24 @@ ${renderOptionsJsDocList(PIANOROLL_OPTIONS)}
    *
    * \`\`\`js
    * const chords = $\`<c3:M7 a2:m7>\`.pianoroll()
+   * const hits = chords.struct("x ~ x x")
    * pad: $saw(chords).amp(1)
-   * stabs: $saw(chords.struct("x ~ x x")).amp(1)
+   * stabs: $saw(hits).amp($perc(hits)).amp(1)
    * \`\`\`
    */
   pianoroll(config?: PianorollConfig): this;
   /**
    * Draw this pattern's sequencer on a scope, and give back the pattern, so
    * other pattern methods still apply. The scope draws the output the result
-   * is first used as (the trigger in \`$perc(seq.scope())\`), or the pitch
-   * when only a changed pattern such as \`seq.scope().fast(2)\` is used.
+   * is first used as: the trigger in \`$perc(seq.scope())\`. It draws the
+   * pitch when the result is only changed (\`seq.scope().fast(2)\`) or read
+   * by output (\`seq.scope()._gate\`). To pick the output yourself, scope it:
+   * \`seq._gate.scope()\`.
    *
    * \`\`\`js
    * melody: $\`c4 e4 g4\`.scope().fast(2).saw()
    * \`\`\`
-   * @param config Scope options ({@link ScopeConfig})
+${SCOPE_PARAMS_JSDOC}
    */
   scope(config?: ScopeConfig): this;
   /**
@@ -396,7 +402,11 @@ interface KitPattern<K extends string> extends PatternModule {
   velocity(velocity: LaneSum<Signal>): KitPattern<K>;
   /** {@link Pattern.pianoroll}, giving back this kit. */
   pianoroll(config?: PianorollConfig): this;
-  /** {@link Pattern.scope}, giving back this kit. */
+  /**
+   * {@link Pattern.scope}, giving back this kit. A kit has no pitch, so where
+   * a pattern's scope would draw it, a kit's draws the triggers.
+${SCOPE_PARAMS_JSDOC}
+   */
   scope(config?: ScopeConfig): this;`,
                 documented(
                     'KitPattern.cycle',
