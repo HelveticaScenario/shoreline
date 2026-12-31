@@ -1,8 +1,12 @@
 import type { CodeStyle } from '@shoreline/lang';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
+import type { ComputedControlCommit } from '../../shared/controlCommitValidation';
+import { literalPlaces, literalTexts } from '../../shared/controlLiterals';
 import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import { writeFromControl } from '../app/controlWrites';
 import { unformatPath } from '../components/monaco/monacoHelpers';
 import { fromSessionBufferPath } from './sessionBridge';
+import { ShownLiterals } from './shownLiterals';
 import type { PreviewOptions } from './yjsPreviewOps';
 import type { SourceEdit } from '@shoreline/lang';
 
@@ -43,10 +47,14 @@ export interface SessionEditorBinding {
 
 let editorBinding: SessionEditorBinding | null = null;
 
+/** The literals of the controls each buffer previewed, as its model last read. */
+const shownByBuffer = new Map<string, ShownLiterals>();
+
 export function setSessionEditorBinding(
     binding: SessionEditorBinding | null,
 ): void {
     editorBinding = binding;
+    shownByBuffer.clear();
 }
 
 function bufferIdOf(pathOrBufferId: string): string {
@@ -83,12 +91,13 @@ export function applySessionCodePreview(
     edits: readonly SourceEdit[],
     owner?: string,
 ): boolean {
-    return (
-        editorBinding?.applyCodePreviewEdits(
-            bufferIdOf(pathOrBufferId),
-            edits,
-            { owner },
-        ) ?? false
+    return writeFromControl(
+        () =>
+            editorBinding?.applyCodePreviewEdits(
+                bufferIdOf(pathOrBufferId),
+                edits,
+                { owner },
+            ) ?? false,
     );
 }
 
@@ -97,33 +106,106 @@ export function getSessionModelText(pathOrBufferId: string): string | null {
     return editorBinding?.getModelText(bufferIdOf(pathOrBufferId)) ?? null;
 }
 
+/** The literals known to be in `source`, the text `bufferId`'s model shows. */
+function shownIn(bufferId: string, source: string): ShownLiterals {
+    const last = shownByBuffer.get(bufferId);
+    return last?.text === source ? last : new ShownLiterals(source);
+}
+
+/**
+ * Whether the literals that `intent` writes are known to be in `bufferPath`'s
+ * model, from previewing the control in the text that it still shows.
+ */
+export function isPreviewWritable(
+    bufferPath: string,
+    intent: SemanticControlIntent,
+): boolean {
+    const source = getSessionModelText(bufferPath);
+    return (
+        source !== null && shownIn(bufferIdOf(bufferPath), source).holds(intent)
+    );
+}
+
+interface IntentPreview {
+    /** The call offset in the model text for intents anchored to a call (EQ, keyframes). */
+    resolvedAnchor?: number;
+    style?: CodeStyle;
+    /** A peer's control lock, for a remote preview. */
+    owner?: string;
+    /** Finds what `intent` changes in the model text, by its names unless given. */
+    commit?: (source: string) => ComputedControlCommit;
+}
+
+/** What previewing `edit`, which sets a control's value in `source`, commits. */
+export function commitOfEdit(
+    source: string,
+    edit: SourceEdit,
+): ComputedControlCommit {
+    return {
+        edits: [edit],
+        result:
+            source.slice(edit.start, edit.end) === edit.text
+                ? { applied: false, reason: 'no-change' }
+                : { applied: true },
+    };
+}
+
 /**
  * Preview `intent` on `bufferPath`'s model without touching its `Y.Doc`.
- * `resolvedAnchor` is the call offset in the model text for intents anchored
- * to a call (EQ, keyframes), and `owner` names a peer's control lock for a
- * remote preview. Returns true when the model shows the intent.
+ * Returns true when the model shows the intent. Reading the patch takes longer
+ * than a frame of a drag, so it is read only where no earlier step has found
+ * the control's literals, or other text has changed since.
  */
 export function previewSemanticIntent(
     bufferPath: string,
     intent: SemanticControlIntent,
-    options: { resolvedAnchor?: number; style?: CodeStyle; owner?: string },
+    {
+        commit = (source) =>
+            computeSemanticControlCommit(source, intent, {
+                resolvedAnchor,
+                style,
+            }),
+        owner,
+        resolvedAnchor,
+        style,
+    }: IntentPreview,
 ): boolean {
     const source = getSessionModelText(bufferPath);
     if (source === null) {
         return false;
     }
-    const computed = computeSemanticControlCommit(source, intent, options);
-    if (computed.result.applied && computed.edits) {
-        return applySessionCodePreview(
-            bufferPath,
-            computed.edits,
-            options.owner,
-        );
+    const bufferId = bufferIdOf(bufferPath);
+    const shown = shownIn(bufferId, source);
+    const known = shown.editsOf(intent);
+    if (known) {
+        const isShown = applySessionCodePreview(bufferPath, known, owner);
+        if (isShown) {
+            shownByBuffer.set(bufferId, shown.after(known));
+        }
+        return isShown;
     }
-    return (
-        computed.result.reason === 'no-change' &&
-        applySessionCodePreview(bufferPath, [], options.owner)
-    );
+    const { edits = [], result } = commit(source);
+    if (!result.applied && result.reason !== 'no-change') {
+        return false;
+    }
+    const made = result.applied ? edits : [];
+    if (!applySessionCodePreview(bufferPath, made, owner)) {
+        return false;
+    }
+    const next = shown.after(made);
+    // Setting it once more changes nothing, and tells where the values are.
+    const { edits: written, scale } = commit(next.text);
+    if (literalTexts(intent, scale)) {
+        const anchor =
+            resolvedAnchor ??
+            ('anchorOffset' in intent ? intent.anchorOffset : undefined);
+        next.learn(intent, {
+            places: literalPlaces(next.text, intent, anchor, written),
+            scale,
+        });
+    }
+    shownByBuffer.set(bufferId, next);
+    return true;
 }
 
 export function encodeSessionRelPos(

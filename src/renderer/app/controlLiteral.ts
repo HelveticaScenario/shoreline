@@ -30,7 +30,8 @@ function controlValueSpan(
 
 /**
  * Locate the minimal `SourceEdit` that writes `text` over `control`'s value
- * literal in `source`, or null when the call is incomplete or missing.
+ * literal in `source`, which may hold it already, or null when the call is
+ * incomplete or missing.
  */
 export function findControlLiteralEdit(
     source: string,
@@ -43,15 +44,7 @@ export function findControlLiteralEdit(
     if (!span) {
         return null;
     }
-    const replacement = text(source[span.start] ?? "'");
-    if (source.slice(span.start, span.end) === replacement) {
-        return null;
-    }
-    return {
-        end: span.end,
-        start: span.start,
-        text: replacement,
-    };
+    return { ...span, text: text(source[span.start] ?? "'") };
 }
 
 /**

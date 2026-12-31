@@ -1,10 +1,13 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { editor } from 'monaco-editor';
 import type { Monaco } from '../../hooks/useCustomMonaco';
+import { CONTROL_SETTLE_MS, isControlWriting } from '../../app/controlWrites';
 import { useModuleSchemas } from '../../app/moduleSchemasStore';
 import {
     changedSlotsIn,
     getSlotRunState,
+    playingSource,
+    type SlotRunState,
     subscribeSlotRunState,
 } from '../../app/slotRunState';
 import {
@@ -66,7 +69,8 @@ export function useSlotDiffHighlights({
         getSessionBridgeState,
     );
     const schemas = useModuleSchemas();
-    const runStateRef = useRef(runState);
+    /** What played at the last pass. */
+    const markedRef = useRef<SlotRunState | null>(null);
     const sessionRef = useRef(sessionSnapshot);
     const schemasRef = useRef(schemas);
     const showPlayingCodeRef = useRef(showPlayingCode);
@@ -123,12 +127,19 @@ export function useSlotDiffHighlights({
     }, [editor, monaco, runSeq]);
 
     useEffect(() => {
-        runStateRef.current = runState;
         sessionRef.current = sessionSnapshot;
         schemasRef.current = schemas;
         showPlayingCodeRef.current = showPlayingCode;
         scheduleLiveRef.current?.();
-    }, [runState, sessionSnapshot, schemas, showPlayingCode]);
+    }, [sessionSnapshot, schemas, showPlayingCode]);
+
+    // A pass writes the control moves until then in what plays. Another pass for
+    // that would find the next moves of a drag, and so on.
+    useEffect(() => {
+        if (runState !== markedRef.current) {
+            scheduleLiveRef.current?.();
+        }
+    }, [runState]);
 
     // 2. Continuous live visualization of dirty facets (self vs others) while typing.
     useEffect(() => {
@@ -138,23 +149,27 @@ export function useSlotDiffHighlights({
         }
         const marks = createDirtyMarks(editor, monaco);
         let timer: ReturnType<typeof setTimeout> | null = null;
+        let stillTimer: ReturnType<typeof setTimeout> | undefined;
 
         /** Marks the text, which `isUndrawn` while it is yet to be on screen. */
         const applyLive = (isUndrawn: boolean) => {
+            clearTimeout(stillTimer);
             if (timer) {
                 clearTimeout(timer);
                 timer = null;
             }
             const model = editor.getModel();
-            const { bufferId, source } = runStateRef.current;
-            if (
-                !model ||
-                model.isDisposed() ||
-                bufferId === null ||
-                source === null ||
-                model.uri.toString() !==
+            const { bufferId } = getSlotRunState();
+            const playing =
+                model &&
+                !model.isDisposed() &&
+                bufferId !== null &&
+                model.uri.toString() ===
                     monaco.Uri.parse(formatPath(bufferId)).toString()
-            ) {
+                    ? playingSource()
+                    : null;
+            markedRef.current = getSlotRunState();
+            if (!model || playing === null) {
                 marks.clear();
                 return;
             }
@@ -169,7 +184,7 @@ export function useSlotDiffHighlights({
                 claims: sharedPath ? sess.claims?.[sharedPath] : undefined,
                 marks: marks.placed(),
                 peers: sess.peers,
-                playing: source,
+                playing,
                 schemas: schemasRef.current,
                 selfId: sess.selfId,
                 shownAt: marks.removedLines(),
@@ -188,6 +203,12 @@ export function useSlotDiffHighlights({
         };
         scheduleLiveRef.current = scheduleLive;
 
+        // A pass reads both texts whole, which would hold up a drag.
+        const scheduleOnceStill = () => {
+            clearTimeout(stillTimer);
+            stillTimer = setTimeout(scheduleLive, CONTROL_SETTLE_MS);
+        };
+
         applyLive(true);
         const subscriptions = [
             editor.onDidChangeModel(() => {
@@ -196,13 +217,24 @@ export function useSlotDiffHighlights({
             }),
             // The editor tells of an edit before it draws it, so no line that
             // the edit moved is seen to move again for a ghost.
-            editor.onDidChangeModelContent((event) =>
-                movesLines(event) ? applyLive(true) : scheduleLive(),
-            ),
+            editor.onDidChangeModelContent((event) => {
+                if (movesLines(event)) {
+                    applyLive(true);
+                    if (isControlWriting()) {
+                        // What it wrote plays, but is told of only after this.
+                        scheduleLive();
+                    }
+                } else if (isControlWriting()) {
+                    scheduleOnceStill();
+                } else {
+                    scheduleLive();
+                }
+            }),
         ];
 
         return () => {
             scheduleLiveRef.current = null;
+            clearTimeout(stillTimer);
             if (timer) {
                 clearTimeout(timer);
             }

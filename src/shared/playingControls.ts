@@ -125,6 +125,31 @@ function playingAnchorOf(
     return surePairOf(was, now, call)?.offset ?? null;
 }
 
+/** Which of the `kind` calls of `playing` the one at `live` is, if that is sure. */
+export function playingCallIndex(
+    playing: string,
+    kind: 'eq' | 'keyframes',
+    live: LiveControlAnchor,
+): number | null {
+    const tree = readPatchTree(playing);
+    const anchor = playingAnchorOf(tree, kind, live);
+    return anchor === null
+        ? null
+        : inlineCallsIn(tree, kind).findIndex(
+              ({ offset }) => offset === anchor,
+          );
+}
+
+/** The anchor in `playing` of its `kind` call number `index`. */
+export function playingCallAt(
+    playing: string,
+    kind: 'eq' | 'keyframes',
+    index: number,
+): LiveControlAnchor | undefined {
+    const call = inlineCallsIn(readPatchTree(playing), kind).at(index);
+    return call && { offset: call.offset, source: playing };
+}
+
 export interface PlayingControlOptions extends Pick<
     ControlCommitOptions,
     'style'
@@ -134,9 +159,9 @@ export interface PlayingControlOptions extends Pick<
 
 /**
  * What plays once a control moves: the patch `playing` with `intent` written in
- * it, or null when that leaves it as it is. An `eq`/`keyframes` intent edits
- * the call at `liveAnchor` when given, and otherwise only a call that is the
- * sole one accepting its ops, never a guess between several.
+ * it, or null when it has no sure place for that. An `eq`/`keyframes` intent
+ * edits the call at `liveAnchor` when given, and otherwise only a call that is
+ * the sole one accepting its ops, never a guess between several.
  */
 export function withControlPlaying(
     playing: string,
@@ -152,11 +177,10 @@ export function withControlPlaying(
             intent,
             commitOptions,
         );
-        return result.applied &&
-            nextSource !== undefined &&
-            nextSource !== playing
-            ? nextSource
-            : null;
+        if (result.reason === 'no-change') {
+            return playing;
+        }
+        return result.applied ? (nextSource ?? null) : null;
     };
     if (intent.kind !== 'eq' && intent.kind !== 'keyframes') {
         return commit(options);
