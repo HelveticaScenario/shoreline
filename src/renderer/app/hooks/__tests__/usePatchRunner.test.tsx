@@ -500,6 +500,31 @@ describe('a run queued for the next bar', () => {
         expect(runner.patchUi.sliderDefs).toEqual([SLIDER]);
     });
 
+    test('leaves the steps of the patch that plays in place until it applies', async () => {
+        const runner = mountRunner();
+        const steps = (source: string) => ({
+            interpolations: {},
+            literals: {},
+            source,
+        });
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            stepLocations: steps('playing'),
+        });
+        await act(() => runner.submit());
+        electronAPI.executeDSL.mockResolvedValue({ success: false });
+        await act(() => runner.submit());
+        electronAPI.executeDSL.mockResolvedValue({
+            ...PLAYED,
+            stepLocations: steps('waiting'),
+            updateId: QUEUED + 1,
+        });
+        await act(() => runner.submit('NextBar'));
+        expect(runner.patchUi.stepLocations?.source).toBe('playing');
+        await act(async () => runner.settleQueuedUpdate(transport(QUEUED + 1)));
+        expect(runner.patchUi.stepLocations?.source).toBe('waiting');
+    });
+
     test('waits for apply when the engine queues an immediate run (e.g. Link buffer switch)', async () => {
         const runner = mountRunner();
         electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, queued: true });
@@ -989,6 +1014,36 @@ describe('a patch playing before the window loaded', () => {
         expect(readRunBuffers()).toEqual([SONG, SONG]);
     });
 
+    test('highlights no buffer once its untitled one closes, though another takes its name', async () => {
+        const { runner } = opened();
+        const id = 'untitled-1';
+        runner.setBuffers([untitled('')]);
+        electronAPI.getStandingRuns.mockResolvedValue([standing(PLAYED, id)]);
+        await act(() => runner.pickUp([{ bufferId: id, sourceId: id }]));
+        expect(runner.highlightedBufferId).toBe(id);
+        runner.setBuffers([]);
+        expect(runner.highlightedBufferId).toBeNull();
+        runner.setBuffers([untitled('')]);
+        expect(runner.highlightedBufferId).toBeNull();
+    });
+
+    test('stays highlighted when the untitled buffer of a waiting update closes', async () => {
+        const { runner } = opened();
+        const id = 'untitled-1';
+        const song = savedAt('song.sl');
+        runner.setBuffers([song, untitled('')]);
+        electronAPI.getStandingRuns.mockResolvedValue([
+            standing(PLAYED),
+            standing({ ...PLAYED, queued: true }, id),
+        ]);
+        await act(() => runner.pickUp([SONG, { bufferId: id, sourceId: id }]));
+        expect(runner.running.bufferId).toBe(id);
+        runner.setBuffers([song]);
+        expect(runner.highlightedBufferId).toBe('song.sl');
+        act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(runner.highlightedBufferId).toBeNull();
+    });
+
     test('gives way at its bar to the update that was waiting', async () => {
         const { runner } = opened();
         electronAPI.getStandingRuns.mockResolvedValue([
@@ -997,6 +1052,7 @@ describe('a patch playing before the window loaded', () => {
         ]);
         await act(() => runner.pickUp([SONG, OTHER]));
         expect(runner.shownBufferId).toBe('song.sl');
+        expect(runner.highlightedBufferId).toBe('song.sl');
         expect(readRunBuffers()).toEqual([SONG, OTHER]);
         act(() => runner.settleQueuedUpdate(transport(QUEUED)));
         expect(runner.shownBufferId).toBe('other.sl');

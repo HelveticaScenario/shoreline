@@ -8,8 +8,11 @@ import {
     type SourceSpan,
 } from '@shoreline/lang';
 
-/** A `${...}` of a template and the part of the template's text it gives. */
-export interface InterpolationRegion {
+/**
+ * A `${...}` of a template, or several with no text between them, and the part
+ * of the template's text it gives.
+ */
+interface InterpolationRegion {
     /** From the `${` to the `}`, counted from after the opening backtick. */
     source: SourceSpan;
     evaluatedStart: number;
@@ -29,37 +32,55 @@ function interpolationsOf(literal: string): SourceSpan[] {
 }
 
 /**
- * The regions of a template, found by the text between them. Text that a value
- * happens to hold too can be taken for the template's own, so this is for a
- * template whose values only a run can tell.
+ * The regions of a template, found by the text between them, for one whose
+ * values only a run can tell. A value may hold that text too, so these are
+ * the regions with that text as early as it can be, and as late. A place the
+ * two agree on is sure.
  */
-export function regionsByText(
+function regionsByText(
     literal: string,
     evaluated: string,
-): InterpolationRegion[] | null {
+): InterpolationRegion[][] {
     const content = literal.slice(1, -1);
-    const spans = interpolationsOf(literal);
-    const textAfter = (i: number) =>
-        content.slice(spans[i]?.end ?? 0, spans[i + 1]?.start);
-    if (spans.length === 0 || !evaluated.startsWith(textAfter(-1))) {
-        return null;
-    }
-    const regions: InterpolationRegion[] = [];
-    let evaluatedStart = textAfter(-1).length;
-    for (const [i, source] of spans.entries()) {
-        const text = textAfter(i);
-        const next =
-            i === spans.length - 1
-                ? evaluated.lastIndexOf(text)
-                : evaluated.indexOf(text, evaluatedStart);
-        if (next < evaluatedStart) {
-            return null;
+    const spans: SourceSpan[] = [];
+    for (const span of interpolationsOf(literal)) {
+        const last = spans.at(-1);
+        // Nothing tells where one value ends and the next begins.
+        if (last?.end === span.start) {
+            last.end = span.end;
+        } else {
+            spans.push(span);
         }
-        const evaluatedLength = next - evaluatedStart;
-        regions.push({ evaluatedLength, evaluatedStart, source });
-        evaluatedStart = next + text.length;
     }
-    return regions;
+    const first = spans[0].start;
+    const last = evaluated.length - (content.length - spans.at(-1)!.end);
+    const between = spans
+        .slice(1)
+        .map(({ start }, i) => content.slice(spans[i].end, start));
+    const early: number[] = [];
+    let at = first;
+    for (const text of between) {
+        const found = evaluated.indexOf(text, at);
+        early.push(found);
+        at = found + text.length;
+    }
+    const late: number[] = [];
+    at = last;
+    for (const text of between.toReversed()) {
+        at = evaluated.lastIndexOf(text, at - text.length);
+        late.unshift(at);
+    }
+    return [early, late].map((starts) =>
+        spans.map((source, i) => {
+            const evaluatedStart =
+                i === 0 ? first : starts[i - 1] + between[i - 1].length;
+            return {
+                evaluatedLength: (starts[i] ?? last) - evaluatedStart,
+                evaluatedStart,
+                source,
+            };
+        }),
+    );
 }
 
 /** The regions of a template whose every value has a known place. */
@@ -78,16 +99,22 @@ function regionsByResolution(
 }
 
 /**
- * The offset in a template, counted from after its opening backtick, of an
- * offset in the text it gives; null for one inside a value's text.
+ * The offset in a template, counted from after its opening backtick, of the
+ * `edge` of a span at an offset in the text it gives; null for one inside a
+ * value's text. A value that gives no text is outside a span at either edge.
  */
-export function toSourceOffset(
+function toSourceOffset(
     regions: readonly InterpolationRegion[],
     evaluated: number,
+    edge: 'start' | 'end',
 ): number | null {
     let shift = 0;
     for (const { evaluatedLength, evaluatedStart, source } of regions) {
-        if (evaluated < evaluatedStart) {
+        const isAtStart = evaluated === evaluatedStart;
+        if (
+            evaluated < evaluatedStart ||
+            (isAtStart && (evaluatedLength > 0 || edge === 'end'))
+        ) {
             break;
         }
         const evaluatedEnd = evaluatedStart + evaluatedLength;
@@ -99,75 +126,128 @@ export function toSourceOffset(
     return evaluated + shift;
 }
 
-/**
- * The place in the patch of an offset inside a named value's text: in the
- * literal the name holds, or in one that literal names in turn. An offset
- * between two values' texts belongs to the one that begins there when it is
- * the start of a span, and to the one that ends there when it is the end.
- */
-function placeInValue(
-    evaluated: number,
+/** Whether a template gives `evaluated` when its values fill `regions`. */
+function fits(
+    literal: string,
+    regions: readonly InterpolationRegion[],
+    evaluated: string,
+): boolean {
+    const content = literal.slice(1, -1);
+    let source = 0;
+    let at = 0;
+    for (const region of regions) {
+        if (region.evaluatedLength < 0) {
+            return false;
+        }
+        const text = content.slice(source, region.source.start);
+        if (evaluated.slice(at, region.evaluatedStart) !== text) {
+            return false;
+        }
+        source = region.source.end;
+        at = region.evaluatedStart + region.evaluatedLength;
+    }
+    return evaluated.slice(at) === content.slice(source);
+}
+
+/** Finds where a span of the text a literal gives is written. */
+type SpanLocator = (start: number, end: number) => SourceSpan | null;
+
+/** The locator of the text a literal holds, outside any named value in it. */
+function ownTextLocator(
+    literalSpan: SourceSpan,
+    evaluated: string,
     resolutions: readonly ResolvedInterpolation[],
-    textIn: (span: SourceSpan) => string,
-    edge: 'start' | 'end',
-): number | null {
-    const found = resolutions.find(({ evaluatedLength, evaluatedStart }) => {
-        const offset = evaluated - evaluatedStart;
-        return edge === 'start'
-            ? offset >= 0 && offset < evaluatedLength
-            : offset > 0 && offset <= evaluatedLength;
-    });
-    if (!found) {
-        return null;
-    }
-    const { constLiteralSpan, nestedResolutions = [] } = found;
-    const offset = evaluated - found.evaluatedStart;
-    const nested = placeInValue(offset, nestedResolutions, textIn, edge);
-    if (nested !== null) {
-        return nested;
-    }
-    const regions = regionsByResolution(
-        textIn(constLiteralSpan),
-        nestedResolutions,
+    text: string,
+): SpanLocator {
+    // A template gives each line break as LF, whichever the file has.
+    const literal = text.replace(/\r\n/g, '\n');
+    const crlfs = Array.from(
+        text.matchAll(/\r\n/g),
+        ({ index }, i) => index - i,
     );
-    const inLiteral = regions && toSourceOffset(regions, offset);
-    return constLiteralSpan.start + 1 + (inLiteral ?? offset);
+    const inPatch = (offset: number) =>
+        literalSpan.start +
+        1 +
+        offset +
+        crlfs.filter((at) => at < offset + 1).length;
+    const placeAt = (from: number, to: number): SourceSpan => ({
+        end: inPatch(to),
+        start: inPatch(from),
+    });
+    if (interpolationsOf(literal).length === 0) {
+        const content = literal.slice(1, -1);
+        return content === evaluated ? placeAt : () => null;
+    }
+    const resolved = regionsByResolution(literal, resolutions);
+    const [regions, others = regions] = resolved
+        ? [resolved]
+        : regionsByText(literal, evaluated);
+    if (![regions, others].every((found) => fits(literal, found, evaluated))) {
+        return () => null;
+    }
+    const sourceOffset = (offset: number, edge: 'start' | 'end') => {
+        const found = toSourceOffset(regions, offset, edge);
+        return found === toSourceOffset(others, offset, edge) ? found : null;
+    };
+    return (start, end) => {
+        const from = sourceOffset(start, 'start');
+        const to = sourceOffset(end, 'end');
+        return from === null || to === null ? null : placeAt(from, to);
+    };
 }
 
 /**
  * Finds the place in the patch of each span of the text `evaluated` that the
- * literal at `literalSpan` gives; null for one with no place.
+ * literal at `literalSpan` gives: in the literal a named value holds when that
+ * gives all of it, or else in this one, where it may take in a `${...}`. Null
+ * for a span with no place, as every one has when the literal cannot give
+ * that text.
  */
 export function spanLocator(
     literalSpan: SourceSpan,
     evaluated: string,
     resolutions: readonly ResolvedInterpolation[],
     textIn: (span: SourceSpan) => string,
-): (start: number, end: number) => SourceSpan | null {
-    const literal = textIn(literalSpan);
-    const contentStart = literalSpan.start + 1;
-    if (interpolationsOf(literal).length === 0) {
-        return (start, end) => ({
-            end: contentStart + end,
-            start: contentStart + start,
-        });
-    }
-    const regions =
-        regionsByResolution(literal, resolutions) ??
-        regionsByText(literal, evaluated);
+): SpanLocator {
+    const own = ownTextLocator(
+        literalSpan,
+        evaluated,
+        resolutions,
+        textIn(literalSpan),
+    );
+    const values = resolutions.map(
+        ({
+            constLiteralSpan,
+            evaluatedLength,
+            evaluatedStart,
+            nestedResolutions = [],
+        }) => {
+            const evaluatedEnd = evaluatedStart + evaluatedLength;
+            return {
+                evaluatedEnd,
+                evaluatedStart,
+                locate: spanLocator(
+                    constLiteralSpan,
+                    evaluated.slice(evaluatedStart, evaluatedEnd),
+                    nestedResolutions,
+                    textIn,
+                ),
+            };
+        },
+    );
     return (start, end) => {
-        if (!regions) {
+        if (start >= end) {
             return null;
         }
-        const from = toSourceOffset(regions, start);
-        const to = toSourceOffset(regions, end);
-        if (from !== null && to !== null) {
-            return { end: contentStart + to, start: contentStart + from };
-        }
-        const valueStart = placeInValue(start, resolutions, textIn, 'start');
-        const valueEnd = placeInValue(end, resolutions, textIn, 'end');
-        return valueStart === null || valueEnd === null
-            ? null
-            : { end: valueEnd, start: valueStart };
+        const value = values.find(
+            ({ evaluatedEnd, evaluatedStart }) =>
+                evaluatedStart <= start && end <= evaluatedEnd,
+        );
+        return value
+            ? value.locate(
+                  start - value.evaluatedStart,
+                  end - value.evaluatedStart,
+              )
+            : own(start, end);
     };
 }

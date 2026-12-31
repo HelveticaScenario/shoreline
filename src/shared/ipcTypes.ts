@@ -13,7 +13,11 @@ import {
 } from './sessionEditingIpc';
 import type { LiveControlAnchor } from './playingControls';
 import type { ParamOp } from './paramOps';
-import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
+import type {
+    PatchLocation,
+    ResolvedInterpolation,
+    SourceSpan,
+} from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
 import type { LanguageStatus } from './languageTooling';
 import type { ReleaseNotes } from './releaseNotes';
@@ -221,6 +225,19 @@ export interface ScopeIpcUpdate {
     triggerSource?: ScopeBufferKey | null;
 }
 
+/** The literals a run's patterns come from. */
+export interface StepLocations {
+    /** The text that ran, which these are places in. */
+    source: string;
+    /**
+     * The literals each module was given, by the module's id and then by the
+     * param or pattern source (`pattern.0`) the engine reports steps under.
+     */
+    literals: Record<string, Record<string, SourceSpan>>;
+    /** The named values of each template, by the template's `start:end`. */
+    interpolations: Record<string, ResolvedInterpolation[]>;
+}
+
 export interface DSLExecuteResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
@@ -231,8 +248,8 @@ export interface DSLExecuteResult {
     errorMessage?: string;
     /** Map from module ID to source location for error reporting */
     sourceLocationMap?: Record<string, SourceLocationInfo>;
-    /** The named values of each template, by the template's `start:end`. */
-    interpolationResolutions?: Record<string, ResolvedInterpolation[]>;
+    /** Where the steps of the patch's patterns are written. */
+    stepLocations?: StepLocations;
     /** Slider definitions created by $slider() DSL function calls */
     sliders?: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
