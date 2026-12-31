@@ -78,6 +78,17 @@ export function attachKitLanes(root: object, symbols: readonly string[]): void {
     });
 }
 
+/**
+ * Give `copy`, a root with the lanes of `root`, a `.k` of its own if `root`
+ * has one, so a lane read by name belongs to the copy.
+ */
+export function carryKitLanes(copy: object, root: object): void {
+    const { k } = root as { k?: object };
+    if (k) {
+        attachKitLanes(copy, Object.keys(k));
+    }
+}
+
 /** The symbols of the kit `pattern` plays; none unless it is a kit. */
 export function kitSymbols(
     pattern: PatternPayload,

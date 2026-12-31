@@ -316,6 +316,30 @@ describe('a scoped root', () => {
         ).toEqual(new Set(['trig']));
     });
 
+    test.each(['drums.cycle()', '$cycle(drums)'])(
+        'a scoped kit $cycle keeps its hits by name, and draws what they are plugged in as: %s',
+        (cycle) => {
+            const { patch } = runPatch(
+                `const drums = $\`bd sd\`.kit(['bd', 'sd'])
+const played = ${cycle}.scope().scope()
+snare: $adsr(played.k.sd)`,
+            );
+            const [{ id }, ...others] = patch.modules.filter(
+                (m) => m.moduleType === '$cycle',
+            );
+            expect(others).toEqual([]);
+            const adsr = patch.modules.find((m) => m.moduleType === '$adsr')!;
+            expect([adsr.params.gate].flat()).toEqual([
+                expect.objectContaining({ lane: 1, module: id, port: 'gate' }),
+            ]);
+            expect(
+                new Set(
+                    patch.scopes.flatMap((s) => s.lanes.map((l) => l.portName)),
+                ),
+            ).toEqual(new Set(['gate']));
+        },
+    );
+
     test('a kit joined with notes and never plugged in draws the pitch', () => {
         expect(
             new Set(scopedPorts("$`bd`.kit(['bd']).concat($`c`).scope()")),
