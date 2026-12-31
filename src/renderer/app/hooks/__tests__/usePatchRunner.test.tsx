@@ -1027,6 +1027,23 @@ describe('a patch playing before the window loaded', () => {
         expect(runner.highlightedBufferId).toBeNull();
     });
 
+    test('stays highlighted when the untitled buffer of a waiting update closes', async () => {
+        const { runner } = opened();
+        const id = 'untitled-1';
+        const song = savedAt('song.sl');
+        runner.setBuffers([song, untitled('')]);
+        electronAPI.getStandingRuns.mockResolvedValue([
+            standing(PLAYED),
+            standing({ ...PLAYED, queued: true }, id),
+        ]);
+        await act(() => runner.pickUp([SONG, { bufferId: id, sourceId: id }]));
+        expect(runner.running.bufferId).toBe(id);
+        runner.setBuffers([song]);
+        expect(runner.highlightedBufferId).toBe('song.sl');
+        act(() => runner.settleQueuedUpdate(transport(QUEUED)));
+        expect(runner.highlightedBufferId).toBeNull();
+    });
+
     test('gives way at its bar to the update that was waiting', async () => {
         const { runner } = opened();
         electronAPI.getStandingRuns.mockResolvedValue([

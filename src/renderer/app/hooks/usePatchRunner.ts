@@ -138,6 +138,9 @@ export function usePatchRunner({
     const [isClockRunning, setIsClockRunning] = useState(true);
     const [running, setRunning] = useState(NOT_RUNNING);
     const [shownBufferId, setShownBufferId] = useState<string | null>(null);
+    /** Whether the shown patch's untitled buffer closed. Its name goes to the
+     *  next untitled buffer, which plays nothing. */
+    const [isShownClosed, setIsShownClosed] = useState(false);
     const [patchUi, setPatchUi] = useState(NO_PATCH_UI);
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
@@ -237,6 +240,9 @@ export function usePatchRunner({
     if (patchUi.sourceId !== null) {
         const shownBuf = buffers.find((b) => b.id === patchUi.sourceId);
         const bufferId = shownBuf && getBufferId(shownBuf);
+        if (!shownBuf && !isShownClosed && isUntitledId(patchUi.sourceId)) {
+            setIsShownClosed(true);
+        }
         if (bufferId && bufferId !== shownBufferId) {
             setShownBufferId(bufferId);
             if (shownBufferId !== null) {
@@ -310,6 +316,7 @@ export function usePatchRunner({
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
         setShownBufferId(ui.bufferId);
+        setIsShownClosed(false);
         setPatchUi(ui);
         // Control edits made while the run compiled or waited for its bar are
         // in the engine but missing from `ui`.
@@ -790,9 +797,8 @@ export function usePatchRunner({
         applySessionPlayback,
         cancelQueued,
         getLastResult: () => lastResultRef.current,
-        /** The buffer whose steps light up as they play. An untitled one that
-         *  closes leaves its name to the next, which plays nothing. */
-        highlightedBufferId: running.bufferId === null ? null : shownBufferId,
+        /** The buffer whose steps light up as they play. */
+        highlightedBufferId: isShownClosed ? null : shownBufferId,
         isClockRunning,
         leaveGuestSession,
         patchUi,

@@ -475,6 +475,49 @@ describe('after a rename while it plays', () => {
     });
 });
 
+describe('a statement that an edit splits', () => {
+    const lead = lines('lead: $sine(', "  $cycle($('g2 c2')),", ')');
+    const source = lines(lead, `b: $saw(${scoped('c3')})`);
+    const all = ['g2', 'c2', 'c3'];
+
+    test.each([
+        ['a track', 'z: $saw(1)\n'],
+        ['a call', "$sine($cycle($('c2 e2 a2')))\n"],
+        ['a stray bracket', '  )\n'],
+    ])('at %s gets its highlights back on an undo', async (_, text) => {
+        const { edit, song, undo } = await playing(source);
+        await edit('  $cycle', `${text}  $cycle`);
+        expect(await undo()).toEqual(all);
+        expect(song.text()).toBe(source);
+    });
+
+    test('a key at a time gets its highlights back once they are deleted', async () => {
+        const { edit, lines: shown, song, typeBefore } = await playing(source);
+        const typed = 'z: $saw(1)\n';
+        await typeBefore('  $cycle', typed);
+        for (let left = typed.length; left > 0; left--) {
+            await edit(
+                `${typed.slice(0, left)}  $cycle`,
+                `${typed.slice(0, left - 1)}  $cycle`,
+            );
+        }
+        expect(song.text()).toBe(source);
+        expect(shown()).toEqual(['2: g2', '2: c2', '4: c3']);
+    });
+
+    test('as it is wrapped in a call gets its highlights back on undos', async () => {
+        const wrapped = `lead: ${sine('c2 g2')}`;
+        const { edit, song, typeBefore, undo } = await playing(wrapped);
+        await typeBefore('$sine', '$lpf(\n');
+        await edit(')))', ')),\n300)');
+        for (let i = 0; i < 20 && song.text() !== wrapped; i++) {
+            await undo();
+        }
+        expect(song.text()).toBe(wrapped);
+        expect(await undo()).toEqual(['c2', 'g2']);
+    });
+});
+
 test('a value used twice in a pattern gets its highlights back on an undo', async () => {
     const { edit, undo } = await playing(
         "const p = 'c2'\na: $saw($cycle($(`${p} ${p}`)))",

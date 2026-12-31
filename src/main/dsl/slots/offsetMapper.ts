@@ -68,8 +68,8 @@ interface LocalOffsetMapper {
 /**
  * Aligns unchanged tokens between a committed slot slice and a valid live slot
  * slice (e.g. a track with another performer's edits still to play) so inline
- * UI anchors and unchanged pattern spans survive uncommitted edits elsewhere in
- * the same slot.
+ * UI anchors and the ends of calls survive uncommitted edits elsewhere in the
+ * same slot.
  */
 function buildAlignedLocalOffsetMapper(
     committedText: string,

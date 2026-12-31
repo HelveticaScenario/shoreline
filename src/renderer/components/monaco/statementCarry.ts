@@ -230,7 +230,8 @@ export const carryLost = (
 
 /**
  * Whether the statement at `place` in `after` was in `before` too, as another
- * than the one at `own`.
+ * than the one at `own`. Two that do not both parse may be pieces of one that
+ * an edit split, so there it is another only if it reads the same.
  */
 export function isAnotherStatement(
     before: PatchText,
@@ -241,7 +242,10 @@ export function isAnotherStatement(
     const from = before.statementAt(own.start);
     const to = after.statementAt(place.start);
     return [...pairsByText(before)(after)].some(
-        ([other, pair]) => pair === to && other !== from,
+        ([other, pair]) =>
+            pair === to &&
+            other !== from &&
+            ((from?.node && other.node) || isSameText(other, pair)),
     );
 }
 

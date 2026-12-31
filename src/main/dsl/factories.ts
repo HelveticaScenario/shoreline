@@ -494,8 +494,8 @@ export class DSLContext {
                 );
             }
 
-            // Attach argument spans to params if available
-            // This allows Rust-side modules to access source locations for highlighting
+            // The executor finds the pattern literals of a run in these
+            // (`stepLocations`), for the editor to highlight their steps.
             if (Object.keys(mergedArgumentSpans).length > 0) {
                 params[ARGUMENT_SPANS_KEY] = mergedArgumentSpans;
             }
