@@ -19,7 +19,6 @@ import {
 } from '../../session/sessionBridge';
 import { modelShowsBuffer } from '../../components/monaco/monacoHelpers';
 import { flushActiveSliderDrag } from '../../session/sessionControlDrag';
-import { setInterpolationResolutions } from '../../components/monaco/moduleStateTracking';
 import electronAPI from '../../electronAPI';
 import { getActiveEditor } from '../../keybindings/dispatch';
 import type { EqPanelController } from '../../eq/eqPanelController';
@@ -139,6 +138,9 @@ export function usePatchRunner({
     const [isClockRunning, setIsClockRunning] = useState(true);
     const [running, setRunning] = useState(NOT_RUNNING);
     const [shownBufferId, setShownBufferId] = useState<string | null>(null);
+    /** Whether the shown patch's untitled buffer closed. Its name goes to the
+     *  next untitled buffer, which plays nothing. */
+    const [isShownClosed, setIsShownClosed] = useState(false);
     const [patchUi, setPatchUi] = useState(NO_PATCH_UI);
     /** The UI on screen, whose editor decorations are released when the
      *  next one replaces it. */
@@ -238,6 +240,9 @@ export function usePatchRunner({
     if (patchUi.sourceId !== null) {
         const shownBuf = buffers.find((b) => b.id === patchUi.sourceId);
         const bufferId = shownBuf && getBufferId(shownBuf);
+        if (!shownBuf && !isShownClosed && isUntitledId(patchUi.sourceId)) {
+            setIsShownClosed(true);
+        }
         if (bufferId && bufferId !== shownBufferId) {
             setShownBufferId(bufferId);
             if (shownBufferId !== null) {
@@ -311,10 +316,8 @@ export function usePatchRunner({
         releaseRunningPatchUi(shownRef.current);
         shownRef.current = ui;
         setShownBufferId(ui.bufferId);
+        setIsShownClosed(false);
         setPatchUi(ui);
-        if (ui.interpolationResolutions) {
-            setInterpolationResolutions(ui.interpolationResolutions);
-        }
         // Control edits made while the run compiled or waited for its bar are
         // in the engine but missing from `ui`.
         syncVideo(ui, gen);
@@ -477,9 +480,6 @@ export function usePatchRunner({
         lastResultRef.current = result;
         if (!result.success) {
             dropSlotRun(slotRun);
-            if (result.interpolationResolutions) {
-                setInterpolationResolutions(result.interpolationResolutions);
-            }
             errors.showFailure(result);
             return;
         }
@@ -797,6 +797,8 @@ export function usePatchRunner({
         applySessionPlayback,
         cancelQueued,
         getLastResult: () => lastResultRef.current,
+        /** The buffer whose steps light up as they play. */
+        highlightedBufferId: isShownClosed ? null : shownBufferId,
         isClockRunning,
         leaveGuestSession,
         patchUi,

@@ -64,8 +64,8 @@ describe('a patch', () => {
 
     test('a value in a pattern leads to the whole of what its name holds', () => {
         const source = "const root = 'c4'\na: $sine($`${root} e4`)";
-        const { interpolationResolutions } = runPatch(source);
-        const [[key, [part]]] = Object.entries(interpolationResolutions);
+        const { interpolations } = runPatch(source).stepLocations;
+        const [[key, [part]]] = Object.entries(interpolations);
         const [start, end] = key.split(':').map(Number);
         expect(source.slice(start, end)).toBe('`${root} e4`');
         const { constLiteralSpan: held } = part;

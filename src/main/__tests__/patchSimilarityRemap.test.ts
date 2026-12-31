@@ -562,6 +562,87 @@ describe('reconcilePatchBySimilarity', () => {
                 'bass/$saw-1': 'lead/$saw-1',
             });
         });
+
+        test.each([
+            ['alike', chain('x', 1), chain('y', 1), 1],
+            ['nearly alike', chain('x', 1), chain('y', 1.05), 1.05],
+            ['swapped', chain('y', 1.05), chain('x', 1), 1.05],
+        ])(
+            'two bindings renamed at once keep their modules: %s',
+            (_, first, second, freq) => {
+                const { moduleIdRemap } = reconcilePatchBySimilarity(
+                    graph({ modules: [...first, ...second] }),
+                    graph({ modules: [...chain('a', 1), ...chain('b', freq)] }),
+                );
+
+                expect(moduleIdRemap).toEqual({
+                    'a/$lpf-1': 'x/$lpf-1',
+                    'a/$saw-1': 'x/$saw-1',
+                    'b/$lpf-1': 'y/$lpf-1',
+                    'b/$saw-1': 'y/$saw-1',
+                });
+            },
+        );
+
+        test.each([
+            [
+                'gone',
+                [...chain('bass', 1), ...chain('lead', 1.05)],
+                chain('lead', 1),
+            ],
+            [
+                'new',
+                chain('bass', 1),
+                [...chain('bass', 1.05), ...chain('pad', 1)],
+            ],
+        ])(
+            'a binding that stays keeps its modules when one more like it is %s',
+            (_, current, desired) => {
+                const { moduleIdRemap } = reconcilePatchBySimilarity(
+                    graph({ modules: desired }),
+                    graph({ modules: current }),
+                );
+
+                expect(moduleIdRemap).toEqual({});
+            },
+        );
+
+        test('a renamed binding is the one alike as a whole', () => {
+            const longer = [
+                ...chain('b', 1),
+                { id: 'b/$hpf-1', moduleType: '$hpf', params: {} },
+            ];
+
+            const { moduleIdRemap } = reconcilePatchBySimilarity(
+                graph({ modules: chain('x', 1) }),
+                graph({ modules: [...longer, ...chain('a', 1)] }),
+            );
+
+            expect(moduleIdRemap).toEqual({
+                'a/$lpf-1': 'x/$lpf-1',
+                'a/$saw-1': 'x/$saw-1',
+            });
+        });
+
+        test('a new binding unlike the one that is gone takes no state', () => {
+            const added = graph({
+                modules: [
+                    {
+                        id: 'pad/$saw-1',
+                        moduleType: '$saw',
+                        params: { freq: 9 },
+                    },
+                    { id: 'pad/$hpf-1', moduleType: '$hpf', params: {} },
+                ],
+            });
+
+            const { moduleIdRemap } = reconcilePatchBySimilarity(
+                added,
+                graph({ modules: chain('bass', 1) }),
+            );
+
+            expect(moduleIdRemap).toEqual({});
+        });
     });
 });
 
@@ -581,6 +662,55 @@ describe('the state of the modules of an updated patch', () => {
         expect(renamed['lead/$saw-1']).toBe('pad/$saw-1');
     });
 
+    const VOICE = '.plate().wet(2)';
+    const GATED = ".amp($adsr($cycle($('1 0 1 0'))))" + VOICE;
+
+    test.each(['a', 'x'])(
+        'follows a module past one of its type written before it, in a track %s',
+        (name) => {
+            const one = (track: string) =>
+                `${track}: $saw('c2').lpf(300)${VOICE}`;
+            const two = (track: string) =>
+                `${track}: $saw('c2').lpf(5).lpf(300)${VOICE}`;
+            expect(remapOf(one('a'), two(name))).toMatchObject({
+                'a/$lpf-1': `${name}/$lpf-2`,
+            });
+            expect(remapOf(two('a'), one(name))).toMatchObject({
+                'a/$lpf-2': `${name}/$lpf-1`,
+            });
+        },
+    );
+
+    test.each(['a', 'x'])(
+        'stays with the gate of a track %s that gets a pitch pattern',
+        (name) => {
+            expect(
+                remapOf(
+                    `a: $saw('c2')${GATED}`,
+                    `${name}: $saw($cycle($('c2 g2 e2')))${GATED}`,
+                ),
+            ).toMatchObject({ 'a/$cycle-1': `${name}/$cycle-2` });
+        },
+    );
+
+    test.each(['', "\nb: $saw('g4').hpf(900)"])(
+        'follows a one-module track renamed and retuned',
+        (others) => {
+            expect(
+                remapOf(`a: $sine('c2')${others}`, `x: $sine('d2')${others}`),
+            ).toMatchObject({ 'a/$sine-1': 'x/$sine-1' });
+        },
+    );
+
+    test('goes by count for modules of a renamed track that are all alike', () => {
+        const alike = (name: string) =>
+            `${name}: $mix([$noise('white'), $noise('white')]).lpf(300)${VOICE}`;
+        expect(remapOf(alike('a'), alike('x'))).toMatchObject({
+            'a/$noise-1': 'x/$noise-1',
+            'a/$noise-2': 'x/$noise-2',
+        });
+    });
+
     test('follows a module moved between a track and a new const', () => {
         const inline = 'pad: $lpf($saw("c2"), "500hz")';
         const extracted = 'const s = $saw("c2")\npad: $lpf(s, "500hz")';
@@ -596,5 +726,45 @@ describe('the state of the modules of an updated patch', () => {
                 `${extracted}\nlead: $hpf(s, "500hz")`,
             ),
         ).toMatchObject({ 'pad/$saw-1': 's/$saw-1' });
+    });
+});
+
+describe('the tracks of a patch that runs', () => {
+    const track = (name: string, notes: string, cutoff: number) =>
+        `${name}: $saw($cycle($('${notes}'))).lpf(${cutoff}).plate().wet(2)`;
+    const low = (name: string) => track(name, 'c2', 300);
+    const high = (name: string) => track(name, 'c4', 900);
+
+    test.each([
+        ['both renamed', ['low', 'high']],
+        ['both renamed and put in the other order', ['high', 'low']],
+        ['the first deleted and the second renamed', ['high']],
+        ['the second deleted and the first renamed', ['low']],
+        ['a new one above both renamed', ['new', 'low', 'high']],
+    ])('go by how they sound, not by their place: %s', (_, order) => {
+        const texts: Record<string, string> = {
+            high: high('y'),
+            low: low('x'),
+            new: track('z', 'g3 a3 b3', 4000),
+        };
+        const { modules } = runPatch([low('a'), high('b')].join('\n')).patch;
+        const { moduleIdRemap } = reconcilePatchBySimilarity(
+            runPatch(order.map((name) => texts[name]).join('\n')).patch,
+            graph({ modules }),
+        );
+        for (const [name, was, now] of [
+            ['low', 'a', 'x'],
+            ['high', 'b', 'y'],
+        ]) {
+            const own = modules
+                .map(({ id }) => id)
+                .filter((id) => id.startsWith(`${was}/`));
+            expect(own.length).toBeGreaterThan(3);
+            expect(own.map((id) => moduleIdRemap[id])).toEqual(
+                own.map((id) =>
+                    order.includes(name) ? id.replace(was, now) : undefined,
+                ),
+            );
+        }
     });
 });
