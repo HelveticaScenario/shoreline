@@ -9,9 +9,9 @@ import {
     type CodeStyle,
     type EqField,
     type FieldLiteral,
-    type KeyframeLiteral,
     type SourceEdit,
 } from '@shoreline/lang';
+import { keyframeLiteral } from './controlLiterals';
 import type { SemanticControlIntent } from './sessionTypes';
 import {
     EQ_FIELDS,
@@ -177,35 +177,14 @@ export function commitKeyframes(
             if (!isStrictNumericLiteral(op.text)) {
                 return failCommit('invalid');
             }
-            const litReq: KeyframeLiteral & { key: string } =
-                op.field === 'value'
-                    ? {
-                          key: `${op.index}:value:${op.lane ?? 0}`,
-                          op: {
-                              index: op.index,
-                              kind: 'value',
-                              lane: op.lane ?? 0,
-                          },
-                          part: 0,
-                          parts: 1,
-                      }
-                    : {
-                          key: `${op.index}:position`,
-                          op: {
-                              index: op.index,
-                              kind: 'position',
-                              position: op.text,
-                          },
-                          part: 0,
-                          parts: 1,
-                      };
+            const literal = keyframeLiteral(op);
             const spans = keyframeLiteralSpans(
                 current,
                 anchor,
                 intent.expectedCount,
-                [litReq],
+                [literal],
             );
-            const span = spans.get(litReq.key);
+            const span = spans.get(literal.key);
             if (span) {
                 const edit: SourceEdit = {
                     end: span.end,

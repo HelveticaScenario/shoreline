@@ -18,6 +18,7 @@ import {
     type SourceEdit,
 } from '@shoreline/lang';
 import { resolvePrettierOptions } from './dsl/prettierOptions';
+import type { SliderDefinition } from './dsl/sliderTypes';
 import type {
     ControlCommitResult,
     SemanticControlIntent,
@@ -37,10 +38,18 @@ export const EQ_FIELDS: ReadonlySet<string> = new Set<EqField>([
 
 const VALID_SCOPE_TIMEBASES = new Set(['beat', 'bar']);
 
+/** The unit a slider's literal is written in, and its range. */
+export type SliderScale = Pick<SliderDefinition, 'max' | 'min' | 'unit'>;
+
 export interface ComputedControlCommit {
     result: ControlCommitResult;
-    /** Individual minimal edits applied sequentially in one Yjs transaction. */
+    /**
+     * Individual minimal edits applied sequentially in one Yjs transaction. For
+     * `no-change`, those that write what the code already holds.
+     */
     edits?: SourceEdit[];
+    /** The scale of the slider that was moved. */
+    scale?: SliderScale;
     /** Resulting buffer text after applying `edits`. */
     nextSource?: string;
 }
@@ -333,7 +342,10 @@ export function finalizeEdits(
         (e) => e.start !== e.end || e.text.length > 0,
     );
     if (source === nextSource || nonEmpty.length === 0) {
-        return { result: { applied: false, reason: 'no-change' } };
+        return {
+            edits: nonEmpty,
+            result: { applied: false, reason: 'no-change' },
+        };
     }
     if (!passesSyntaxGuard(source, nextSource)) {
         return { result: { applied: false, reason: 'syntax-guard' } };

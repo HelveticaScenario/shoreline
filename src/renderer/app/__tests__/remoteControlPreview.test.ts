@@ -6,7 +6,7 @@ import { applyRemoteCodePreview } from '../remoteControlPreview';
 import {
     beginSlotRun,
     clearSlotRunState,
-    getSlotRunState,
+    playingSource,
     recordSlotRun,
 } from '../slotRunState';
 
@@ -70,7 +70,7 @@ function dragged(playing: string, live: string): string | null {
         );
     }
     expect(text).toBe(live.replace(c, eq('g2', -0.5)));
-    return getSlotRunState().source;
+    return playingSource();
 }
 
 test("a peer's EQ drag stays out of a deleted EQ whose place its own took", () => {
