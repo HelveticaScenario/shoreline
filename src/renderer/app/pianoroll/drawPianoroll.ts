@@ -1,6 +1,7 @@
 import type { PianorollColor } from '../../../shared/dsl/pianorollTypes';
 import { isBlackKey, pitchClass } from '../../../shared/dsl/sliderUnits';
 import { tokens } from '../../design';
+import type { PlotArea } from '../../inlinePanel/canvas';
 import type { RollFrame, RollTime } from './pianorollFrame';
 
 /** Bar width (CSS px) from which beats get lines of their own. */
@@ -43,26 +44,41 @@ function noteOpacity(time: RollTime): number {
     return time === 'now' ? 1 : time === 'past' ? 0.55 : 0.6;
 }
 
+export interface RollLook {
+    color: PianorollColor;
+    beatsPerBar: number;
+}
+
 /** Draw `frame`'s grid and notes on a roll canvas, a line on each beat of a `beatsPerBar` bar. */
 export function drawPianoroll(
     canvas: HTMLCanvasElement,
     frame: RollFrame,
-    options: { color: PianorollColor; beatsPerBar: number },
+    options: RollLook,
 ): void {
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
+    const { height, width } = canvas;
+    if (!ctx || width <= 0 || height <= 0 || !(frame.length > 0)) {
         return;
     }
-    const dpr = window.devicePixelRatio || 1;
-    const w = canvas.width;
-    const h = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+    paintPianoroll(
+        ctx,
+        { height, pixelRatio: window.devicePixelRatio || 1, width },
+        frame,
+        options,
+    );
+}
+
+/** Paint `frame`'s grid and notes, as `drawPianoroll` does, over whatever `area` holds. */
+export function paintPianoroll(
+    ctx: CanvasRenderingContext2D,
+    { height: h, pixelRatio: dpr, width: w }: PlotArea,
+    frame: RollFrame,
+    options: RollLook,
+): void {
     const { low, high, length } = frame;
-    if (w <= 0 || h <= 0 || !(length > 0)) {
-        return;
-    }
     const { bg, border, accent, text } = tokens.color;
     const px = (n: number) => n * dpr;
-    ctx.clearRect(0, 0, w, h);
 
     const rowHeight = h / (high - low + 1);
     const xOf = (bars: number) => (bars / length) * w;

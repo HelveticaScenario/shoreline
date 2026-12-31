@@ -1,4 +1,5 @@
 import type { ScopeActiveMode, ScopeBufferKey } from '@modular/core';
+import { triggerRoleOf } from './scopeControlState';
 import type { ScopeConfigPatch } from '@shoreline/lang';
 import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
 import type { OscilloscopeView, ScopeView } from '../types/editor';
@@ -104,7 +105,7 @@ export class ScopeViewRegistry {
      * Take the running patch's scope views, resetting the state of removed
      * ones and of any whose state no longer matches the code that ran.
      */
-    setViews(views: ScopeView[]): void {
+    setViews(views: readonly ScopeView[]): void {
         const liveScopeKeys = new Set<string>();
         for (const view of views) {
             if (view.pianoroll) {
@@ -266,17 +267,11 @@ export class ScopeViewRegistry {
         }
         const masterLaneKey = entry.state?.triggerSource ?? null;
         entry.state?.groupBar?.setTriggerSource(masterLaneKey);
-        const isMultiPane = entry.panes.size > 1;
-        for (const rec of entry.panes.values()) {
-            // Non-split (overlaid) scopes own all lanes in one canvas, so keep
-            // the trigger handle visible and avoid mislabeling the sole badge as SYNC.
-            if (!masterLaneKey || !isMultiPane || rec.laneKeys.length !== 1) {
-                rec.chrome.setTriggerRole('self');
-            } else {
-                rec.chrome.setTriggerRole(
-                    rec.laneKeys[0] === masterLaneKey ? 'source' : 'follower',
-                );
-            }
+        const isSplit = entry.panes.size > 1;
+        for (const { chrome, laneKeys } of entry.panes.values()) {
+            chrome.setTriggerRole(
+                triggerRoleOf(masterLaneKey, laneKeys, isSplit),
+            );
         }
     }
 

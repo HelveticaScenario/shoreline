@@ -1,4 +1,4 @@
-/** What the video renderer hands out as it draws, for whoever listens. */
+/** Hands each value out to whoever listens, such as a frame as it is drawn. */
 export class FrameFeed<T> {
     private readonly listeners = new Set<(value: T) => void>();
     private newcomer = false;

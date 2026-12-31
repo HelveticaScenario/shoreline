@@ -1,10 +1,13 @@
 import type * as MonacoNamespace from 'monaco-editor';
 import { fontFamilyWithFallback, ITALIC_FONTS } from '../../shared/fonts';
+import { CodeRows } from './codeRows';
+import { placeBlock, type PlacedBlock } from './drawBlocks';
 import {
     codeLayout,
     drawCode,
     expandTabs,
     type CodeFrame,
+    type CodeLayout,
     type CodeLook,
     type ColoredRange,
     type CodeRange,
@@ -16,6 +19,7 @@ import {
     type ControlWidget,
     type InlineControl,
 } from './drawControls';
+import type { InlineBlockSource } from './inlineBlocks';
 import { scrollEaseMs, type PerformanceViewSettings } from './settings';
 import { TokenColors } from './tokenColors';
 
@@ -40,6 +44,7 @@ export type PlacedControl = ControlWidget & { offset: number };
 /** Where the editor has the code scrolled, and its selections there. */
 interface EditorView {
     selections: CodeSelection[];
+    /** Fractional partway through a line and the view zones under it. */
     topLine: number;
     leftColumn: number;
 }
@@ -59,9 +64,9 @@ const clamp = (value: number, min: number, max: number) =>
 
 /**
  * A buffer's code drawn for an audience: its text, playing pattern steps and
- * control widgets, with the editor's cursors, selections and scroll while the
- * editor shows it, in a look of its own. It draws into a canvas of the
- * performance picture's size.
+ * control widgets, and the scopes and panels under its calls, with the editor's
+ * cursors, selections and scroll while the editor shows it, in a look of its
+ * own. It draws into a canvas of the performance picture's size.
  */
 export class PerformanceCode {
     readonly canvas = document.createElement('canvas');
@@ -81,6 +86,11 @@ export class PerformanceCode {
     private tokens: CodeToken[][] = [];
     private tokensStale = true;
     private dirty = true;
+    /** Set when a block may look different, which matters only in view. */
+    private blocksStale = false;
+    /** Whether a block was in view when the code was last drawn. */
+    private blocksInView = false;
+    private readonly blockSubscriptions: (() => void)[];
     private topLine = 0;
     private leftColumn = 0;
     private lastMs = -1;
@@ -95,7 +105,15 @@ export class PerformanceCode {
     private pixelRatio = 0;
     private charWidth = 0;
 
-    constructor(private readonly monaco: Monaco) {
+    constructor(
+        private readonly monaco: Monaco,
+        private readonly blockSources: readonly InlineBlockSource[],
+    ) {
+        this.blockSubscriptions = blockSources.map((source) =>
+            source.onBlocksChange(() => {
+                this.blocksStale = true;
+            }),
+        );
         // A buffer's model is created when the editor first shows it.
         this.createdModel = monaco.editor.onDidCreateModel(() =>
             this.syncModel(),
@@ -218,7 +236,7 @@ export class PerformanceCode {
         }
         const elapsedMs = this.lastMs < 0 ? Infinity : nowMs - this.lastMs;
         this.lastMs = nowMs;
-        if (!this.dirty) return false;
+        if (!this.dirty && !this.blocksStale) return false;
 
         const fontPx = settings.fontSize * pixelRatio;
         const font = `${fontPx}px ${fontFamilyWithFallback(settings.font)}`;
@@ -249,21 +267,43 @@ export class PerformanceCode {
             this.linesStale = false;
         }
         const layout = codeLayout(look, this.lines.length, width, height);
-        const frame = this.frame(layout.visibleLines, layout.visibleColumns);
+        const blocks = this.placeBlocks(look, layout);
+        const rows = new CodeRows(blocks);
+        const { visibleColumns, visibleRows } = layout;
+        const hasBlockInView = () => {
+            const top = rows.rowOf(this.topLine);
+            return blocks.some(
+                (block, i) =>
+                    rows.blockTops[i] < top + visibleRows + 1 &&
+                    rows.blockTops[i] + block.rows > top - 1,
+            );
+        };
+        this.blocksStale = false;
+        // The view keeps to a line, so blocks out of view never move the code
+        // in it.
+        if (!this.dirty && !this.blocksInView && !hasBlockInView()) {
+            return false;
+        }
+        const frame = this.frame(rows, blocks, visibleRows, visibleColumns);
         const easeMs = scrollEaseMs(settings.scrollSpeed);
         const ease = easeMs === 0 ? 1 : 1 - Math.exp(-elapsedMs / easeMs);
-        this.topLine += (frame.topLine - this.topLine) * ease;
+        // The view eases from the line it was at, so the code in view holds
+        // still when blocks above it come, go or change height.
+        let topRow = rows.rowOf(this.topLine);
+        topRow += (frame.topRow - topRow) * ease;
         this.leftColumn += (frame.leftColumn - this.leftColumn) * ease;
         const settled =
-            Math.abs(frame.topLine - this.topLine) < 0.002 &&
+            Math.abs(frame.topRow - topRow) < 0.002 &&
             Math.abs(frame.leftColumn - this.leftColumn) < 0.002;
         if (settled) {
-            this.topLine = frame.topLine;
+            topRow = frame.topRow;
             this.leftColumn = frame.leftColumn;
         }
+        this.topLine = rows.lineAt(topRow);
+        this.blocksInView = hasBlockInView();
         drawCode(
             context,
-            { ...frame, leftColumn: this.leftColumn, topLine: this.topLine },
+            { ...frame, leftColumn: this.leftColumn, topRow },
             look,
             layout,
         );
@@ -273,8 +313,20 @@ export class PerformanceCode {
 
     dispose(): void {
         this.createdModel.dispose();
+        for (const unsubscribe of this.blockSubscriptions) unsubscribe();
         this.attach(null);
         this.setModel(null);
+    }
+
+    /** The blocks under the code shown, at the size the view gives them. */
+    private placeBlocks(look: CodeLook, layout: CodeLayout): PlacedBlock[] {
+        const { model } = this;
+        if (model === null) return [];
+        return this.blockSources.flatMap((source) =>
+            source
+                .blocksIn(model)
+                .map((block) => placeBlock(block, look, layout)),
+        );
     }
 
     /** Whether the editor shows the code drawn. */
@@ -361,15 +413,19 @@ export class PerformanceCode {
                 },
             }),
         );
-        const firstVisible = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
-        const top = editor.getTopForLineNumber(firstVisible);
-        const next = editor.getTopForLineNumber(firstVisible + 1);
+        // The first line wholly in view can be below the one at the top edge,
+        // or below the view zones under it.
+        const scrollTop = editor.getScrollTop();
+        let first = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
+        while (first > 1 && editor.getTopForLineNumber(first) > scrollTop) {
+            first--;
+        }
+        const top = editor.getTopForLineNumber(first);
+        const next = editor.getTopForLineNumber(first + 1);
         const topLine =
-            firstVisible -
+            first -
             1 +
-            (next > top
-                ? clamp((editor.getScrollTop() - top) / (next - top), 0, 1)
-                : 0);
+            (next > top ? clamp((scrollTop - top) / (next - top), 0, 1) : 0);
         const { typicalHalfwidthCharacterWidth } = editor.getOption(
             this.monaco.editor.EditorOption.fontInfo,
         );
@@ -379,23 +435,31 @@ export class PerformanceCode {
     }
 
     /**
-     * What to draw, with the scroll the view should reach: the editor's,
-     * moved just enough to keep the cursor, or a revealed control call and
-     * its widget, in a view of `visibleLines` by `visibleColumns`.
+     * What to draw, with the scroll the view should reach: the editor's, moved
+     * just enough to keep the cursor, or a revealed control call and its
+     * widget, in sight with the blocks under it, in a view of `visibleRows` by
+     * `visibleColumns`.
      */
-    private frame(visibleLines: number, visibleColumns: number): CodeFrame {
+    private frame(
+        rows: CodeRows,
+        blocks: readonly PlacedBlock[],
+        visibleRows: number,
+        visibleColumns: number,
+    ): CodeFrame {
         const { editor, model, monaco } = this;
         if (model === null) {
             return {
+                blocks,
                 brackets: [],
                 controls: [],
                 highlights: [],
                 leftColumn: 0,
                 lines: [],
+                rows,
                 selections: [],
                 tabSize: 4,
                 tokens: null,
-                topLine: 0,
+                topRow: 0,
             };
         }
         const tabSize = model.getOptions().tabSize;
@@ -407,7 +471,8 @@ export class PerformanceCode {
             selections: [],
             topLine: 0,
         };
-        let { leftColumn, topLine } = scroll;
+        let { leftColumn } = scroll;
+        let topRow = rows.rowOf(scroll.topLine);
 
         const controls = this.controls.map(
             ({ offset, ...widget }): InlineControl => ({
@@ -444,8 +509,8 @@ export class PerformanceCode {
             focus = { end: at, line, start: at };
         }
         if (focus !== null) {
-            const fullLines = Math.max(1, Math.floor(visibleLines));
-            topLine = clamp(topLine, focus.line + 1 - fullLines, focus.line);
+            const fullRows = Math.max(1, Math.floor(visibleRows));
+            topRow = rows.topRowShowing(focus.line, topRow, fullRows);
             leftColumn = Math.min(
                 leftColumn,
                 Math.max(0, focus.start - CURSOR_MARGIN_COLUMNS),
@@ -456,13 +521,17 @@ export class PerformanceCode {
                 focus.end + CURSOR_MARGIN_COLUMNS - visibleColumns,
             );
         }
-        topLine = clamp(topLine, 0, Math.max(0, this.lines.length - 1));
+        topRow = clamp(
+            topRow,
+            0,
+            rows.rowOf(Math.max(0, this.lines.length - 1)),
+        );
         leftColumn = Math.max(0, leftColumn);
 
-        const first = Math.max(1, Math.floor(topLine) + 1);
+        const first = Math.floor(rows.lineAt(topRow)) + 1;
         const last = Math.min(
             model.getLineCount(),
-            Math.ceil(topLine + visibleLines) + 1,
+            Math.ceil(rows.lineAt(topRow + visibleRows)) + 1,
         );
         // A line's tokens depend on every line before it, so the text is
         // tokenized from the top through the last line in view.
@@ -499,15 +568,17 @@ export class PerformanceCode {
         }
 
         return {
+            blocks,
             brackets,
             controls,
             highlights,
             leftColumn,
             lines: this.lines,
+            rows,
             selections,
             tabSize,
             tokens: this.tokens,
-            topLine,
+            topRow,
         };
     }
 }

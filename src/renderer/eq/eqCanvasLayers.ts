@@ -7,7 +7,7 @@ import { drawGridLines } from '../inlinePanel/canvas';
 import {
     type EqGeometry,
     NODE_RADIUS,
-    SECTION_COLORS,
+    sectionColor,
     freqToX,
     gainToY,
 } from './eqGeometry';
@@ -99,7 +99,7 @@ export function drawNode(
         ghost: boolean;
     },
 ): void {
-    const color = SECTION_COLORS[index % SECTION_COLORS.length];
+    const color = sectionColor(index);
     const r = NODE_RADIUS + (opts.hovered || opts.selected ? 1.5 : 0);
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);

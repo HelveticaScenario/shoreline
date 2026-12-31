@@ -6,7 +6,7 @@
 import { type Root, createRoot } from 'react-dom/client';
 import type { editor } from 'monaco-editor';
 
-import type { ModelRanges } from '../app/modelAnchors';
+import { endLineOf, type ModelRanges } from '../app/modelAnchors';
 
 export interface Zone {
     id: string;
@@ -46,8 +46,7 @@ function zoneLine(
     ) {
         return null;
     }
-    const range = setup.decorations?.getRange(panel.index);
-    return range && !range.isEmpty() ? range.endLineNumber : null;
+    return endLineOf(setup.decorations, panel.index);
 }
 
 function createZoneDom(className: string): HTMLElement {

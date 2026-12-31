@@ -12,7 +12,6 @@
     overflow: hidden;
     container: scope-group-bar / inline-size;
     box-sizing: border-box;
-    background: var(--bg-overlay-bar);
     border-top: 1px solid var(--border-overlay);
     border-bottom: 1px solid var(--border-subtle);
     font-family: var(--font-mono);
@@ -83,7 +82,6 @@
 .scope-side-badge,
 .scope-gutter-left,
 .scope-gutter-right {
-    background: var(--bg-overlay);
     box-sizing: border-box;
 }
 
