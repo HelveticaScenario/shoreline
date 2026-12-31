@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`$math` no longer risks audio dropouts when its expression calls `vToHz` or `hzToV`, or uses a name it does not know.'
+time: 2026-12-31T23:11:11.896295599Z

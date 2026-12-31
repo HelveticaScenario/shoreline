@@ -600,11 +600,16 @@ pub(crate) struct InputBufferWriter {
 }
 
 impl InputBufferWriter {
-    /// Write interleaved samples to the ring buffer
-    pub(crate) fn write(&mut self, data: &[f32]) {
+    /// Write interleaved samples to the ring buffer, converting each to f32.
+    /// Runs in the input callback, so it must not allocate for any block size.
+    pub(crate) fn write<T>(&mut self, data: &[T])
+    where
+        T: cpal::Sample,
+        f32: FromSample<T>,
+    {
         for &sample in data {
             // Drop samples if buffer is full (better than blocking)
-            let _ = self.producer.try_push(sample);
+            let _ = self.producer.try_push(f32::from_sample(sample));
         }
     }
 }
@@ -3063,11 +3068,8 @@ impl AudioProcessor {
                         for gate in queued.closing_gates.iter_mut().filter(|gate| rebuilt(gate)) {
                             gate.released = true;
                         }
-                        let replaced = match queued.new_patch.sampleables.remove_entry(&module_id) {
-                            Some((key, old_module)) => {
-                                queued.new_patch.sampleables.insert(key, new_module);
-                                old_module
-                            }
+                        let replaced = match queued.new_patch.sampleables.get_mut(&module_id) {
+                            Some(module) => std::mem::replace(module, new_module),
                             None => new_module,
                         };
                         self.try_push_garbage_item(GarbageItem::Module((module_id, replaced)));
@@ -3079,25 +3081,24 @@ impl AudioProcessor {
                         self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
                         continue;
                     }
-                    // State transfer + replace, then reconnect. `remove_entry`
-                    // keeps the map's owned key so the re-insert reuses it (no
-                    // clone, and no growth after a same-key remove); the key's
-                    // strings never drop here. Message listeners are untouched:
-                    // they are keyed by id, and the replacement has the same id
-                    // and type — hence the same static `handled_message_tags` —
-                    // so the existing entries already route to the new box.
-                    if let Some((key, old_module)) = self.patch.sampleables.remove_entry(&module_id)
-                    {
-                        new_module.transfer_state_from(old_module.as_ref(), &SameIds);
-                        self.patch.sampleables.insert(key, new_module);
+                    // State transfer + replace, then reconnect. The box is
+                    // replaced in its slot because an insert, even straight
+                    // after removing the same key, can reallocate a full map.
+                    // Message listeners are untouched: they are keyed by id, and
+                    // the replacement has the same id and type — hence the same
+                    // static `handled_message_tags` — so the existing entries
+                    // already route to the new box.
+                    if let Some(module) = self.patch.sampleables.get_mut(&module_id) {
+                        new_module.transfer_state_from(module.as_ref(), &SameIds);
+                        let old_module = std::mem::replace(module, new_module);
                         self.try_push_garbage_item(GarbageItem::Module((module_id, old_module)));
                         // Reconnect all modules so the new module picks up its
                         // connections, then refresh module-local caches rebuilt
                         // from params.
                         self.patch.connect_all();
-                        // The old box was dropped and a fresh one inserted at this id, so its
-                        // cached pointer now dangles. The graph shape is unchanged (same
-                        // modules and cables — only this module's params differ), so reuse
+                        // A fresh box holds this id, so the cached pointer still targets
+                        // the old one. The graph shape is unchanged (same modules and
+                        // cables — only this module's params differ), so reuse
                         // `process_order_ids` and just re-resolve the pointers.
                         self.rebuild_process_order_ptrs();
                     } else {
@@ -4292,15 +4293,11 @@ where
 {
     let err_fn = move |err| health.report(&err);
 
-    let mut f32_buffer: Vec<f32> = Vec::new();
     let stream = device
         .build_input_stream(
             *config,
             move |data: &[T], _info: &cpal::InputCallbackInfo| {
-                // Convert to f32 and write to ring buffer (reuse allocation)
-                f32_buffer.clear();
-                f32_buffer.extend(data.iter().map(|&s| f32::from_sample(s)));
-                input_writer.write(&f32_buffer);
+                input_writer.write(data);
             },
             err_fn,
             None,
@@ -5992,6 +5989,53 @@ mod tests {
         assert_eq!(src.get_value_at("out", 0, 0), 7.25);
         let live = processor.patch.sampleables.get("src").unwrap();
         assert_eq!(live.get_value_at("out", 0, 0), 3.5);
+    }
+
+    /// Replacing a module leaves the map's table alone at every size, including
+    /// one that fills it exactly, where any insert may reallocate.
+    #[test]
+    fn single_module_updates_never_resize_the_module_map() {
+        for modules in 1..=120 {
+            let (mut cmd_producer, mut processor) = create_test_processor();
+            let ids: Vec<String> = (0..modules).map(|i| format!("m{i}")).collect();
+            let boxed = |id: &String| ConstantOutputModule::boxed(id, 1.0);
+            let mut queued = update_with(ids.iter().map(|id| (id.as_str(), boxed(id))).collect());
+            queued.update_id = 9;
+            for id in &ids {
+                processor.patch.sampleables.insert(id.clone(), boxed(id));
+            }
+            processor.queued_update = Some((Box::new(queued), QueuedTrigger::NextBar));
+            let capacities = |processor: &AudioProcessor| {
+                let (queued, _) = processor.queued_update.as_ref().unwrap();
+                (
+                    processor.patch.sampleables.capacity(),
+                    queued.new_patch.sampleables.capacity(),
+                )
+            };
+            let before = capacities(&processor);
+
+            for id in &ids {
+                for update_id in [0, 9] {
+                    cmd_producer
+                        .push(GraphCommand::SingleModuleUpdate {
+                            module_id: id.clone(),
+                            module: boxed(id),
+                            update_id,
+                        })
+                        .unwrap();
+                }
+                processor.process_commands();
+                assert_eq!(capacities(&processor), before, "{modules} modules, {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn input_samples_reach_the_reader_as_f32() {
+        let (mut writer, mut reader) = create_input_ring_buffer(2);
+        writer.write(&[i16::MIN, 0, 1 << 14, -(1 << 14)]);
+        assert_eq!(reader.read_frame()[..2], [-1.0, 0.0]);
+        assert_eq!(reader.read_frame()[..2], [0.5, -0.5]);
     }
 
     #[test]
