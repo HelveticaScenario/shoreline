@@ -8,7 +8,7 @@ import { stubFrames } from '../app/__tests__/stubFrames';
 import {
     beginSlotRun,
     clearSlotRunState,
-    getSlotRunState,
+    playingSource,
     recordSlotRun,
 } from '../app/slotRunState';
 import {
@@ -16,7 +16,7 @@ import {
     setSessionSnapshot,
 } from '../session/sessionBridge';
 import { eqOn } from './__tests__/eqHarness';
-import { changeSection } from './eqPanelOps';
+import { changeSection, removeSection } from './eqPanelOps';
 
 const BUFFER = '/workspace/song.sl';
 const CODE = `bass: $eq($saw('c2'), { sections: [{ type: 'peak', freq: '1000hz', gain: 3 }] })`;
@@ -79,7 +79,7 @@ function drag(steps: number, codeOnly: boolean, code = CODE): string {
     return model.getValue();
 }
 
-const played = () => getSlotRunState().source;
+const played = playingSource;
 
 describe('an EQ drag in what plays', () => {
     test.each([false, true])(
@@ -105,6 +105,62 @@ describe('an EQ drag in what plays', () => {
         drag(30, false);
         vi.runAllTimers();
         expect(commitLiveControl).toHaveBeenCalledTimes(1);
+    });
+
+    test('reaches Main as one move with all that its steps set', () => {
+        const { ctx, model, panel } = eqOn(
+            CODE,
+            { sections: [{ freq: '1000hz', gain: 3, type: 'peak' }] },
+            `file://${BUFFER}.mts`,
+        );
+        const step = (change: Parameters<typeof changeSection>[3]) => {
+            changeSection(ctx, panel, 0, change, 'move', false);
+            frames.next();
+            vi.advanceTimersByTime(16);
+        };
+        step({ freqHz: 500, gainDb: 1 });
+        step({ gainDb: 2 });
+        step({ freqHz: 700 });
+        vi.runAllTimers();
+
+        expect(played()).toBe(model.getValue());
+        expect(played()).toContain("freq: '700hz', gain: 2");
+        expect(commitLiveControl).toHaveBeenCalledTimes(1);
+        const [, intent, , liveAnchor] = commitLiveControl.mock.calls[0];
+        expect(withControlPlaying(CODE, intent, { liveAnchor })).toBe(played());
+    });
+
+    test('stays in its own section when one before it goes right after', () => {
+        const two = CODE.replace(
+            'gain: 3 }',
+            "gain: 3 }, { type: 'peak', freq: '2000hz', gain: 1 }, { type: 'peak', freq: '3000hz', gain: 2 }",
+        );
+        play(two);
+        commitLiveControl.mockClear();
+        const { ctx, model, panel } = eqOn(
+            two,
+            {
+                sections: [
+                    { freq: '1000hz', gain: 3, type: 'peak' },
+                    { freq: '2000hz', gain: 1, type: 'peak' },
+                    { freq: '3000hz', gain: 2, type: 'peak' },
+                ],
+            },
+            `file://${BUFFER}.mts`,
+        );
+        changeSection(ctx, panel, 1, { gainDb: -4 }, 'commit', false);
+        removeSection(ctx, panel, 0);
+        changeSection(ctx, panel, 1, { gainDb: -5 }, 'commit', false);
+        vi.runAllTimers();
+
+        expect(played()).toBe(model.getValue());
+        expect(
+            commitLiveControl.mock.calls.reduce(
+                (text, [, intent, , liveAnchor]) =>
+                    withControlPlaying(text, intent, { liveAnchor }) ?? text,
+                two,
+            ),
+        ).toBe(model.getValue());
     });
 
     describe('whose neighbors were deleted', () => {

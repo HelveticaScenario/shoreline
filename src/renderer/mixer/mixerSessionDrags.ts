@@ -10,15 +10,12 @@ import {
     setSessionControlLock,
 } from '../session/sessionControlDrag';
 import {
-    applySessionCodePreview,
-    getSessionModelText,
     resyncSessionModel,
     syncLocalPreviewToYjs,
 } from '../session/sessionEditorBinding';
-import { computeSemanticControlCommit } from '../../shared/controlCommit';
 import { mixerControlLockId } from '../../shared/controlLockIds';
 import { LiveThrottle } from '../session/liveThrottle';
-import type { ControlEdit, MakeTrackEdit } from './mixerSourceEdits';
+import type { ControlEdit } from './mixerSourceEdits';
 
 interface MixerSessionDrag {
     bufferPath: string;
@@ -38,15 +35,10 @@ export interface MixerSessionHost {
     /** Whether track `key` feeds the main output. */
     mainOf(key: string): boolean | undefined;
     /**
-     * Show `makeEdit` for track `key` as a preview in `target`'s model, or
-     * `action` where the editor does not show the track's code.
+     * Show `edit` of track `key` as a preview in `target`'s model; returns
+     * whether the model shows it.
      */
-    preview(
-        key: string,
-        makeEdit: MakeTrackEdit,
-        target: string,
-        action: MixerControlAction | undefined,
-    ): boolean;
+    preview(key: string, edit: ControlEdit, target: string): boolean;
     /** Record `action` as the committed control intent of track `key`'s buffer. */
     syncIntent(
         key: string,
@@ -69,34 +61,6 @@ export function syncMixerIntent(
         bufferId,
         { action, bufferPath, kind: 'mixer', main, trackKey },
         style ?? undefined,
-    );
-}
-
-/**
- * Preview `action` on track `trackKey` in `target`'s model, finding the track
- * by name; returns whether the model shows it.
- */
-export function previewMixerAction(
-    target: string,
-    trackKey: string,
-    action: MixerControlAction,
-    main: boolean | undefined,
-    style: CodeStyle,
-): boolean {
-    const source = getSessionModelText(target);
-    const computed =
-        source === null
-            ? null
-            : computeSemanticControlCommit(
-                  source,
-                  { action, bufferPath: target, kind: 'mixer', main, trackKey },
-                  { style },
-              );
-    return (
-        computed !== null &&
-        computed.result.applied &&
-        computed.edits !== undefined &&
-        applySessionCodePreview(target, computed.edits)
     );
 }
 
@@ -194,12 +158,7 @@ export class MixerSessionDrags {
         liveAudioChanged: boolean,
     ): void {
         const main = this.host.mainOf(key);
-        const previewed = this.host.preview(
-            key,
-            edit.makeEdit,
-            bufferPath,
-            edit.semanticAction,
-        );
+        const previewed = this.host.preview(key, edit, bufferPath);
         if (edit.semanticAction) {
             if (liveAudioChanged) {
                 this.host.syncIntent(
@@ -230,12 +189,7 @@ export class MixerSessionDrags {
         const main = this.host.mainOf(key);
         const hadPreview = this.stopTimer(dragKey(key, control));
         const previewed =
-            this.host.preview(
-                key,
-                edit.makeEdit,
-                bufferPath,
-                edit.semanticAction,
-            ) || hadPreview;
+            this.host.preview(key, edit, bufferPath) || hadPreview;
         if (edit.semanticAction) {
             if (liveAudioChanged) {
                 this.host.syncIntent(

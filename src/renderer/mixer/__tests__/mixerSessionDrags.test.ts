@@ -10,8 +10,6 @@ const { bridge, controlDrag, editorBinding } = vi.hoisted(() => ({
         setSessionControlLock: vi.fn(),
     },
     editorBinding: {
-        applySessionCodePreview: vi.fn(() => true),
-        getSessionModelText: vi.fn(() => null),
         resyncSessionModel: vi.fn(),
         syncLocalPreviewToYjs: vi.fn(() => true),
     },

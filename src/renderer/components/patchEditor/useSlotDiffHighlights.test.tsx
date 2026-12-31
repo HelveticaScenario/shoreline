@@ -8,11 +8,15 @@ import {
     getSessionBridgeState,
     setSessionSnapshot,
 } from '../../session/sessionBridge';
+import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
 import {
+    addLine,
     ANA,
     begin,
+    dragNumber,
     endOf,
     land,
+    moveMain,
     moveSlider,
     PASS_MS,
     setShowPlayingCode,
@@ -20,7 +24,10 @@ import {
     SONG,
     songEditor,
     wait,
+    waitForControls,
 } from './__tests__/songEditor';
+
+vi.mock('../monaco/liveSlotStatus', { spy: true });
 
 describe('what plays', () => {
     it('clears the marks once nothing does', () => {
@@ -171,6 +178,54 @@ describe('a pass', () => {
             moveSlider(2 + i / 10);
         }
         expect(song.shown()).toContain('$saw([2 ← 1])');
+    });
+
+    describe('of a control being dragged', () => {
+        const source = "s: $sine($slider('x', 1, 0, 5))\na: $saw(1)";
+        const steps = Array.from({ length: 30 }, (_, i) => 2 + i / 10);
+
+        it('waits until the control holds still', () => {
+            const song = songEditor(source, source);
+            const passes = vi.mocked(computeLiveBufferVisuals);
+            passes.mockClear();
+            dragNumber(song, "'x', ", steps, moveSlider);
+            expect(passes).not.toHaveBeenCalled();
+            waitForControls();
+            expect(passes).toHaveBeenCalledOnce();
+            expect(song.shown()).toBe(source.replace("'x', 1", "'x', 4.9"));
+        });
+
+        it('comes once for what is typed before it', () => {
+            const song = songEditor(source, source);
+            const at = endOf(song, '$saw(');
+            song.type(at, '2', at + 1);
+            const passes = vi.mocked(computeLiveBufferVisuals);
+            passes.mockClear();
+            dragNumber(song, "'x', ", steps, moveSlider);
+            expect(passes).toHaveBeenCalledOnce();
+            expect(song.shown()).toBe(
+                source
+                    .replace("'x', 1", "'x', 4.9")
+                    .replace('$saw(1', '$saw([2 ← 1]'),
+            );
+        });
+
+        it('leaves no mark on a line that it adds, while it goes on', () => {
+            const song = songEditor('a: $saw(1)\n', 'a: $saw(1)\n');
+            addLine(song, '$setMainGain(2)');
+            moveMain(2);
+            dragNumber(song, '$setMainGain(', steps, moveMain);
+            expect(song.shown()).toBe(song.text());
+        });
+
+        it('marks a move that the engine does not play', () => {
+            const song = songEditor(source, source);
+            dragNumber(song, "'x', ", steps);
+            waitForControls();
+            expect(song.shown()).toBe(
+                source.replace("'x', 1", "'x', [4.9 ← 1]"),
+            );
+        });
     });
 
     it('comes only after a change', () => {

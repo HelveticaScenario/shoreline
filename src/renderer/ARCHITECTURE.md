@@ -122,6 +122,8 @@ it is. While a statement does not parse, it is compared as it last parsed
 (`components/monaco/keptMarks.ts`): its marks move with the text, and go once their
 code is what plays or an edit replaces the whole statement. The `showPlayingCode`
 setting turns the playing code off, struck through or not, and leaves the outlines.
+Comparing takes reading both patches, so what a control writes
+(`app/controlWrites.ts`) is compared once the control holds still.
 
 ## Pressing Update
 
@@ -175,11 +177,14 @@ The mixers (`mixer/MixerController.ts`), the control panel
 2. **Code.** Replace the value in the model, found through its anchor or its name.
    `app/editGesture.ts` makes the whole drag one undo step.
 3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
-   the code is not marked as waiting for an update. Once the control holds still,
-   or a run starts or lands, the edit is written in the runs on their way too, and
-   sent to main's own record of what plays (`src/main/submittedRuns.ts`). An EQ or
-   keyframe call is found there by the text from before the drag, which is how those
-   records still have it.
+   the code is not marked as waiting for an update. Writing it in the text that
+   plays takes reading the whole patch, too slow for a frame of a large one, so a
+   drag's steps are held as one move (`app/controlMoves.ts`) until the control
+   holds still, a run starts or lands, or something reads what plays
+   (`playingSource`). Once the control holds still, or a run starts or lands, the
+   edit is also written in the runs on their way, and sent to main's own record of
+   what plays (`src/main/submittedRuns.ts`). An EQ or keyframe call is found there
+   by the text from before the drag, which is how those records still have it.
 
 The mixers' faders and knobs share their gestures (`mixer/useControlGesture.ts`): a
 drag and a key held down each end in one commit. In a session, moving a control
