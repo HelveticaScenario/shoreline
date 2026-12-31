@@ -75,6 +75,10 @@ other (`src/main/pathMoves.ts`). The
 tree rebuilds every row when a prop changes, so its handlers reach the rows
 through a ref.
 
+The app holds every line ending as `\n`, so an offset means the same in a model, a
+buffer and main. A file that has Windows line endings keeps them when it is saved
+(`src/main/lineEndings.ts`).
+
 Unsaved buffers are kept in local storage, so they survive a restart. When a file
 changes on disk, a buffer without edits takes the new text. One with edits keeps
 them, and its next save reports a conflict (`components/SaveConflicts.tsx`).
@@ -98,8 +102,18 @@ What a patch shows inside its code has two parts:
   ([video](video/ARCHITECTURE.md#the-performance-window)).
 
 Playing pattern steps are decorations too
-(`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
-differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
+(`components/monaco/moduleStateTracking.ts`). A run's result says where its patterns
+are in the text that ran. Once the patch plays, each step's place is carried over the
+edits made since, and follows later edits as anchors do
+(`components/monaco/stepAnchors.ts`). A step that no longer reads as it did when it
+ran has no highlight until an undo puts it back. Places go from statement to
+statement (`components/monaco/statementCarry.ts`), and only where it is sure which one
+a statement is: no highlight is better than one on a statement that isn't playing.
+Text that does not parse, such as a line commented out, has no statements to go by,
+so there a step goes where Monaco moved it.
+
+The marks on code that differs from what is playing are decorations as well
+(`components/patchEditor/useSlotDiffHighlights.ts`).
 Each of those shows the code that still plays: inside the end of its outline, or
 struck through where nothing replaces it. A statement that is gone from the text
 is struck through on a line of its own (`components/monaco/removedSlotZones.ts`),

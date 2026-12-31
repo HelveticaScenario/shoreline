@@ -76,7 +76,7 @@ someone else holds is written as a control's value is, and stays with the holder
 (`isLayoutIn` in `controlEditing.ts`).
 
 What a performer goes on typing or deleting in one place is one edit, however many
-keys it took, so typed code is told as pasted code is. With each key, `moments.ts`
+keys it took, so typed code is told as pasted code is. With each key, `replays.ts`
 makes the whole edit again at once where it was started, and then what others
 typed elsewhere since (`backlog.ts`). What they typed in another statement leaves
 the changes it left then (`merging.ts`), and only what is beside the edit is made
@@ -291,7 +291,9 @@ by a `commit` and a `rebase`, and has to pick whoever held it.
   So it does with an option of a sound's track that someone made a picture, and the
   reverse. `moments.ts` also holds the buffer as it was when each update was asked
   for, and types what came after on top once it lands, with what one performer went on
-  typing in one place as one edit if that leaves the text as it is.
+  typing in one place as one edit if that leaves the text as it is. An update that
+  can still be cancelled is undone the same way: `moments.ts` holds the buffer as it
+  was before it landed, and types what came after on top of that (`putBack`).
 
 `src/main/session/__tests__/brokenCode.test.ts` checks point 3 of what is
 proved through all of this, `src/main/session/__tests__/besideEdits.test.ts` and

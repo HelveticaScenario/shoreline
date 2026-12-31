@@ -1,0 +1,3 @@
+kind: Fixed
+body: In a session, someone else's update no longer moves one that waits for the next bar. It lands with the waiting one, or after it if there is too little time left before the bar.
+time: 2026-12-29T11:27:49.92833-05:00

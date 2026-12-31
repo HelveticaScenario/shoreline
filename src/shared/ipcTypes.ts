@@ -13,7 +13,11 @@ import {
 } from './sessionEditingIpc';
 import type { LiveControlAnchor } from './playingControls';
 import type { ParamOp } from './paramOps';
-import type { PatchLocation, ResolvedInterpolation } from '@shoreline/lang';
+import type {
+    PatchLocation,
+    ResolvedInterpolation,
+    SourceSpan,
+} from '@shoreline/lang';
 import type { AssetKind } from './assetFiles';
 import type { LanguageStatus } from './languageTooling';
 import type { ReleaseNotes } from './releaseNotes';
@@ -221,6 +225,19 @@ export interface ScopeIpcUpdate {
     triggerSource?: ScopeBufferKey | null;
 }
 
+/** The literals a run's patterns come from. */
+export interface StepLocations {
+    /** The text that ran, which these are places in. */
+    source: string;
+    /**
+     * The literals each module was given, by the module's id and then by the
+     * param or pattern source (`pattern.0`) the engine reports steps under.
+     */
+    literals: Record<string, Record<string, SourceSpan>>;
+    /** The named values of each template, by the template's `start:end`. */
+    interpolations: Record<string, ResolvedInterpolation[]>;
+}
+
 export interface DSLExecuteResult {
     success: boolean;
     /** The run gave way to a newer one, a stop or another workspace. */
@@ -231,8 +248,8 @@ export interface DSLExecuteResult {
     errorMessage?: string;
     /** Map from module ID to source location for error reporting */
     sourceLocationMap?: Record<string, SourceLocationInfo>;
-    /** The named values of each template, by the template's `start:end`. */
-    interpolationResolutions?: Record<string, ResolvedInterpolation[]>;
+    /** Where the steps of the patch's patterns are written. */
+    stepLocations?: StepLocations;
     /** Slider definitions created by $slider() DSL function calls */
     sliders?: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
@@ -524,6 +541,7 @@ export const IPC_CHANNELS = {
     SESSION_SEND_LIVE_CONTROL: 'modular:session:send-live-control',
     SESSION_PLAYBACK_RUN: 'modular:session:playback-run',
     SESSION_PLAYBACK_STOP: 'modular:session:playback-stop',
+    SESSION_CANCEL_QUEUED_UPDATE: 'modular:session:cancel-queued-update',
     ...SESSION_EDITING_CHANNELS,
     ...HISTORY_CHANNELS,
     SESSION_ON_STATE: 'modular:session:on-state',
@@ -867,6 +885,7 @@ export interface IPCHandlers
         accepted: readonly SessionNeededEdit[],
     ) => Promise<SessionPlaybackRunResult>;
     [IPC_CHANNELS.SESSION_PLAYBACK_STOP]: () => Promise<SessionPlaybackCommand>;
+    [IPC_CHANNELS.SESSION_CANCEL_QUEUED_UPDATE]: () => Promise<boolean>;
     // Multiplayer session (push from main to renderer)
     [IPC_CHANNELS.SESSION_ON_STATE]: (snapshot: SessionSnapshot) => void;
     [IPC_CHANNELS.SESSION_ON_YJS_UPDATE]: (

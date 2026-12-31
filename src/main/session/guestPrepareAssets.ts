@@ -18,10 +18,15 @@ export interface GuestPrepareDeps {
     onSettled: () => void;
 }
 
-export interface GuestPrepareRequest {
+/** Assets the host asks this guest to have. */
+export interface GuestFetchRequest {
     syncId: string;
-    bufferPath: string;
     assets: readonly AssetManifestEntry[];
+}
+
+/** A patch the host asks this guest to stage, with the assets it reads. */
+export interface GuestPrepareRequest extends GuestFetchRequest {
+    bufferPath: string;
     source: string;
 }
 
@@ -81,16 +86,30 @@ export async function ensurePartitioned(
 
 /**
  * This guest's side of the host's prepare barrier: fetch the run's missing
- * assets and stage the patch for `source`, reporting progress to the host
- * until a final `done` report. Aborting `ac` stops the work and the reports.
+ * assets and stage its patch, reporting progress to the host until a final
+ * `done` report. Aborting `ac` stops the work and the reports.
  */
 export function runGuestPrepare(
     deps: GuestPrepareDeps,
-    request: GuestPrepareRequest,
+    { assets, bufferPath, source, syncId }: GuestPrepareRequest,
     ac: AbortController,
 ): void {
-    const { assetCache, bridge, isDisposed, streamBlob } = deps;
-    const { assets, bufferPath, source, syncId } = request;
+    runGuestFetch(deps, { assets, syncId }, ac, () =>
+        deps.bridge.prepareSessionPatch(bufferPath, source, assets, ac.signal),
+    );
+}
+
+/**
+ * Fetches the assets of `request` that this guest lacks, then runs `stage`,
+ * reporting to the host as `runGuestPrepare` does.
+ */
+export function runGuestFetch(
+    deps: GuestPrepareDeps,
+    { assets, syncId }: GuestFetchRequest,
+    ac: AbortController,
+    stage: () => Promise<void> = () => Promise.resolve(),
+): void {
+    const { assetCache, isDisposed, streamBlob } = deps;
     const entries = partitionCached(assetCache, assets);
     const assetCount = entries.missing.length;
     const missingBytes = totalBytes(entries.missing);
@@ -145,12 +164,7 @@ export function runGuestPrepare(
                 throttle.flush({ ...bytes, done: false });
             }
             try {
-                await bridge.prepareSessionPatch(
-                    bufferPath,
-                    source,
-                    assets,
-                    ac.signal,
-                );
+                await stage();
             } catch (err) {
                 prepareError = err instanceof Error ? err.message : String(err);
             }

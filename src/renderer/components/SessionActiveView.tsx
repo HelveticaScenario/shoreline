@@ -39,7 +39,9 @@ export function SessionActiveView({
                 <div className="session-status-row">
                     <span className="session-status-badge">
                         <Radio size={12} className="session-live-icon" />
-                        <span>Live</span>
+                        <span>
+                            {snapshot.reconnecting ? 'Reconnecting…' : 'Live'}
+                        </span>
                     </span>
                     <span className="session-role">
                         {snapshot.role === 'host' ? 'Host' : 'Guest'}

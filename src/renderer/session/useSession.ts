@@ -166,7 +166,9 @@ export function useSession({
     const handlePathDeleted = useEffectEvent(
         ({ path }: SessionPathDeletedEvent) => {
             const absPath = fromSessionBufferPath(path);
-            if (absPath) {
+            if (absPath && isSessionUntitledPath(path)) {
+                onRemoteBufferClosed(absPath);
+            } else if (absPath) {
                 onRemotePathDeleted(absPath);
             }
         },
@@ -254,8 +256,14 @@ export function useSession({
             ? snapshot.openEditors.join('\n')
             : '';
 
+    // A guest on its way back can open nothing yet, and has tabs to open and
+    // close once it is.
     useEffect(() => {
-        if (snapshot.status !== 'connected' || !openEditorsKey) {
+        if (
+            snapshot.status !== 'connected' ||
+            snapshot.reconnecting ||
+            !openEditorsKey
+        ) {
             return;
         }
         reconcileOpenEditors(
@@ -264,6 +272,7 @@ export function useSession({
         );
     }, [
         snapshot.status,
+        snapshot.reconnecting,
         snapshot.workspaceRoot,
         snapshot.hostActiveEditor,
         openEditorsKey,

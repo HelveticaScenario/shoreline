@@ -32,7 +32,8 @@ function connect(swarm: Hyperswarm) {
         markHelloSent: () => {},
         onAssetChunk: () => {},
         onControl: () => {},
-        onDisconnect: () => {},
+        onLost: () => {},
+        rejoins: () => null,
         roomCode: 'amber-atoll-1234',
     });
     const state: { error: string | null } = { error: null };

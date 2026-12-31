@@ -107,21 +107,30 @@ const SessionControlLocksSchema: z.ZodType<SessionControlLocks> = z.record(
     z.record(z.string(), SessionControlLockSchema),
 );
 
+const SessionRunCommandSchema = z.object({
+    atBar: z.number().finite().optional(),
+    bufferPath: z.string(),
+    clock: SessionClockStateSchema,
+    kind: z.literal('run'),
+    senderId: z.string(),
+    seq: z.number().int().nonnegative(),
+    source: z.string(),
+    trigger: QueuedTriggerSchema,
+});
+
 const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
     z.discriminatedUnion('kind', [
-        z.object({
-            atBar: z.number().finite().optional(),
-            bufferPath: z.string(),
-            clock: SessionClockStateSchema,
-            kind: z.literal('run'),
-            senderId: z.string(),
-            seq: z.number().int().nonnegative(),
-            source: z.string(),
-            trigger: QueuedTriggerSchema,
-        }),
+        SessionRunCommandSchema,
         z.object({
             clock: SessionClockStateSchema,
             kind: z.literal('stop'),
+            senderId: z.string(),
+            seq: z.number().int().nonnegative(),
+        }),
+        z.object({
+            clock: SessionClockStateSchema,
+            kind: z.literal('cancel'),
+            run: SessionRunCommandSchema.nullable(),
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
@@ -131,6 +140,8 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({
         guestKey: z.string().min(1).max(128),
         name: z.string().max(128),
+        /** The host this guest was admitted by, when it only lost the connection. */
+        rejoins: z.string().max(128).optional(),
         t0: z.number().finite(),
         type: z.literal('hello'),
     }),
@@ -226,6 +237,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('pathDeleted'),
     }),
     z.object({
+        id: z.string().min(1).max(128),
+        newPath: z.string().min(1).max(1024),
+        type: z.literal('fileMoved'),
+    }),
+    z.object({
         path: z.string().min(1).max(1024),
         type: z.literal('historyChanged'),
     }),
@@ -250,6 +266,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         source: z.string(),
         syncId: z.string().min(1).max(128),
         type: z.literal('prepareAssets'),
+    }),
+    z.object({
+        assets: z.array(AssetManifestEntrySchema),
+        syncId: z.string().min(1).max(128),
+        type: z.literal('fetchAssets'),
     }),
     z.object({
         syncId: z.string().min(1).max(128),
@@ -283,6 +304,11 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
 ]);
 
 export type ControlMessage = z.infer<typeof ControlMessageSchema>;
+
+export const RpcReopenFileParamSchema = z.object({
+    id: z.string().min(1).max(128),
+    path: z.string().min(1).max(1024),
+});
 
 export const RpcPathParamSchema = z.object({
     path: z.string().min(1).max(1024),

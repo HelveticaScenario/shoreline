@@ -11,6 +11,7 @@ import {
     toSessionBufferPath,
 } from '../../session/sessionBridge';
 import type { EditorBuffer } from '../../types/editor';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { findBuffer, findFileBuffer, newFileBuffer } from '../bufferList';
 import type { BufferAction } from '../bufferState';
 import { formatBufferLabel, toAbsoluteWorkspacePath } from '../buffers';
@@ -48,6 +49,7 @@ interface UseBufferTabsParams {
     /** The content a new untitled buffer starts with. */
     defaultPatch: string;
     saveFile: (targetId?: string) => Promise<string | undefined>;
+    showError: (message: string) => void;
 }
 
 /** Opening, editing, previewing and closing the buffers shown as tabs. */
@@ -58,6 +60,7 @@ export function useBufferTabs({
     workspaceRoot,
     defaultPatch,
     saveFile,
+    showError,
 }: UseBufferTabsParams) {
     const [readFile] = useState(createFileReader);
 
@@ -159,8 +162,16 @@ export function useBufferTabs({
                     type: 'openRemoteUntitled',
                 });
             })
-            .catch(() => {
-                dispatch({ content: defaultPatch, type: 'createUntitled' });
+            .catch((err) => {
+                // A session's tabs are the host's, so one that only this
+                // window has would close with whatever was typed in it.
+                if (isInMultiplayerSession()) {
+                    showError(
+                        getErrorMessage(err, 'Could not make a new file'),
+                    );
+                } else {
+                    dispatch({ content: defaultPatch, type: 'createUntitled' });
+                }
             });
     };
 

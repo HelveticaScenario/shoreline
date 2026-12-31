@@ -50,13 +50,14 @@ function guest() {
     const prepared: string[] = [];
     const assetCache = new GuestAssetCache(tmp, 'live');
     assetCache.updateManifest([KICK]);
+    const bridge = makeBridge({
+        prepareSessionPatch: async (_path, source) => {
+            prepared.push(source);
+        },
+    });
     const sync = new GuestAssetSync({
         assetCache,
-        bridge: makeBridge({
-            prepareSessionPatch: async (_path, source) => {
-                prepared.push(source);
-            },
-        }),
+        bridge,
         emitState: () => {},
         getSelf: () => ({ name: 'Guest', peerId: 'guest' }),
         isDisposed: () => false,
@@ -92,7 +93,7 @@ function guest() {
             expect(report).toBeDefined();
             return report!;
         });
-    return { finalReport, prepare, prepared, sent, streams, sync };
+    return { bridge, finalReport, prepare, prepared, sent, streams, sync };
 }
 
 describe('a guest downloading a sample for an Update', () => {
@@ -128,5 +129,29 @@ describe('a guest downloading a sample for an Update', () => {
         expect(report.error).toBeUndefined();
         expect(prepared).toEqual(['// second']);
         expect(unhandled).toEqual([]);
+    });
+
+    it('goes on with one that waits while it prepares another, whatever is cancelled', async () => {
+        const { bridge, finalReport, prepared, streams, sync } = guest();
+        sync.onFetchAssets({ assets: [KICK], syncId: 'waiting' });
+        await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+        sync.onPrepareAssets({
+            assets: [],
+            bufferPath: 'song.sl',
+            source: '// other',
+            syncId: 'other',
+        });
+        await finalReport('other');
+        expect(prepared).toEqual(['// other']);
+        expect(streams[0].signal.aborted).toBe(false);
+
+        vi.mocked(bridge.discardPreparedSessionPatch).mockClear();
+        await streams[0].send();
+        expect((await finalReport('waiting')).error).toBeUndefined();
+        // A cancel of what it has already done leaves the staged patch.
+        sync.onCancelPrepareAssets('waiting');
+        expect(bridge.discardPreparedSessionPatch).not.toHaveBeenCalled();
+        expect(prepared).toEqual(['// other']);
     });
 });

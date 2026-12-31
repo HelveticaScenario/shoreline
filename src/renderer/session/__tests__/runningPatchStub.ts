@@ -48,6 +48,7 @@ export class RunningPatchStub {
             scopeViews: [],
             sliderDefs: sliders,
             sourceId,
+            stepLocations: null,
             videoPreviews: { decorations: null, zones: [] },
         });
     }
