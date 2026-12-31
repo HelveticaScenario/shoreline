@@ -70,7 +70,7 @@ import {
     outputSetOf,
 } from './outputResolution';
 import type { PatternPayload } from './miniNotation';
-import { kitSymbols } from './miniNotation/kit';
+import { carryKitLanes, kitSymbols } from './miniNotation/kit';
 import { isPatternPayload, patternSignal } from './patterns';
 import { mixerSpecOf } from './mixerSpec';
 import { isPlainObject } from './plainObject';
@@ -775,6 +775,7 @@ export class BaseCollection<T extends ModuleOutput> {
             values: set.values,
         };
         markRoot(scoped, scopedSet);
+        carryKitLanes(scoped, this);
         builder.scopeRoot(scopedSet, this.items, config, loc);
         return scoped;
     }

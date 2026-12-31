@@ -44,6 +44,7 @@ describe('generated DSL lib', () => {
                 snare: $tr808.snare(drums.cycle({ ribbon: [0, 2] }).k.sd);
                 const custom = $\`hat\`.kit(['hat']);
                 hihat: $tr808.hiHat(custom.cycle().k.hat);
+                hihat2: $tr808.hiHat(custom.cycle().scope().k.hat);
             `),
         ).toEqual([]);
         expect(
