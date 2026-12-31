@@ -266,7 +266,10 @@ them in a folder laid out like the host's, so patches need no changes.
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
   place in a preparing update all end when it leaves. One that goes silent without
   leaving is not waited for again until it is heard from.
-- **All peers run the same version.** A change to the messages changes the topic
-  in `roomCode.ts`, so different versions never meet.
+- **All peers speak the same protocol.** The topic in `roomCode.ts` holds its version,
+  so releases that differ never meet. A change to the messages raises that version
+  only while it equals the one in the latest full release, so at most once per
+  release. Dev and canary builds don't count: whoever runs one is expected to be on
+  the latest.
 - **Slow work stays off the main thread**, since a stalled one drops
   connections.
