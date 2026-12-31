@@ -170,6 +170,8 @@ export function usePatchRunner({
     const playheadRef = useRef(new SessionPlayhead());
     /** Synced runs compiling, which a cancelled update may be among. */
     const compilingRef = useRef(0);
+    /** Runs of this window's own compiling for the next bar or beat. */
+    const compilingOwnRef = useRef(0);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so what the engine answers for an
      *  earlier show is ignored. */
@@ -394,6 +396,10 @@ export function usePatchRunner({
             bufferId,
             sourceId,
         );
+        // A run of this window's own replaces what the session plays here.
+        if (sessionSeq === undefined) {
+            cancelledToRef.current = null;
+        }
         // A queued update that was never applied gives way to this one.
         if (pendingRef.current) {
             disposePatchUi(pendingRef.current.ui);
@@ -458,6 +464,10 @@ export function usePatchRunner({
             reportClosing(model);
         }
         const slotRun = beginSlotRun({ bufferId, source: code, sourceId });
+        const isOwnQueued =
+            sessionSeq === undefined &&
+            (trigger === 'NextBar' || trigger === 'NextBeat');
+        compilingOwnRef.current += isOwnQueued ? 1 : 0;
         const executed = electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
@@ -469,10 +479,14 @@ export function usePatchRunner({
             uri: model?.uri.toString() ?? bufferId ?? undefined,
             version: model?.getVersionId(),
         });
-        const result = await executed.catch((err: unknown) => {
-            dropSlotRun(slotRun);
-            throw err;
-        });
+        const result = await executed
+            .catch((err: unknown) => {
+                dropSlotRun(slotRun);
+                throw err;
+            })
+            .finally(() => {
+                compilingOwnRef.current -= isOwnQueued ? 1 : 0;
+            });
         if (result.cancelled) {
             dropSlotRun(slotRun);
             return;
@@ -708,10 +722,10 @@ export function usePatchRunner({
      */
     const cancelQueuedUpdate = async (): Promise<string | null> => {
         const pending = pendingRef.current;
-        if (
-            !isInMultiplayerSession() ||
-            (pending && !toSessionBufferPath(pending.ui.bufferId))
-        ) {
+        const isOwn = pending
+            ? !toSessionBufferPath(pending.ui.bufferId)
+            : compilingOwnRef.current > 0;
+        if (!isInMultiplayerSession() || isOwn) {
             await electronAPI.synthesizer.cancelQueuedUpdate();
             return null;
         }

@@ -221,9 +221,12 @@ export class HostSlotClaims {
 
     /**
      * Settles claims after the queued updates are taken back: what they would
-     * have played is pending again. Returns each moment as it is without them.
+     * have played is pending again. Returns each moment as it is without them,
+     * of which only those of `awaited` stay remembered.
      */
-    settleCancelledRuns(): ReadonlyMap<Moment, Moment> {
+    settleCancelledRuns(
+        awaited: ReadonlySet<Moment>,
+    ): ReadonlyMap<Moment, Moment> {
         const { state } = this.deps.playback;
         if (this.kept?.buffers.state !== state) {
             throw new Error('No queued update was taken back');
@@ -231,6 +234,11 @@ export class HostSlotClaims {
         const { buffers, moments } = this.kept;
         this.buffers = buffers;
         this.kept = null;
+        for (const [moment, kept] of moments) {
+            if (!awaited.has(moment)) {
+                buffers.forget(kept);
+            }
+        }
         this.syncOnly(state.bufferPath);
         return moments;
     }

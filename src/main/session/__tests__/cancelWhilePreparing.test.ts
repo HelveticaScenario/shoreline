@@ -76,6 +76,7 @@ describe("someone else's update being queued again", () => {
         await settle();
         expect(lastCommand().kind).toBe('cancel');
         expect(sim.committedSource()).toBe(SONG);
+        expect(sim.dropped).toEqual([{ cancelledBy: SAM, senderId: ADA }]);
     });
 
     it('keeps a fader moved while it is checked', async () => {

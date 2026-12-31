@@ -154,6 +154,11 @@ export class HostFileStore {
         }
     }
 
+    /** Keeps what a control that still plays writes in a closed file. */
+    keepEdits(path: string): void {
+        this.discarded.delete(path);
+    }
+
     async loadFile(
         normalizedPath: string,
     ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {

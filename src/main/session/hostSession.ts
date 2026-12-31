@@ -116,6 +116,9 @@ export class HostSession implements HostRpcTarget {
             localPeerId: () => this.peerRegistry.selfId,
             onTextMutated: (mutation) => {
                 if (!this.disposed) {
+                    if (mutation.kind === 'control') {
+                        this.files.keepEdits(mutation.filePath);
+                    }
                     this.slotClaims.handleTextMutation(mutation);
                     moveControlsInRuns(this.playback, mutation);
                 }

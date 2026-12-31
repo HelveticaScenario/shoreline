@@ -200,6 +200,9 @@ export function createSessionSim(options: {
                 releaseGuests?.();
             }
         },
+        /** Whether any buffer is still remembered for an update. */
+        isAwaiting: () =>
+            claims['buffers']['buffers'].some(({ isAwaited }) => isAwaited),
         isPreparing: () => stopPreparing !== null,
         peer: peerDocs.peer,
         /** What an update would be if this peer asked for one now. */

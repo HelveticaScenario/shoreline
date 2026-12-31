@@ -564,6 +564,40 @@ describe('cancelling the queued update', () => {
         expect(returnedTo()).toEqual([]);
     });
 
+    test("gives way to a run of this window's own", async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        inSession.current = true;
+        const runner = mountRunner();
+        const { getTransportState } = electronAPI.synthesizer;
+        await act(async () => runner.applySessionPlayback(run));
+        await act(async () => runner.applySessionPlayback(cancel));
+        inSession.current = false;
+        electronAPI.executeDSL.mockResolvedValue({ ...PLAYED, queued: false });
+        await act(() => runner.submit());
+        await act(() => vi.advanceTimersByTimeAsync(100));
+        const polls = getTransportState.mock.calls.length;
+        await act(() => vi.advanceTimersByTimeAsync(1_000));
+        expect(getTransportState).toHaveBeenCalledTimes(polls);
+        expect(returnedTo()).toEqual([]);
+    });
+
+    test("stops this window's own as it compiles in a session", async () => {
+        const runner = mountRunner();
+        const { finish } = holdCompile();
+        const submitted = runner.submit('NextBar');
+        inSession.current = true;
+        expect(await runner.cancelQueuedUpdate()).toBeNull();
+        expect(
+            electronAPI.synthesizer.cancelQueuedUpdate,
+        ).toHaveBeenCalledOnce();
+        expect(electronAPI.session.cancelQueuedRun).not.toHaveBeenCalled();
+        await act(async () => {
+            finish({ cancelled: true, success: false });
+            await submitted;
+        });
+    });
+
     test.each([
         ['cancelled', null],
         ['late', 'Too late to cancel: the update is about to play'],

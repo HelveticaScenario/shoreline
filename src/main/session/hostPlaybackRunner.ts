@@ -109,12 +109,10 @@ export class HostPlaybackRunner {
         const isUnder = ({ path }: RunRequest) =>
             path !== null && matchesOrUnder(path, normalized);
         this.cancel(
-            (each) => isUnder(each) && each.cancelledBy === null,
+            (each) =>
+                isUnder(each) && !(isRenamed && each.cancelledBy !== null),
             'The file was moved, renamed or deleted before your update could play. Update again.',
         );
-        if (!isRenamed) {
-            this.cancel(isUnder);
-        }
         const active = this.requests.at(0);
         if (active && isUnder(active)) {
             this.startOver(active);
@@ -155,12 +153,13 @@ export class HostPlaybackRunner {
             return 'late';
         }
         playback.cancelQueued(senderId);
-        const moments = slotClaims.settleCancelledRuns();
+        const asks = this.requests.flatMap(({ asked }) => asked ?? []);
+        const moments = slotClaims.settleCancelledRuns(
+            new Set([...others, ...asks].map(({ moment }) => moment)),
+        );
         const active = this.requests.at(0);
-        for (const { asked } of this.requests) {
-            if (asked) {
-                asked.moment = moments.get(asked.moment) ?? asked.moment;
-            }
+        for (const asked of asks) {
+            asked.moment = moments.get(asked.moment) ?? asked.moment;
         }
         const again = others.map((asked): AskedRun => ({
             accepted: asked.accepted,

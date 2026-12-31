@@ -47,6 +47,18 @@ describe('cancelling a queued update', () => {
         expect(sim.committedSource()).toContain('g2');
     });
 
+    it('leaves nothing waiting for the update that is off', async () => {
+        await queue(SAM, NOTE);
+        await queue(ADA, LEAD_NOTE);
+        onceWhileValidating(() => sim.cancel(SAM));
+        await queue(SAM, ["$saw('g2')", "$saw('b2')"]);
+        await settle();
+        expect(sim.committedSource()).toContain('a4');
+        sim.cancel(ADA);
+        await settle();
+        expect(sim.isAwaiting()).toBe(false);
+    });
+
     it("does nothing to someone else's", async () => {
         await queue(SAM, NOTE);
         const sent = sim.commands.length;

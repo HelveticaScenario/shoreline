@@ -770,10 +770,6 @@ export interface IPCHandlers
     [IPC_CHANNELS.SHOW_UNSAVED_CHANGES_DIALOG]: (
         fileName: string,
     ) => Promise<number>;
-    /**
-     * Asks a guest whether to close a shared buffer holding work only the
-     * host can save. Resolves to whether to close it.
-     */
 
     // Config operations
     [IPC_CHANNELS.CONFIG_READ]: () => AppConfig;

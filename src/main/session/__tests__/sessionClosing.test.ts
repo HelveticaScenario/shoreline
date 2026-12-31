@@ -206,6 +206,22 @@ describe('the host closing a tab', () => {
         expect(host.manager.getDocContent('song.sl')).toBe(SONG);
     });
 
+    it('a control moved in what still plays stays once it is opened again', async () => {
+        const { guest, host } = await session();
+        await edit(guest, host);
+        await host.manager.requestPlaybackRun('song.sl', 'Immediate');
+        await host.manager.closeSharedEditor('song.sl', true);
+        await host.manager.commitControlIntent({
+            action: { type: 'gain', value: 2 },
+            bufferPath: 'song.sl',
+            kind: 'mixer',
+            trackKey: 'bass',
+        });
+        const { content } = await host.manager.openFile('song.sl');
+        expect(content).toContain('gain: 2');
+        expect(content).not.toContain('// ');
+    });
+
     it('a guest’s last keystroke is there when it is opened again', async () => {
         const { guest, host } = await session();
         await guest.manager.openSharedEditor('song.sl');
