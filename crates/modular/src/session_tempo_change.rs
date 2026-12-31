@@ -100,12 +100,20 @@ pub(super) fn end_bar_across(
     let prev = prev?;
     if prev.next_reset_bar == Some(true)
         && next.next_reset_bar != Some(true)
+        && next.restart_epoch == prev.restart_epoch
         && let Some(reset_bar) = prev.next_origin_bar
+        && last_end_bar.is_some_and(|end| end >= reset_bar)
+    {
+        // The switch has settled, whatever bar the tempo has moved the origin
+        // to since: shift `last_end_bar` into the reset bar coordinates so PLL
+        // continuity stays seamless.
+        last_end_bar.map(|end| end - reset_bar)
+    } else if prev.next_reset_bar == Some(true)
+        && next.next_reset_bar != Some(true)
         && next.origin_bar == 0.0
     {
-        // Settled post-switch config: shift `last_end_bar` into the reset bar
-        // coordinates so PLL continuity stays seamless.
-        last_end_bar.and_then(|end| (end >= reset_bar).then_some(end - reset_bar))
+        // The switch settles before this engine has reached its bar.
+        None
     } else if next.restart_epoch != prev.restart_epoch {
         // A transport restart snaps to its own timeline.
         None

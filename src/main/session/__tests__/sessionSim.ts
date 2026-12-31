@@ -39,7 +39,11 @@ export function createSessionSim(options: {
             return {};
         },
     });
-    const playback = new HostPlaybackController(bridge, () => {});
+    const playback = new HostPlaybackController(
+        bridge,
+        () => {},
+        () => {},
+    );
     let slotClaims: HostSlotClaims | null = null;
 
     const peerDocs = createPeerDocs({

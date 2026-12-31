@@ -201,6 +201,13 @@ before it plays, and sets the clock to the values that run gives, so they can
 come from a variable or a calculation. A patch that sets neither plays at 120 BPM
 in 4/4.
 
+Tapping the tempo changes it without an update. The host moves its clock from the
+same place in the bar, a change that waits for its bar included, and sends it to
+every guest as a `clock` message. What a cancel would go back to takes the tempo too.
+A patch that waits to replace another takes it when it lands.
+The host also tells everyone, whoever tapped included, the tempo it wrote in the
+code, so when several tap at once all end at the one in the text.
+
 Guests measure how far their computer's time is from the host's by exchanging
 pings, trusting the quickest replies most (`guestClockSync.ts`, `clockSync.ts`).
 The engine turns that into a position in the bar
@@ -262,7 +269,10 @@ them in a folder laid out like the host's, so patches need no changes.
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
   place in a preparing update all end when it leaves. One that goes silent without
   leaving is not waited for again until it is heard from.
-- **All peers run the same version.** A change to the messages changes the topic
-  in `roomCode.ts`, so different versions never meet.
+- **All peers speak the same protocol.** The topic in `roomCode.ts` holds its version,
+  so releases that differ never meet. A change to the messages raises that version
+  only while it equals the one in the latest full release, so at most once per
+  release. Dev and canary builds don't count: whoever runs one is expected to be on
+  the latest.
 - **Slow work stays off the main thread**, since a stalled one drops
   connections.

@@ -202,8 +202,8 @@ export class YjsModelBinding {
     }
 
     /** See `YjsDocPreviews.syncLocalPreviewToYjs`. */
-    syncLocalPreviewToYjs(relPath: string): boolean {
-        return this.previews.syncLocalPreviewToYjs(relPath);
+    syncLocalPreviewToYjs(relPath: string, joinsLast = false): boolean {
+        return this.previews.syncLocalPreviewToYjs(relPath, joinsLast);
     }
 
     /** Reconcile a model back to its authoritative `Y.Doc` text (e.g. after a rejected local drag preview). */

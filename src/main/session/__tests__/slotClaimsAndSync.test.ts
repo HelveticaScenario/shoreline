@@ -47,7 +47,11 @@ describe('HostClaimStore', () => {
 
 describe('HostPlaybackController', () => {
     it('plays the exact text of a whole run, comments included', () => {
-        const playback = new HostPlaybackController(makeBridge(), vi.fn());
+        const playback = new HostPlaybackController(
+            makeBridge(),
+            vi.fn(),
+            vi.fn(),
+        );
         const source = '// intro comment\nbass: $saw("c2")';
         expect(
             runPlayback(playback, 'song.sl', source, 'Immediate', 'peer-a'),
@@ -62,7 +66,7 @@ describe('HostPlaybackController', () => {
             }
             return {};
         };
-        const playback = new HostPlaybackController(bridge, vi.fn());
+        const playback = new HostPlaybackController(bridge, vi.fn(), vi.fn());
         const source = 'bass: $saw("c2")\nlead: $sine("e4")';
         await runPlaybackValidated(
             playback,
@@ -86,7 +90,11 @@ describe('HostPlaybackController', () => {
     });
 
     it('plays one buffer until a run of another takes over', () => {
-        const playback = new HostPlaybackController(makeBridge(), vi.fn());
+        const playback = new HostPlaybackController(
+            makeBridge(),
+            vi.fn(),
+            vi.fn(),
+        );
         const song = 'bass: $saw("c2")';
         const other = 'pad: $tri("c3")';
         const playing = () =>

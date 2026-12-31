@@ -1754,6 +1754,21 @@ impl AudioState {
             .send_module_update(module_id, module, update_id);
     }
 
+    /// Send a rebuilt module to the audio thread, and the tempo with it when it
+    /// is the transport clock, whose meter and Link session follow it.
+    pub(crate) fn send_edited(&self, edited: RebuiltModule) {
+        let tempo = (edited.id == *modular_core::types::ROOT_CLOCK_ID)
+            .then(|| edited.params.get("tempo")?.as_f64())
+            .flatten();
+        let update_id = edited.update_id;
+        self.send_module_update(edited.id, edited.module, update_id);
+        if let Some(tempo) = tempo
+            && let Err(e) = self.send_command(GraphCommand::SetTempo { tempo, update_id })
+        {
+            eprintln!("Failed to send the tempo: {e}");
+        }
+    }
+
     /// Send the single-module updates waiting for room, as far as it allows.
     pub(crate) fn flush_commands(&self) {
         self.commands.lock().flush();
@@ -3091,6 +3106,22 @@ impl AudioProcessor {
                         // module absent from the processing order, so ship the
                         // unmatched replacement straight back for deallocation.
                         self.try_push_garbage_item(GarbageItem::Module((module_id, new_module)));
+                    }
+                }
+                GraphCommand::SetTempo { tempo, update_id } => {
+                    if let Some((queued, _)) = self
+                        .queued_update
+                        .as_mut()
+                        .filter(|(queued, _)| queued.update_id == update_id)
+                    {
+                        if let Some(meta) = &mut queued.transport_meta {
+                            meta.tempo = tempo;
+                        }
+                    } else if update_id == self.transport_meter.read_applied_update_id()
+                        && !self.external_clock.is_session_active()
+                    {
+                        self.transport_meter.write_bpm(tempo);
+                        self.external_clock.set_link_tempo_now(tempo);
                     }
                 }
                 GraphCommand::Start { at_bar } => {
@@ -4747,6 +4778,10 @@ mod closing_gate_tests;
 #[cfg(test)]
 #[path = "session_swap_tests.rs"]
 mod session_swap_tests;
+
+#[cfg(test)]
+#[path = "tempo_edit_tests.rs"]
+mod tempo_edit_tests;
 
 #[cfg(test)]
 #[path = "patch_edits_tests.rs"]

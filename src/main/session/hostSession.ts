@@ -26,6 +26,7 @@ import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
 import { HeldGates } from './heldGates';
 import {
+    announceTempo,
     applyHostControlEvent,
     type HostControlDeps,
     moveControlsInRuns,
@@ -127,9 +128,16 @@ export class HostSession implements HostRpcTarget {
                 }
             },
         });
-        this.playback = new HostPlaybackController(bridge, (command) => {
-            this.peerRegistry.broadcastControl({ command, type: 'playback' });
-        });
+        this.playback = new HostPlaybackController(
+            bridge,
+            (command) =>
+                this.peerRegistry.broadcastControl({
+                    command,
+                    type: 'playback',
+                }),
+            (clock) =>
+                this.peerRegistry.broadcastControl({ clock, type: 'clock' }),
+        );
         this.slotClaims = new HostSlotClaims({
             broadcastControl: (msg) => this.peerRegistry.broadcastControl(msg),
             docs: this.docs,
@@ -212,7 +220,12 @@ export class HostSession implements HostRpcTarget {
             getCodeStyle: () => this.bridge.getCodeStyle(),
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
-            playControl: (intent) => playControl(this.controlDeps, intent),
+            playControl: (intent, author) => {
+                playControl(this.controlDeps, intent);
+                if (intent.kind === 'tempo') {
+                    announceTempo(this.controlDeps, intent, author);
+                }
+            },
         });
         this.peerRegistry = new HostPeerRegistry(
             options.displayName,

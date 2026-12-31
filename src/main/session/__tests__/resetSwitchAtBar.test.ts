@@ -64,7 +64,7 @@ describe('a quantized update queued right after a reset buffer switch', () => {
     it('ships its atBar in the coordinates of the settled config installed just before it', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         const { bridge, calls } = recordingBridge();
-        const playback = new HostPlaybackController(bridge, vi.fn());
+        const playback = new HostPlaybackController(bridge, vi.fn(), vi.fn());
 
         await runAt(playback, A_ORIGIN_MS - 220, 'a.sl', PATCH_A);
         const toB = await runAt(playback, A_ORIGIN_MS + 7_000, 'b.sl', PATCH_B);

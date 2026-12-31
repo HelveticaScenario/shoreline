@@ -46,6 +46,7 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
     // Matched by physical key (`event.code`), so it fires on layouts where
     // typing `\` itself needs extra modifiers.
     { key: 'Control+(Backslash)', command: 'shoreline.cancelQueuedUpdate' },
+    { key: 'Control+Shift+t', command: 'shoreline.tapTempo' },
     // File / app commands use $mod (Cmd on macOS) and are named with their VS
     // Code command id; `aliasCommand` rewrites each to the `shoreline.*` it
     // dispatches to. Shoreline's "Open Folder" is a workspace/folder picker.

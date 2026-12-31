@@ -215,12 +215,25 @@ export type SerializedKeyframesOp =
           op: KeyframesSourceOp;
       };
 
+/** The tempos a session's clock runs at, in BPM. */
+export const MIN_TEMPO = 1;
+export const MAX_TEMPO = 999;
+
+/** The tempo of a buffer's patch, set in its `$setTempo(...)`. */
+export interface TempoControl {
+    kind: 'tempo';
+    bufferPath: string;
+    /** BPM, from `MIN_TEMPO` to `MAX_TEMPO`. */
+    value: number;
+}
+
 /**
  * Semantic control commit sent on mouse-up (or click for toggles).
  * Always serialized and resolved against the live AST on the Host so concurrent
  * control updates can never interleave into malformed code.
  */
 export type SemanticControlIntent =
+    | TempoControl
     | {
           kind: 'slider';
           bufferPath: string;
@@ -295,7 +308,9 @@ export interface ControlCommitResult {
         | 'syntax-guard'
         | 'no-change'
         | 'invalid'
-        | 'locked';
+        | 'locked'
+        /** The host did not answer. */
+        | 'unreachable';
 }
 
 /**
@@ -304,6 +319,7 @@ export interface ControlCommitResult {
  * reliable), or on press/release for momentary `$btn` gates.
  */
 export type SessionControlApplyEvent =
+    | TempoControl
     | {
           kind: 'slider';
           bufferPath: string;

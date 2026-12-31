@@ -17,6 +17,7 @@ import {
     textDiff,
     type PreviewRegion,
 } from './yjsPreviewRegions';
+import { runInUndoStep } from './yjsUndoGestures';
 
 /** Apply sequential offset edits to `model`, inside `withApplyingRemote` so listeners ignore them. */
 export function applyPreviewEditsToModel(
@@ -64,18 +65,21 @@ function landRegions(
 
 /**
  * Land this peer's own previews in `entry`'s doc as one undo step, which a
- * gesture's formatting can still join. Other peers' previews stay
+ * gesture's formatting can still join. One that `joinsLast` joins the step of
+ * the gesture that landed last, unless something else was edited since. Other peers' previews stay
  * uncommitted. Returns whether the doc changed.
  */
-export function commitLocalPreview(entry: RendererDocEntry): boolean {
+export function commitLocalPreview(
+    entry: RendererDocEntry,
+    joinsLast = false,
+): boolean {
     const landing = entry.previewRegions.filter((r) =>
         r.owners.includes(LOCAL_PREVIEW_OWNER),
     );
     if (landing.length === 0) {
         return false;
     }
-    entry.undoManager.stopCapturing();
-    landRegions(entry, landing);
+    runInUndoStep(entry, joinsLast, () => landRegions(entry, landing));
     entry.lastEditKind = 'gesture';
     return true;
 }

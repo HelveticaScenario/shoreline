@@ -496,7 +496,8 @@ the editor tracks as the text changes:
   either, such as a half-typed value, takes the options of both. An option back at
   its normal value is removed, or written out where a spread may hold another. A
   value whose `.track(…)` its code does not show is left alone (`fromTrack`). The
-  Main faders rewrite or append `$setMainGain` and `$v.setMainOpacity`.
+  Main faders rewrite or append `$setMainGain` and `$v.setMainOpacity`, and tap
+  tempo in the header does the same to `$setTempo`.
 - **EQ** (`edits/eqSourceEdit.ts`, `edits/eqLaneEdit.ts`) and **keyframes**
   (`edits/keyframesSourceEdit.ts`): add, remove and rewrite sections, lanes
   and keyframes, keeping each entry in its shortest form.

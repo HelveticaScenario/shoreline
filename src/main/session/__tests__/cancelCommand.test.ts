@@ -42,6 +42,7 @@ beforeEach(() => {
     playback = new HostPlaybackController(
         makeBridge({ onPlaybackCommand: (command) => own.push(command) }),
         (command) => sent.push(command),
+        vi.fn(),
     );
     plays(cutAt(800));
     vi.setSystemTime(1_005_000);

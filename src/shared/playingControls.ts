@@ -239,6 +239,9 @@ export function controlApplyEventToIntent(
             pressed: event.pressed,
         };
     }
+    if (event.kind === 'tempo') {
+        return event;
+    }
     if (event.kind === 'mixer') {
         return {
             action: event.action,

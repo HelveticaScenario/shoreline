@@ -79,7 +79,9 @@ hats: $tr808.hiHat($`x*8`)
 ```
 
 `$setTempo` sets the tempo, in beats per minute, for every pattern in the
-patch.
+patch. To find it by feel, tap <Key command="shoreline.tapTempo" /> on the beat, or
+click the tempo at the top of the window: from the second tap on, the patch plays
+at the tempo you tap, and `$setTempo` is written for you.
 
 A whole kit fits in one pattern. `.kit()` reads its words as drum hits, and
 each hit becomes a pattern of its own, read by name on `.k`: `.k.bd`, `.k.sd`,

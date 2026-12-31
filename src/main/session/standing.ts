@@ -7,6 +7,8 @@ import type {
     SessionClockState,
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
+import { hostMsAtBar, settleClockAtHostMs } from './clockSync';
+import { retimeActive, retimeClock } from './hostRunClock';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 
 /** What plays, or will once the run that waits for its bar lands. */
@@ -47,6 +49,53 @@ export function withControlMoved(
     const source =
         playing === null ? null : withControlPlaying(playing, intent, options);
     return source === null ? standing : withSource(standing, source);
+}
+
+/** `standing` with `path`, if it plays, at `tempo` from `now` on. */
+export function withTempo(
+    standing: Standing,
+    path: string,
+    tempo: number,
+    now: number,
+): Standing {
+    if (playingSourceIn(standing, path) === null) {
+        return standing;
+    }
+    const settled = settleClockAtHostMs(standing.clock, now);
+    if (settled.tempo === tempo && (settled.nextTempo ?? tempo) === tempo) {
+        return standing;
+    }
+    return withClock(standing, retimeClock(settled, now, tempo), now);
+}
+
+/** `standing`, whose run waits to replace another patch, with that patch at `tempo`
+ *  from `now` until it does. */
+export function withTempoUntilLanding(
+    standing: Standing,
+    tempo: number,
+    now: number,
+): Standing {
+    return standing.clock.tempo === tempo
+        ? standing
+        : withClock(standing, retimeActive(standing.clock, now, tempo), now);
+}
+
+function withClock(
+    standing: Standing,
+    clock: SessionClockState,
+    now: number,
+): Standing {
+    const { lastPlayback: last } = standing;
+    // A run that waits for its bar lands by the clock it plays with.
+    const isWaiting =
+        last?.kind === 'run' &&
+        last.atBar !== undefined &&
+        hostMsAtBar(last.clock, last.atBar) > now;
+    return {
+        ...standing,
+        clock,
+        lastPlayback: isWaiting ? { ...last, clock: { ...clock } } : last,
+    };
 }
 
 /** `standing` with `source`, the same program in another layout, playing of `path`. */
