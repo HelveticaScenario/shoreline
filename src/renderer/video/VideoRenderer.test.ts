@@ -164,7 +164,9 @@ const { mixerFrames } = await import('./mixerFrames');
 const { stripPictures } = await import('./stripPictures');
 
 /** A built shader that records the controls set on it. */
-function fakeProgram(previews: { cv?: VideoCvSample }[] = []) {
+function fakeProgram(
+    previews: { cv?: VideoCvSample; pass?: object | null }[] = [],
+) {
     return {
         delays: null,
         destroy: vi.fn(),
@@ -494,6 +496,21 @@ describe('VideoRenderer', () => {
         await frame();
         expect(live).toHaveBeenLastCalledWith(true);
         expect(gpu.stacks.at(-1)).toEqual([0]);
+    });
+
+    it('clears the panel of a rejected preview, and no other', async () => {
+        const renderer = await makeRenderer();
+        const sink = vi.fn();
+        renderer.setPreviewSink(sink);
+        const cv = { id: 'cv', size: 0.5, x: 0.5, y: 0.5 };
+        await goLive(
+            renderer,
+            fakeProgram([{ pass: {} }, { pass: null }, { cv, pass: null }]),
+            1,
+        );
+        expect(sink.mock.calls).toEqual([
+            [{ data: new Uint8Array(4), height: 1, index: 1, width: 1 }],
+        ]);
     });
 
     describe('video playheads', () => {

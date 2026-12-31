@@ -8,7 +8,7 @@ import type { PaneReading } from '../app/scopeReading';
 import type { ScopeView } from '../types/editor';
 import { pianorollPicture } from './pianorollPicture';
 import { ScopeBlocks } from './scopeBlocks';
-import { ScopeReadouts } from './scopePicture';
+import { ScopeReadouts } from './scopeReadouts';
 
 vi.mock('./pianorollPicture', () => ({
     pianorollPicture: vi.fn(() => ({ height: () => 0, paint: () => {} })),

@@ -5,7 +5,8 @@ import type { ScopeCanvases } from '../app/scopeCanvases';
 import type { ScopeView } from '../types/editor';
 import type { InlineBlock, InlineBlockSource } from './inlineBlocks';
 import { pianorollPicture } from './pianorollPicture';
-import { ScopeReadouts, scopePicture } from './scopePicture';
+import { scopePicture } from './scopePicture';
+import { ScopeReadouts } from './scopeReadouts';
 
 /** The running patch's scopes and piano rolls, for the performance view. */
 export class ScopeBlocks implements InlineBlockSource {
