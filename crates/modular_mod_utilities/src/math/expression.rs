@@ -209,8 +209,9 @@ impl Lowering<'_> {
     }
 
     /// `print(...)` has the value of its last expression and prints nothing,
-    /// because the audio thread cannot write to a terminal. A leading format
-    /// string has no value, as in `fasteval`.
+    /// because the audio thread cannot write to a terminal. Its arguments are
+    /// simplified like the rest of the formula, so `print(e)` equals `e`. A
+    /// leading format string has no value, as in `fasteval`.
     fn print(&self, print: &PrintFunc) -> Expression {
         if let Some(ExpressionOrString::EStr(format)) = print.0.first()
             && format.contains('%')
@@ -427,10 +428,13 @@ mod tests {
             z: 0.0,
             t: 0.0,
         };
-        let value = |source| Expression::parse(source).unwrap().eval(&v);
+        let value = |source: &str| Expression::parse(source).unwrap().eval(&v);
         assert_eq!(value(r#"print("x is", x * 2)"#), Some(4.0));
         assert_eq!(value("1 + print(x, vToHz(0), y)"), Some(4.0));
         assert_eq!(value(r#"print("hello")"#), Some(0.0));
+        for source in ["!!x", "x / 3", "x > 0 || nope"] {
+            assert_eq!(value(&format!("print({source})")), value(source));
+        }
         assert_eq!(value("print(nope, x)"), None);
         assert_eq!(value(r#"print("%d", x)"#), None);
     }
