@@ -193,6 +193,7 @@ function _canonicalizeForFingerprint(
 function extractFeatures(
     ctx: Pick<GraphContext, 'typeById'>,
     module: ModuleSpec,
+    ignoredKeys: ReadonlySet<string>,
 ): Map<string, Feature> {
     const features = new Map<string, Feature>();
 
@@ -270,7 +271,7 @@ function extractFeatures(
         if (isPlainObject(v)) {
             const keys = Object.keys(v).sort();
             for (const k of keys) {
-                if (!PLACE_KEYS.has(k)) {
+                if (!ignoredKeys.has(k)) {
                     walk(v[k], path ? `${path}.${k}` : k);
                 }
             }
@@ -282,7 +283,10 @@ function extractFeatures(
     return features;
 }
 
-function buildGraphContext(graph: PatchGraph): GraphContext {
+function buildGraphContext(
+    graph: PatchGraph,
+    ignoredKeys: ReadonlySet<string> = new Set(),
+): GraphContext {
     const typeById = moduleTypeById(graph);
     const ctxForFeatures = { typeById };
 
@@ -290,7 +294,7 @@ function buildGraphContext(graph: PatchGraph): GraphContext {
     for (const module of graph.modules) {
         featuresByModuleId.set(
             module.id,
-            extractFeatures(ctxForFeatures, module),
+            extractFeatures(ctxForFeatures, module, ignoredKeys),
         );
     }
 
@@ -628,19 +632,19 @@ function bindingOf(moduleId: string): string | null {
 /** The modules of a patch by their binding, in the order they are written. */
 type Bindings = Map<string | null, ModuleSpec[]>;
 
-type ModulePair = [desired: ModuleSpec, current: ModuleSpec];
+type Similarity = (desired: ModuleSpec, current: ModuleSpec) => number;
 
 /**
- * The modules of each renamed binding, with what each was. A binding that is
+ * What each renamed binding was called, by its new name. A binding that is
  * gone was renamed to a new one whose modules are alike as a whole: the most
  * alike first, and equals in the order they are written.
  */
-function renamedModules(
+function renamedBindings(
     desired: Bindings,
     current: Bindings,
-    similarity: (...pair: ModulePair) => number,
+    similarity: Similarity,
     threshold: number,
-): ModulePair[] {
+): Map<string, string> {
     const candidates = [];
     for (const [to, modules] of desired) {
         for (const [from, previous] of current) {
@@ -652,34 +656,35 @@ function renamedModules(
             ) {
                 continue;
             }
-            const pairs = modules.flatMap((module): ModulePair[] => {
+            let total = 0;
+            let shared = 0;
+            for (const module of modules) {
                 const id = from + module.id.slice(to.length);
                 const was = previous.find(
                     (other) =>
                         other.id === id &&
                         other.moduleType === module.moduleType,
                 );
-                return was ? [[module, was]] : [];
-            });
-            const total = pairs.reduce(
-                (sum, pair) => sum + similarity(...pair),
-                0,
-            );
-            const count = modules.length + previous.length - pairs.length;
-            candidates.push({ alike: total / count, from, pairs, to });
+                if (was) {
+                    total += similarity(module, was);
+                    shared++;
+                }
+            }
+            const count = modules.length + previous.length - shared;
+            candidates.push({ alike: total / count, from, to });
         }
     }
-    const renamed = new Set<string>();
-    return candidates
-        .filter(({ alike }) => alike >= threshold)
-        .sort((a, b) => b.alike - a.alike)
-        .flatMap(({ from, pairs, to }) => {
-            if (renamed.has(from) || renamed.has(to)) {
-                return [];
-            }
-            renamed.add(from).add(to);
-            return pairs;
-        });
+    const nameBefore = new Map<string, string>();
+    const taken = new Set<string>();
+    for (const { alike, from, to } of candidates.sort(
+        (a, b) => b.alike - a.alike,
+    )) {
+        if (alike >= threshold && !nameBefore.has(to) && !taken.has(from)) {
+            nameBefore.set(to, from);
+            taken.add(from);
+        }
+    }
+    return nameBefore;
 }
 
 export function reconcilePatchBySimilarity(
@@ -745,20 +750,24 @@ export function reconcilePatchBySimilarity(
     const desiredDownstream = computeDownstreamUsage(desiredGraph);
     const currentDownstream = computeDownstreamUsage(currentGraph);
 
-    const desiredCtx = buildGraphContext(desiredGraph);
-    const currentCtx = buildGraphContext(currentGraph);
-
-    const similarity = (desired: ModuleSpec, current: ModuleSpec): number =>
-        moduleSimilarity(
-            desiredGraph,
-            desired,
-            currentGraph,
-            current,
-            desiredDownstream,
-            currentDownstream,
-            desiredCtx,
-            currentCtx,
-        );
+    const similarityIgnoring = (
+        ignoredKeys?: ReadonlySet<string>,
+    ): Similarity => {
+        const desiredCtx = buildGraphContext(desiredGraph, ignoredKeys);
+        const currentCtx = buildGraphContext(currentGraph, ignoredKeys);
+        return (desired, current) =>
+            moduleSimilarity(
+                desiredGraph,
+                desired,
+                currentGraph,
+                current,
+                desiredDownstream,
+                currentDownstream,
+                desiredCtx,
+                currentCtx,
+            );
+    };
+    const similarity = similarityIgnoring();
 
     const desiredBindings: Bindings = Map.groupBy(desiredGraph.modules, (m) =>
         bindingOf(m.id),
@@ -767,32 +776,32 @@ export function reconcilePatchBySimilarity(
         bindingOf(m.id),
     );
 
-    // 2) A renamed binding keeps every module.
-    for (const [desired, current] of renamedModules(
+    // 2) Find the renamed bindings, by how they sound wherever they are written.
+    const nameBefore = renamedBindings(
         desiredBindings,
         currentBindings,
-        similarity,
+        similarityIgnoring(PLACE_KEYS),
         matchThreshold,
-    )) {
-        idMap.set(current.id, desired.id);
-        usedCurrentIds.add(current.id);
-        anchoredDesiredIds.add(desired.id);
-    }
+    );
+    /** The binding of a desired module, by its name in the current patch. */
+    const bindingBefore = ({ id }: ModuleSpec): string | null => {
+        const binding = bindingOf(id);
+        return binding === null ? null : (nameBefore.get(binding) ?? binding);
+    };
+    const keptBindings = new Set(desiredGraph.modules.map(bindingBefore));
 
     /** Whether state would cross between two bindings that both patches have. */
     const crossesBindings = (
         desired: ModuleSpec,
         current: ModuleSpec,
     ): boolean => {
-        const to = bindingOf(desired.id);
+        const to = bindingBefore(desired);
         const from = bindingOf(current.id);
-        return (
-            to !== from && currentBindings.has(to) && desiredBindings.has(from)
-        );
+        return to !== from && currentBindings.has(to) && keptBindings.has(from);
     };
 
     // 3) Optimal assignment for the remaining modules, first per binding (a
-    // module id's `<binding>/` prefix) and type.
+    // module id's `<binding>/` prefix, under its old name) and type.
     const matchedDesiredIds = new Set<string>();
     const assignBucket = (
         moduleType: string,
@@ -936,24 +945,30 @@ export function reconcilePatchBySimilarity(
         list.push(module);
         buckets.set(key, list);
     };
-    const bucketKey = (module: ModuleSpec): string => {
-        const binding = bindingOf(module.id);
-        return binding === null
-            ? module.moduleType
-            : `${binding}\0${module.moduleType}`;
-    };
+    const bucketKey = (
+        binding: string | null,
+        { moduleType }: ModuleSpec,
+    ): string => (binding === null ? moduleType : `${binding}\0${moduleType}`);
     const desiredLeft = desiredGraph.modules.filter(
         (m) => !RESERVED_MODULE_IDS.has(m.id) && !anchoredDesiredIds.has(m.id),
     );
     for (const desired of desiredLeft) {
-        push(desiredBuckets, bucketKey(desired), desired);
+        push(
+            desiredBuckets,
+            bucketKey(bindingBefore(desired), desired),
+            desired,
+        );
     }
     for (const current of currentGraph.modules) {
         if (
             !usedCurrentIds.has(current.id) &&
             !RESERVED_MODULE_IDS.has(current.id)
         ) {
-            push(currentBuckets, bucketKey(current), current);
+            push(
+                currentBuckets,
+                bucketKey(bindingOf(current.id), current),
+                current,
+            );
         }
     }
     for (const [key, desiredList] of desiredBuckets) {
@@ -991,7 +1006,26 @@ export function reconcilePatchBySimilarity(
         }
     }
 
-    // 5) Do NOT rewrite ids here. We keep the desired patch's ids so the
+    // 5) A module of a renamed binding that nothing matched goes by its count, as
+    // the engine does for one whose id stays.
+    for (const { id, moduleType } of desiredLeft) {
+        const binding = bindingOf(id);
+        const before = binding === null ? undefined : nameBefore.get(binding);
+        if (
+            binding === null ||
+            before === undefined ||
+            matchedDesiredIds.has(id)
+        ) {
+            continue;
+        }
+        const was = currentById.get(before + id.slice(binding.length));
+        if (was?.moduleType === moduleType && !usedCurrentIds.has(was.id)) {
+            idMap.set(was.id, id);
+            usedCurrentIds.add(was.id);
+        }
+    }
+
+    // 6) Do NOT rewrite ids here. We keep the desired patch's ids so the
     // Renderer/UI stays aligned with the DSL. The Rust engine will consume the
     // Remap hints (moduleIdRemaps) to preserve instances while keeping desired ids.
     const appliedPatch = desiredGraph;
