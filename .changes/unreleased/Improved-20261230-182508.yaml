@@ -1,0 +1,3 @@
+kind: Improved
+body: '`.pianoroll()` and `.scope()` on a pattern give back the pattern, so you can keep shaping it: `` $`c3 e3 g3`.pianoroll().fast(2) `` works, and so does passing it to `.struct`. They draw the pattern as it is at the call, and a kit still has its hits on `.k`. A kit''s scope shows its triggers, since a kit has no pitch to draw.'
+time: 2026-12-30T18:25:08.738508851Z

@@ -13,6 +13,13 @@ another timebase or range in its header, or click **Auto** to fit the
 timebase, range and triggering to the signal; either way the scope writes
 them into your code.
 
+On a pattern, `.scope()` gives back the pattern, so you can keep shaping it
+afterwards. The scope draws the pattern as it is at the call:
+
+```js
+melody: $saw($`c3 e3 g3`.scope().fast(2))
+```
+
 ## Triggering
 
 Triggering holds a repeating wave in place so it stops scrolling past.
@@ -63,6 +70,15 @@ const seq = $`<c3:M7 a2:m7 d3:m9 g2:7^1>`
 chords: $saw(seq.pianoroll({ color: 'rainbow' }))
   .lpf('c5', 1)
   .track({ gain: 4 })
+```
+
+On a pattern, `.pianoroll()` gives back the pattern, so you can keep shaping it
+afterwards. The roll draws the pattern as it is at the call:
+
+```js
+const chords = $`<c3:M7 a2:m7>`.pianoroll()
+const hits = chords.struct('x ~ x x')
+stabs: $saw(hits).amp($perc(hits)).track({ gain: 4 })
 ```
 
 | Option    | Sets                                                          |

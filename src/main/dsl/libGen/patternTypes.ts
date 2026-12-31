@@ -1,6 +1,11 @@
+import {
+    PIANOROLL_OPTIONS,
+    renderOptionsJsDocList,
+} from '../../../shared/dsl/trackOptions';
 import { ALIGNMENT_MODES } from '../alignmentModes';
 import { GLIDE_CURVES, GLIDE_MODES, literalUnion } from '../glideCurves';
 import { DEFAULT_KIT } from '../miniNotation/kit';
+import { SCOPE_PARAMS_JSDOC } from './collectionTypes';
 import { declared, documented, extending, page, type LibText } from './libText';
 
 /** Patterns and what their methods take. */
@@ -12,8 +17,8 @@ export function patternTypeDeclarations(): readonly LibText[] {
                 'PatternModule',
                 `/**
  * The \`$cycle\` sequencer a pattern plays through, as the pattern has it.
- * What a member gives back (a lane, a slice, what \`.scope()\` returns)
- * is that sequencer's signal, not a pattern.
+ * What a member gives back (a lane, a slice) is that sequencer's signal, not
+ * a pattern.
  */
 type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
             ),
@@ -30,8 +35,10 @@ type PatternModule = { [K in keyof CycleOutputs]: CycleOutputs[K] };`,
  * of one pattern shares one sequencer, whichever tracks read it.
  * \`.fast\`, \`.slow\`, \`.struct\`, \`.beat\`, \`.glide\`, \`.scale\`, \`.trans\`,
  * \`.shift\`, \`.playhead\`, \`.ribbon\`, \`.groove\`, \`.velocity\`, \`.lanes\` and \`.kit\` each
- * give a new pattern; \`$cycle(pattern, …)\` and \`.cycle(…)\` play it through
- * an explicit sequencer of its own with other settings.
+ * give a new pattern; \`.pianoroll\` and \`.scope\` draw this one and leave
+ * its notes and its sequencer as they are. \`$cycle(pattern, …)\` and
+ * \`.cycle(…)\` play it through an explicit sequencer of its own with other
+ * settings.
  */
 interface Pattern extends PatternModule {
   /**
@@ -253,6 +260,39 @@ interface Pattern extends PatternModule {
    */
   lanes(lanes: number): Pattern;
   /**
+   * Draw the notes of this pattern as a piano roll under the call, with its
+   * chords named, and give back the pattern itself, so other pattern methods
+   * still apply. The roll draws the pattern as it stands at the call: a
+   * \`.fast\` after it leaves the drawing as it was. It scrolls
+   * \`history\` bars wide (default: one repeat up to 32 bars, else 8) with
+   * the playhead in the middle, the notes to come included.
+   *
+   * Options:
+${renderOptionsJsDocList(PIANOROLL_OPTIONS)}
+   *
+   * \`\`\`js
+   * const chords = $\`<c3:M7 a2:m7>\`.pianoroll()
+   * const hits = chords.struct("x ~ x x")
+   * pad: $saw(chords).amp(1)
+   * stabs: $saw(hits).amp($perc(hits)).amp(1)
+   * \`\`\`
+   */
+  pianoroll(config?: PianorollConfig): this;
+  /**
+   * Draw this pattern's sequencer on a scope, and give back the pattern, so
+   * other pattern methods still apply. The scope draws the output the result
+   * is first used as: the trigger in \`$perc(seq.scope())\`. It draws the
+   * pitch when the result is only changed (\`seq.scope().fast(2)\`) or read
+   * by output (\`seq.scope()._gate\`). To pick the output yourself, scope it:
+   * \`seq._gate.scope()\`.
+   *
+   * \`\`\`js
+   * melody: $\`c4 e4 g4\`.scope().fast(2).saw()
+   * \`\`\`
+${SCOPE_PARAMS_JSDOC}
+   */
+  scope(config?: ScopeConfig): this;
+  /**
    * Play this pattern's words as hits of a kit: each symbol has a lane of
    * its own, in order, read by name through \`.k\` (\`drums.k.sd\`) or
    * by position (\`drums[1]\`). \`drums.k.sd\` is also a pattern of those
@@ -359,7 +399,15 @@ interface KitPattern<K extends string> extends PatternModule {
   /** {@link Pattern.groove}, keeping the kit. */
   groove(groove: LaneSum<Signal>): KitPattern<K>;
   /** {@link Pattern.velocity}, keeping the kit. */
-  velocity(velocity: LaneSum<Signal>): KitPattern<K>;`,
+  velocity(velocity: LaneSum<Signal>): KitPattern<K>;
+  /** {@link Pattern.pianoroll}, giving back this kit. */
+  pianoroll(config?: PianorollConfig): this;
+  /**
+   * {@link Pattern.scope}, giving back this kit. A kit has no pitch, so where
+   * a pattern's scope would draw it, a kit's draws the triggers.
+${SCOPE_PARAMS_JSDOC}
+   */
+  scope(config?: ScopeConfig): this;`,
                 documented(
                     'KitPattern.cycle',
                     page('module', '$cycle'),
