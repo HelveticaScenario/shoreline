@@ -10,11 +10,13 @@ import {
 } from '../../session/sessionBridge';
 import { computeLiveBufferVisuals } from '../monaco/liveSlotStatus';
 import {
+    addLine,
     ANA,
     begin,
     dragNumber,
     endOf,
     land,
+    moveMain,
     moveSlider,
     PASS_MS,
     setShowPlayingCode,
@@ -206,6 +208,14 @@ describe('a pass', () => {
                     .replace("'x', 1", "'x', 4.9")
                     .replace('$saw(1', '$saw([2 ← 1]'),
             );
+        });
+
+        it('leaves no mark on a line that it adds, while it goes on', () => {
+            const song = songEditor('a: $saw(1)\n', 'a: $saw(1)\n');
+            addLine(song, '$setMainGain(2)');
+            moveMain(2);
+            dragNumber(song, '$setMainGain(', steps, moveMain);
+            expect(song.shown()).toBe(song.text());
         });
 
         it('marks a move that the engine does not play', () => {

@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { withControlPlaying } from '../../../shared/playingControls';
+import {
+    type LiveControlAnchor,
+    withControlPlaying,
+} from '../../../shared/playingControls';
+import type { SemanticControlIntent } from '../../../shared/sessionTypes';
 import {
     beginSlotRun,
     changedSlotsIn,
@@ -191,6 +195,14 @@ describe('recordSlotRun', () => {
         expect(withControlPlaying).toHaveBeenCalledTimes(2);
     });
 
+    it('keeps a control dragged back to where it was while the run waited', () => {
+        play(SOURCE);
+        const waiting = begin(atLevel(0.9));
+        [0.7, 0.6, 0.5].forEach(setLevel);
+        recordSlotRun(waiting);
+        expect(playingSource()).toBe(SOURCE);
+    });
+
     it('plays a run that switches buffers as it was sent', () => {
         play(SOURCE);
         const other = begin(SOURCE, 'other');
@@ -273,6 +285,148 @@ describe('Main', () => {
         setLevel(0.75);
         recordSlotRun(other);
         expectHeard(0.75);
+    });
+});
+
+describe('several controls that move at once', () => {
+    const commitLiveControl = vi.fn(
+        async (
+            _sourceId: string | null,
+            _intent: SemanticControlIntent,
+            _madeAt: number,
+            _liveAnchor?: LiveControlAnchor,
+        ) => {},
+    );
+    /** What Main makes of `playing` by the moves it was told of. */
+    const inMain = (playing: string) =>
+        commitLiveControl.mock.calls.reduce(
+            (text, [, intent, , liveAnchor]) =>
+                withControlPlaying(text, intent, { liveAnchor }) ?? text,
+            playing,
+        );
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        commitLiveControl.mockClear();
+        vi.stubGlobal('window', {
+            electronAPI: { synthesizer: { commitLiveControl } },
+        });
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    const eq = (gain: number) =>
+        `.eq({ sections: [{ type: 'bell', freq: 500, gain: ${gain} }] })`;
+    const chain = (...gains: number[]) =>
+        `a: $saw('c')${gains.map((gain) => eq(gain)).join('')}\n`;
+    const statements = (...gains: number[]) =>
+        gains.map((gain) => `$saw('c')${eq(gain)}\n`).join('');
+
+    /** Two performers who drag the gains of the EQs in the patch of `write`. */
+    function dragging(
+        write: (...gains: number[]) => string,
+        ...gains: number[]
+    ) {
+        const now = [...gains];
+        return (index: number, gain: number) => {
+            const source = write(...now);
+            let offset = -1;
+            for (let i = 0; i <= index; i++) {
+                offset = source.indexOf('eq(', offset + 1);
+            }
+            now[index] = gain;
+            syncCommittedControlIntent(
+                BUFFER,
+                {
+                    anchorOffset: offset,
+                    anchorRelPos: [index],
+                    bufferPath: BUFFER,
+                    kind: 'eq',
+                    ops: [
+                        {
+                            field: 'gain',
+                            index: 0,
+                            kind: 'set',
+                            value: { text: String(gain) },
+                        },
+                    ],
+                    target: { count: 1, list: null, listCount: 0 },
+                },
+                undefined,
+                { offset, source },
+            );
+        };
+    }
+
+    const STEPS: [index: number, gain: number][] = [
+        [0, 4],
+        [1, 5],
+        [0, 6],
+        [1, 6],
+        [0, 7],
+        [1, 9],
+        [0, 9],
+        [1, 8],
+    ];
+
+    it.each([
+        ['EQs of one sound', chain, [3, 3]],
+        ['EQs that become the same', chain, [4, 5]],
+        ['statements that are the same', statements, [3, 3]],
+    ] as const)('each have their own place: %s', (_, write, gains) => {
+        const playing = write(...gains);
+        play(playing);
+        const waiting = begin(playing);
+        commitLiveControl.mockClear();
+        const step = dragging(write, ...gains);
+        for (const [i, [index, gain]] of STEPS.entries()) {
+            step(index, gain);
+            vi.advanceTimersByTime(16);
+            // Something reads what plays halfway.
+            if (i === 4) {
+                expect(playingSource()).toBe(write(7, 6));
+            }
+        }
+        vi.runAllTimers();
+        expect(playingSource()).toBe(write(9, 8));
+        expect(inMain(playing)).toBe(write(9, 8));
+        recordSlotRun(waiting);
+        expect(playingSource()).toBe(write(9, 8));
+    });
+
+    it('keep their places as one holds still before the other', () => {
+        const playing = chain(3, 3);
+        play(playing);
+        const step = dragging(chain, 3, 3);
+        step(0, 4);
+        step(1, 5);
+        step(0, 4);
+        expect(playingSource()).toBe(chain(4, 5));
+        step(1, 4);
+        step(0, 6);
+        vi.advanceTimersByTime(60);
+        step(1, 7);
+        vi.runAllTimers();
+        expect(playingSource()).toBe(chain(6, 7));
+        expect(inMain(playing)).toBe(chain(6, 7));
+    });
+
+    it('read the patch only as each of them starts', () => {
+        play(chain(3, 3));
+        const step = dragging(chain, 3, 3);
+        step(0, 1);
+        step(1, 1);
+        step(0, 2);
+        vi.mocked(withControlPlaying).mockClear();
+        for (let gain = 3; gain < 50; gain++) {
+            step(gain % 2, gain);
+            vi.advanceTimersByTime(16);
+        }
+        expect(withControlPlaying).not.toHaveBeenCalled();
+        vi.runAllTimers();
+        expect(playingSource()).toBe(chain(48, 49));
     });
 });
 

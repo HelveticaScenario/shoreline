@@ -8,6 +8,8 @@ import {
     controlApplyEventToIntent,
     isLiveAppliedControlIntent,
     type LiveControlAnchor,
+    playingCallAt,
+    playingCallIndex,
     withControlPlaying,
 } from '../../shared/playingControls';
 import type {
@@ -18,6 +20,7 @@ import {
     callOf,
     type ControlMove,
     ControlMoves,
+    isInline,
     reshapesList,
 } from './controlMoves';
 import { CONTROL_SETTLE_MS } from './controlWrites';
@@ -230,10 +233,13 @@ function tell({ intent, liveAnchor, madeAt, style }: ControlMove): void {
         .catch(() => {});
 }
 
-/** Settles the move of control `key`. */
-function settle(key: string): void {
+/** Settles the move of control `key`, which `intent` edits. */
+function settle(key: string, intent: SemanticControlIntent): void {
     settling.delete(key);
     writeMoves();
+    if (isInline(intent)) {
+        places.delete(callOf(intent));
+    }
     const move = untold.take(key);
     if (move) {
         tell(move);
@@ -245,6 +251,7 @@ function settleMoves(): void {
     settling.forEach(clearTimeout);
     settling.clear();
     writeMoves();
+    places.clear();
     untold.takeAll().forEach(tell);
 }
 
@@ -259,36 +266,97 @@ const unplaced = new Map<
     { before: LiveControlAnchor; moved: string }
 >();
 
-/** Writes `move` in what plays, unless it leaves that as it is. */
+/**
+ * Which of the calls that play each EQ or keyframes call is, while several move
+ * at once; null for one with no sure place. Moving a control changes the code
+ * that tells its call from others, but neither their number nor their order.
+ */
+const places = new Map<string, number | null>();
+
+/**
+ * Finds the place of the call that `move` edits before its first step beside
+ * another call's: with every step until then written, what plays has the calls
+ * as the live buffer does.
+ */
+function findPlace({ intent, liveAnchor }: ControlMove): void {
+    if (!isInline(intent) || !liveAnchor) {
+        return;
+    }
+    const call = callOf(intent);
+    if (places.has(call) || !unwritten.hasOtherCall(call)) {
+        return;
+    }
+    const playing = playingSource();
+    places.set(
+        call,
+        playing === null
+            ? null
+            : playingCallIndex(playing, intent.kind, liveAnchor),
+    );
+}
+
+/** Writes `move` in what plays, where it has a sure place. */
 function writeMove(move: ControlMove): void {
-    const { intent, style } = move;
-    const isInline = intent.kind === 'eq' || intent.kind === 'keyframes';
-    const call = JSON.stringify(isInline ? callOf(intent) : intent.kind);
+    const { intent } = move;
+    if (!isInline(intent)) {
+        writeAt(move, move.liveAnchor);
+        return;
+    }
+    const call = callOf(intent);
+    if (untold.hasOtherCall(call)) {
+        // Whoever hears of the moves places each in what those before it left.
+        untold.takeAll().forEach(tell);
+    }
+    const place = places.get(call);
+    if (place != null) {
+        const { source } = currentState;
+        writeAt(move, playingCallAt(source ?? '', intent.kind, place));
+        return;
+    }
     const last = unplaced.get(call);
     const isAsLeft =
         last !== undefined &&
         (move.liveAnchor === undefined ||
             [last.before.source, last.moved].includes(move.liveAnchor.source));
     const liveAnchor = isAsLeft ? last.before : move.liveAnchor;
+    if (writeAt(move, liveAnchor)) {
+        unplaced.delete(call);
+        return;
+    }
+    const moved =
+        move.liveAnchor &&
+        withControlPlaying(move.liveAnchor.source, intent, {
+            liveAnchor: move.liveAnchor,
+            style: move.style,
+        });
+    if (moved && liveAnchor) {
+        unplaced.set(call, { before: liveAnchor, moved });
+    }
+}
+
+/**
+ * Writes `move`, of the call at `liveAnchor` if it is of one, in what plays.
+ * Returns whether that has a sure place for it. A run that is on its way can
+ * have another value where what plays has this one already, so it is told of
+ * that too.
+ */
+function writeAt(
+    move: ControlMove,
+    liveAnchor: LiveControlAnchor | undefined,
+): boolean {
+    const { intent, style } = move;
     const source = withControlPlaying(currentState.source ?? '', intent, {
         liveAnchor,
         style,
     });
     if (source === null) {
-        const moved =
-            move.liveAnchor &&
-            withControlPlaying(move.liveAnchor.source, intent, {
-                liveAnchor: move.liveAnchor,
-                style,
-            });
-        if (moved && liveAnchor) {
-            unplaced.set(call, { before: liveAnchor, moved });
-        }
-        return;
+        return false;
     }
-    unplaced.delete(call);
     untold.add({ ...move, liveAnchor });
-    currentState = { ...currentState, source };
+    if (source !== currentState.source) {
+        currentState = { ...currentState, source };
+    }
+    return true;
 }
 
 /** Writes in `source` the moves it lacks. */
@@ -328,18 +396,15 @@ export function syncCommittedControlIntent(
     ) {
         return;
     }
-    const key = unwritten.add({
-        intent,
-        liveAnchor,
-        madeAt: Date.now(),
-        style,
-    });
+    const move = { intent, liveAnchor, madeAt: Date.now(), style };
+    findPlace(move);
+    const key = unwritten.add(move);
     if (reshapesList(intent)) {
         settleMoves();
         return;
     }
     clearTimeout(settling.get(key));
-    settling.set(key, setTimeout(settle, CONTROL_SETTLE_MS, key));
+    settling.set(key, setTimeout(settle, CONTROL_SETTLE_MS, key, intent));
 }
 
 /**

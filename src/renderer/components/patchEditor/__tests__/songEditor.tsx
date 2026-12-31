@@ -95,6 +95,30 @@ export const moveSlider = (value: number) =>
         }),
     );
 
+/** Moves the Main fader, which writes its value in what plays. */
+export const moveMain = (value: number) =>
+    act(() =>
+        syncCommittedControlIntent(SONG, {
+            action: { type: 'gain', value },
+            bufferPath: SONG,
+            kind: 'mixer',
+            main: true,
+            trackKey: 'main',
+        }),
+    );
+
+/** Adds `line` at the end of `song`, as a control does that has no code yet. */
+export function addLine(
+    song: ReturnType<typeof layoutEditor>,
+    line: string,
+): void {
+    const end = song.text().length;
+    const gesture = new EditGesture(song.editor.getModel()!);
+    act(() =>
+        song.write(() => gesture.write({ end, start: end, text: `${line}\n` })),
+    );
+}
+
 /** Drags the number after `code` of `song` through `values`, a frame apart. */
 export function dragNumber(
     song: ReturnType<typeof layoutEditor>,

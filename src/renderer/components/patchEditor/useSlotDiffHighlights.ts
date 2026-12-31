@@ -220,6 +220,10 @@ export function useSlotDiffHighlights({
             editor.onDidChangeModelContent((event) => {
                 if (movesLines(event)) {
                     applyLive(true);
+                    if (isControlWriting()) {
+                        // What it wrote plays, but is told of only after this.
+                        scheduleLive();
+                    }
                 } else if (isControlWriting()) {
                     scheduleOnceStill();
                 } else {

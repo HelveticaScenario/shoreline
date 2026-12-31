@@ -25,11 +25,14 @@ function valueSetBy(op: SerializedEqOp | SerializedKeyframesOp): unknown {
     }
 }
 
-/** The EQ or keyframes call that `intent` edits. */
-export const callOf = (intent: InlineIntent): unknown => [
-    intent.kind,
-    intent.anchorRelPos ?? intent.anchorOffset,
-];
+export const isInline = (
+    intent: SemanticControlIntent,
+): intent is InlineIntent =>
+    intent.kind === 'eq' || intent.kind === 'keyframes';
+
+/** The EQ or keyframes call that `intent` edits, as a key. */
+export const callOf = (intent: InlineIntent): string =>
+    JSON.stringify([intent.kind, intent.anchorRelPos ?? intent.anchorOffset]);
 
 /**
  * Whether `intent` changes which sections, lanes or keyframes there are, so that
@@ -38,8 +41,7 @@ export const callOf = (intent: InlineIntent): unknown => [
 export function reshapesList(intent: SemanticControlIntent): boolean {
     return (
         (intent.kind === 'eq' && intent.laneOp !== undefined) ||
-        ((intent.kind === 'eq' || intent.kind === 'keyframes') &&
-            intent.ops.some((op) => valueSetBy(op) === null))
+        (isInline(intent) && intent.ops.some((op) => valueSetBy(op) === null))
     );
 }
 
@@ -135,6 +137,13 @@ export class ControlMoves {
                 : move,
         );
         return key;
+    }
+
+    /** Whether an EQ or keyframes call other than `call` has moved. */
+    hasOtherCall(call: string): boolean {
+        return [...this.moves.values()].some(
+            ({ intent }) => isInline(intent) && callOf(intent) !== call,
+        );
     }
 
     /** Takes the move of control `key`, if it has made one. */
