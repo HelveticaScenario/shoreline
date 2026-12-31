@@ -200,6 +200,10 @@ export function handleGuestHostMessage(
             ctx.bridge.onClockConfig(ctx.clockSync.toLocalConfig(ctx.clock));
             ctx.bridge.onPlaybackCommand(msg.command);
             break;
+        case 'clock':
+            ctx.clock = msg.clock;
+            ctx.bridge.onClockConfig(ctx.clockSync.toLocalConfig(ctx.clock));
+            break;
         case 'controlApply':
             {
                 const sanitized = sanitizeControlApplyEvent(msg.event);
@@ -285,6 +289,9 @@ export function handleGuestHostMessage(
         case 'assetSync':
             ctx.assetSync = msg.state;
             ctx.emitState();
+            break;
+        case 'notice':
+            ctx.bridge.onNotice?.(msg.notice);
             break;
         case 'hostLeaving':
             if (!ctx.disposed) {

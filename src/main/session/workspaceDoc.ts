@@ -46,6 +46,8 @@ interface TrackedDoc {
     doc: Y.Doc;
     text: Y.Text;
     savedContent: string | null;
+    /** Whether edits that reach it while its tab is closed are dropped. */
+    discarded: boolean;
 }
 
 /**
@@ -100,6 +102,31 @@ export class WorkspaceDocStore {
         }
     }
 
+    /**
+     * Puts a closing file's text back to what was last saved. Edits still on
+     * their way go too, until `keepEdits`.
+     */
+    discardEdits(filePath: string): void {
+        const entry = this.docs.get(filePath);
+        if (entry && entry.savedContent !== null) {
+            this.syncFromDisk(filePath, entry.savedContent);
+            entry.discarded = true;
+        }
+    }
+
+    /** Whether what a closed file holds beyond its saved text is to be dropped. */
+    isDiscarded(filePath: string): boolean {
+        return this.docs.get(filePath)?.discarded ?? false;
+    }
+
+    /** Keeps the edits a file has and gets, such as a control's that still plays. */
+    keepEdits(filePath: string): void {
+        const entry = this.docs.get(filePath);
+        if (entry) {
+            entry.discarded = false;
+        }
+    }
+
     /** Ensure a `Y.Doc` exists for `filePath`, optionally seeding initial LF-normalized text or an existing Yjs state update. */
     ensureDoc(
         filePath: string,
@@ -117,6 +144,7 @@ export class WorkspaceDocStore {
                 ? normalizeLf(initialContent)
                 : undefined;
         const entry: TrackedDoc = {
+            discarded: false,
             doc,
             id: randomUUID(),
             path: filePath,
@@ -326,14 +354,10 @@ export class WorkspaceDocStore {
     }
 
     /**
-     * Makes a file's content what was written to disk on the Host, as edits by
-     * `authorPeerId` to only what differs.
+     * Makes a file's content what its disk file holds, as edits by the Host to
+     * only what differs.
      */
-    syncFromDisk(
-        filePath: string,
-        diskContent: string,
-        authorPeerId: string,
-    ): void {
+    syncFromDisk(filePath: string, diskContent: string): void {
         const entry = this.docs.get(filePath);
         if (!entry) {
             return;
@@ -343,7 +367,7 @@ export class WorkspaceDocStore {
         this.applyHostAtomicEdits(
             filePath,
             diffEdits(entry.text.toJSON(), normalized).toReversed(),
-            authorPeerId,
+            this.callbacks.localPeerId?.(),
             'typing',
         );
     }

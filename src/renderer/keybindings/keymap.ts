@@ -184,9 +184,7 @@ function buildBindingMap(
                     handled = dispatchCommand(
                         candidate.command,
                         candidate.args,
-                        {
-                            requireEditorFocus: true,
-                        },
+                        { event, requireEditorFocus: true },
                     );
                 } catch (error) {
                     console.error(

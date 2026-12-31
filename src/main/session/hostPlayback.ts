@@ -29,6 +29,8 @@ import {
     withLayout,
     withPathDeleted,
     withPathRenamed,
+    withTempo,
+    withTempoUntilLanding,
 } from './standing';
 
 /** A run that waits for its bar, and what cancelling it goes back to. */
@@ -68,6 +70,7 @@ export class HostPlaybackController {
         private readonly broadcastPlayback: (
             command: SessionPlaybackCommand,
         ) => void,
+        private readonly broadcastClock: (clock: SessionClockState) => void,
     ) {}
 
     private get clock(): SessionClockState {
@@ -213,7 +216,37 @@ export class HostPlaybackController {
         this.change((each) =>
             withControlMoved(each, normalizedPath, intent, options),
         );
+        if (intent.kind === 'tempo') {
+            this.retime(normalizedPath, intent.value);
+        }
         return this.standing !== standing;
+    }
+
+    /** Plays `normalizedPath` on at `tempo` everywhere, from the same place in the bar. */
+    private retime(normalizedPath: string, tempo: number): void {
+        const now = Date.now();
+        const { clock } = this;
+        const waiting =
+            this.waiting && now < this.waiting.landsMs ? this.waiting : null;
+        const isReplaced =
+            waiting !== null &&
+            this.activeBufferPath !== normalizedPath &&
+            playingSourceIn(waiting.before, normalizedPath) !== null;
+        this.change((each) => withTempo(each, normalizedPath, tempo, now));
+        if (isReplaced) {
+            this.standing = withTempoUntilLanding(this.standing, tempo, now);
+        }
+        if (this.clock === clock) {
+            return;
+        }
+        if (this.waiting && now < this.waiting.landsMs) {
+            this.waiting = {
+                ...this.waiting,
+                landsMs: hostMsAtBar(this.clock, this.waiting.atBar),
+            };
+        }
+        this.bridge.onClockConfig(toLocalClockConfig(this.clock, 0));
+        this.broadcastClock({ ...this.clock });
     }
 
     /**
@@ -263,7 +296,7 @@ export class HostPlaybackController {
         trigger: QueuedTrigger,
         senderId: string,
     ): SessionPlaybackCommand {
-        const { bufferPath, source, transport } = run;
+        const { bufferPath, landingTransport: transport, source } = run;
         this.forgetRun(run);
         const now = Date.now();
         const settled = settleClockAtHostMs(this.clock, now);

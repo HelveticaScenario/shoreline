@@ -6,7 +6,7 @@ import {
 } from './yjsDocEntry';
 
 /** Runs `fn`, whose edits join the undo step of the gesture they continue, or start one. */
-function runInUndoStep(
+export function runInUndoStep(
     { lastEditKind, undoManager }: RendererDocEntry,
     isContinuation: boolean,
     fn: () => void,

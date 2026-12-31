@@ -2,7 +2,11 @@ import {
     type PlayingControlOptions,
     withControlPlaying,
 } from '../../shared/playingControls';
-import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import { computeSemanticControlCommit } from '../../shared/controlCommit';
+import type {
+    SemanticControlIntent,
+    TempoControl,
+} from '../../shared/sessionTypes';
 import type { PatchTransport } from './sessionTypesInternal';
 
 type Move = readonly [SemanticControlIntent, PlayingControlOptions];
@@ -14,6 +18,9 @@ const afterMove = (source: string, [intent, options]: Move): string =>
 export class ComingRun {
     /** What a patch that sets no tempo or time signature plays at. */
     transport: PatchTransport = { denominator: 4, numerator: 4, tempo: 120 };
+    /** The tempo it was last moved to, which `transport`, read from what it
+     *  plays at some point, can lack. */
+    private movedTempo: TempoControl | null = null;
     private code: string | null = null;
     /** The controls that moved since it was asked for. */
     private moves: readonly Move[] = [];
@@ -26,6 +33,16 @@ export class ComingRun {
             throw new Error('The run has nothing to play yet');
         }
         return this.code;
+    }
+
+    /** `transport`, at the tempo its control was last left at if its code still has that. */
+    get landingTransport(): PatchTransport {
+        const { movedTempo, source, transport } = this;
+        const isInCode =
+            movedTempo !== null &&
+            computeSemanticControlCommit(source, movedTempo).result.reason ===
+                'no-change';
+        return isInCode ? { ...transport, tempo: movedTempo.value } : transport;
     }
 
     /** Takes `source`, of the text as it was when the run was asked for, as what it plays. */
@@ -52,6 +69,10 @@ export class ComingRun {
     /** Writes a control that moved in what it plays. */
     move(...move: Move): void {
         this.moves = [...this.moves, move];
+        const [intent] = move;
+        if (intent.kind === 'tempo') {
+            this.movedTempo = intent;
+        }
         if (this.code !== null) {
             this.code = afterMove(this.code, move);
         }

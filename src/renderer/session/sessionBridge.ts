@@ -80,12 +80,34 @@ export function isInMultiplayerSession(): boolean {
     );
 }
 
+/** Settles once the session this window asked to host is up or has failed. */
+let hosting: Promise<void> | null = null;
+
+/** Holds new tabs, through `hostedSessionReady`, until `start` settles. */
+export async function whileHosting<T>(start: Promise<T>): Promise<T> {
+    const settled = start.then(
+        () => {},
+        () => {},
+    );
+    hosting = settled;
+    try {
+        return await start;
+    } finally {
+        if (hosting === settled) {
+            hosting = null;
+        }
+    }
+}
+
 /**
  * While this window's hosted session is being created, resolves once it is up
  * or has failed; otherwise null. The session shares the tabs that were open as
  * that began, and closes any other when it is up.
  */
 export function hostedSessionReady(): Promise<void> | null {
+    if (hosting) {
+        return hosting;
+    }
     const isCreating = () =>
         state.snapshot.role === 'host' &&
         state.snapshot.status === 'connecting';
@@ -100,6 +122,15 @@ export function hostedSessionReady(): Promise<void> | null {
             }
         });
     });
+}
+
+/**
+ * Names the session this window is in, or null outside one. Compare it across
+ * an await: in another session the same buffer id can name another buffer.
+ */
+export function currentSessionKey(): string | null {
+    const { roomCode, selfId } = state.snapshot;
+    return isInMultiplayerSession() ? `${roomCode}/${selfId}` : null;
 }
 
 export function isGuestSession(): boolean {
@@ -198,6 +229,21 @@ export function fromSessionBufferPath(relativePath: string): string | null {
     return fromSessionRelativePath(state.snapshot.workspaceRoot, relativePath);
 }
 
+/**
+ * Whether only the host can save, rename or delete this buffer or path: it is
+ * shared in a session this window has joined as a guest.
+ */
+export function isManagedByHost(
+    bufferIdOrPath: string | undefined,
+    snapshot: SessionSnapshot = state.snapshot,
+): boolean {
+    return (
+        snapshot.status === 'connected' &&
+        snapshot.role === 'guest' &&
+        toSessionRelativePath(snapshot.workspaceRoot, bufferIdOrPath) !== null
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Remote-apply guard & Yjs Undo/Redo hook (registered by useSessionEditorSync)
 // ---------------------------------------------------------------------------
@@ -244,7 +290,7 @@ export function commitSessionControl(
     }
     return api.session.commitControl(intent).catch(() => ({
         applied: false,
-        reason: 'missing' as const,
+        reason: 'unreachable' as const,
     }));
 }
 

@@ -54,8 +54,12 @@ const NOUNS = [
     'tide',
 ];
 
-/** Changes with the session protocol, so only peers that speak the same one meet. */
-const TOPIC_NAMESPACE = 'shoreline-session-v9:';
+/**
+ * Keeps releases whose session protocols differ from meeting. A protocol change
+ * raises the version only while it equals the latest full release's: dev and
+ * canary builds are assumed to be up to date.
+ */
+const TOPIC_NAMESPACE = 'shoreline-session-v2:';
 const GUEST_KEY_NAMESPACE = 'shoreline-guest-v1:';
 const HOST_SEED_NAMESPACE = 'shoreline-host-seed-v1:';
 

@@ -69,6 +69,11 @@ A slider or a mixer click needs no run. Main rebuilds just the modules it change
 the playing one and the waiting one. Each gets its own rebuilt module. A waiting
 patch from another buffer takes no moves. Only an update can connect a cable.
 
+**The tempo** is a parameter of the clock module, so its edit keeps the place in the
+bar. A `SetTempo` command follows the rebuilt clock, for what holds the tempo outside
+the patch: the meter, Link, and what a waiting patch gives them once it plays. In a
+session both leave the tempo to the session clock.
+
 **Mute and solo** work the same way. `src/mixer_gates.rs` decides from all the
 strips which are heard, and `src/mixer_mute_solo.rs` rebuilds the modules that
 hold their gates open or shut. It also answers for an update's mixer, edits

@@ -144,6 +144,16 @@ export type SessionPlaybackCommand =
           seq: number;
       };
 
+/** Something the host tells one peer, to show in passing. */
+export type SessionNotice = { kind: 'closeDeclined'; path: string };
+
+/** A tab with unsaved edits that guests asked the host to close. */
+export interface SessionCloseRequest {
+    path: string;
+    /** The names of the guests who asked. */
+    names: string[];
+}
+
 /**
  * What a run request settles to: the command every peer applies, or
  * `cancelled` when a newer run, a stop or a cancelled asset sync superseded
@@ -215,12 +225,25 @@ export type SerializedKeyframesOp =
           op: KeyframesSourceOp;
       };
 
+/** The tempos a session's clock runs at, in BPM. */
+export const MIN_TEMPO = 1;
+export const MAX_TEMPO = 999;
+
+/** The tempo of a buffer's patch, set in its `$setTempo(...)`. */
+export interface TempoControl {
+    kind: 'tempo';
+    bufferPath: string;
+    /** BPM, from `MIN_TEMPO` to `MAX_TEMPO`. */
+    value: number;
+}
+
 /**
  * Semantic control commit sent on mouse-up (or click for toggles).
  * Always serialized and resolved against the live AST on the Host so concurrent
  * control updates can never interleave into malformed code.
  */
 export type SemanticControlIntent =
+    | TempoControl
     | {
           kind: 'slider';
           bufferPath: string;
@@ -295,7 +318,9 @@ export interface ControlCommitResult {
         | 'syntax-guard'
         | 'no-change'
         | 'invalid'
-        | 'locked';
+        | 'locked'
+        /** The host did not answer. */
+        | 'unreachable';
 }
 
 /**
@@ -304,6 +329,7 @@ export interface ControlCommitResult {
  * reliable), or on press/release for momentary `$btn` gates.
  */
 export type SessionControlApplyEvent =
+    | TempoControl
     | {
           kind: 'slider';
           bufferPath: string;
@@ -389,6 +415,8 @@ export interface SessionSnapshot {
     peers: SessionPeer[];
     /** Guests currently waiting for the Host to let them into the session. */
     pendingJoinRequests?: PendingJoinRequest[];
+    /** On the Host, tabs with unsaved edits that guests asked it to close. */
+    closeRequests?: SessionCloseRequest[];
     /** True on a Guest while connected to the Host and waiting to be admitted. */
     awaitingApproval?: boolean;
     /** True on a Guest that lost the connection to the Host and is on its way back. */
@@ -427,6 +455,8 @@ export interface HostSessionOptions {
      * path and the stable buffer id its run was sent with.
      */
     initialPlaying?: { path: string; sourceId: string | null } | null;
+    /** The highest `untitled:<n>` number any of the host's buffers was opened under. */
+    lastUntitled?: number;
 }
 
 export interface JoinSessionOptions {

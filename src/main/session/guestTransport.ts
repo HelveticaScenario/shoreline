@@ -43,7 +43,7 @@ export class GuestTransport {
 
     /**
      * Asks something of the host. It refuses while the guest is on its way
-     * back, as an update or a save would leave out what was typed meanwhile.
+     * back, as an update would leave out what was typed meanwhile.
      */
     async sendRpc(
         method: string,

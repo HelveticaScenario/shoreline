@@ -102,7 +102,6 @@ import { PERFORMANCE_WINDOW_NAME } from '../shared/video/performanceWindowName';
 import { serializeForIPC } from './serializeForIPC';
 import { resolveWorkspacePath } from './workspacePaths';
 import { isIgnoredName, readWorkspaceTree } from './workspaceTree';
-import { confirmHostOverwrite } from './hostOverwriteConfirm';
 import { builtinAssetsDir } from './builtinAssetsDir';
 import {
     closeAllTraceSessions,
@@ -1058,6 +1057,11 @@ function sessionRelPath(filePath: string): string | null {
     }
 }
 
+/** Whether this app is a guest in a session, working in the host's folder. */
+function isGuest(): boolean {
+    return sessionManager.isConnected() && sessionManager.getRole() === 'guest';
+}
+
 function isAppManagedFile(filePath: string): boolean {
     return (
         path.isAbsolute(filePath) &&
@@ -1176,10 +1180,7 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
         const run = patchRuns.run(
             isQueued(trigger),
             async (signal) => {
-                if (
-                    sessionManager.isConnected() &&
-                    sessionManager.getRole() === 'guest'
-                ) {
+                if (isGuest()) {
                     await sessionManager.ensureAssetsForSource(source);
                     if (signal.aborted) {
                         throw new Error('Cancelled');
@@ -1521,9 +1522,18 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
         return;
     }
 
+    // Only the host saves, renames or deletes a session's files. A guest's own
+    // keybindings file stays theirs.
+    const canChangeFile =
+        !isGuest() ||
+        ('path' in options &&
+            options.path !== undefined &&
+            isAppManagedFile(options.path));
+
     if (options.type === 'untitled') {
         menu.append(
             new MenuItem({
+                enabled: canChangeFile,
                 click: () =>
                     webContents.send(IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND, {
                         command: 'save',
@@ -1539,6 +1549,7 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
             if (options.isOpenBuffer) {
                 menu.append(
                     new MenuItem({
+                        enabled: canChangeFile,
                         click: () =>
                             webContents.send(
                                 IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND,
@@ -1557,6 +1568,7 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
         ) {
             menu.append(
                 new MenuItem({
+                    enabled: canChangeFile,
                     click: () =>
                         webContents.send(IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND, {
                             command: 'trace',
@@ -1570,6 +1582,7 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
 
         menu.append(
             new MenuItem({
+                enabled: canChangeFile,
                 click: () =>
                     webContents.send(IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND, {
                         command: 'rename',
@@ -1583,6 +1596,7 @@ registerIPCHandler('SHOW_CONTEXT_MENU', (options: ContextMenuOptions) => {
 
         menu.append(
             new MenuItem({
+                enabled: canChangeFile,
                 click: () =>
                     webContents.send(IPC_CHANNELS.ON_CONTEXT_MENU_COMMAND, {
                         command: 'delete',
@@ -1721,7 +1735,7 @@ function pushWorkspaceAssets(entries: readonly FileTreeEntry[]) {
 }
 
 registerIPCHandler('FS_LIST_FILES', () => {
-    if (sessionManager.isConnected() && sessionManager.getRole() === 'guest') {
+    if (isGuest()) {
         const entries = sessionManager.getSnapshot().fileTree;
         pushWorkspaceAssets(entries);
         return entries;
@@ -1804,7 +1818,7 @@ const openFileWatcher = createOpenFileWatcher((absolutePath) => {
 
 registerIPCHandler('FS_WATCH_OPEN_FILES', (filePaths) => {
     watchedPathSpellings.clear();
-    if (sessionManager.isConnected() && sessionManager.getRole() === 'guest') {
+    if (isGuest()) {
         openFileWatcher.setFiles([]);
         return;
     }
@@ -2160,8 +2174,6 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
     // out-of-workspace choice re-prompts instead of returning a path that
     // would be mis-resolved.
     const saveRoot = activeWorkspaceRoot();
-    const isGuestSession =
-        sessionManager.isConnected() && sessionManager.getRole() === 'guest';
     if (!saveRoot) {
         await dialog.showMessageBox({
             message: 'Open a workspace folder before saving files.',
@@ -2191,20 +2203,10 @@ registerIPCHandler('FS_SHOW_SAVE_DIALOG', async (defaultPath?: string) => {
         const contained = resolveWorkspacePath(
             saveRoot,
             result.filePath,
-            isGuestSession ? undefined : workspaceLinkedFolders,
+            workspaceLinkedFolders,
         );
         if (contained) {
-            const rel = path.relative(saveRoot, contained);
-            if (
-                isGuestSession &&
-                !(await confirmHostOverwrite(
-                    sessionManager.getSnapshot().fileTree,
-                    rel,
-                ))
-            ) {
-                continue;
-            }
-            return rel;
+            return path.relative(saveRoot, contained).split(path.sep).join('/');
         }
 
         await dialog.showMessageBox({
@@ -2605,6 +2607,10 @@ const createWindow = (): void => {
 let menuAccelerators: Record<string, string> = {};
 let menuAcceleratorsReceived = false;
 
+const SAVE_MENU_ITEM_ID = 'save';
+/** Whether the window can save the buffer it shows, as it last reported. */
+let saveMenuItemEnabled = true;
+
 /**
  * Accelerator for a command. Until the renderer pushes the resolved keymap,
  * fall back to the built-in default so the menu isn't blank at startup.
@@ -2723,6 +2729,8 @@ const createMenu = (): void => {
                 { type: 'separator' },
                 {
                     ...menuShortcut('shoreline.save', 'CmdOrCtrl+S'),
+                    enabled: saveMenuItemEnabled,
+                    id: SAVE_MENU_ITEM_ID,
                     click: (_item, focusedWindow) => {
                         if (focusedWindow) {
                             BrowserWindow.fromId(
@@ -3016,6 +3024,12 @@ registerIPCHandler('MENU_SET_ACCELERATORS', (accelerators) => {
     createMenu();
 });
 
+registerIPCHandler('MENU_SET_SAVE_ENABLED', (enabled) => {
+    saveMenuItemEnabled = enabled;
+    const item = Menu.getApplicationMenu()?.getMenuItemById(SAVE_MENU_ITEM_ID);
+    if (item) item.enabled = enabled;
+});
+
 // This method will be called when Electron has finished
 // Initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
@@ -3065,6 +3079,9 @@ const sessionManager = new SessionManager({
             content,
             filePath,
         });
+    },
+    onNotice: (notice) => {
+        sendToMainWindow(IPC_CHANNELS.SESSION_ON_NOTICE, notice);
     },
     onPathDeleted: (event) => {
         sendToMainWindow(IPC_CHANNELS.SESSION_ON_PATH_DELETED, event);
@@ -3178,10 +3195,7 @@ app.on('ready', () => {
     handleMediaProtocol(
         () => activeWorkspaceRoot(),
         async (relativePath) => {
-            if (
-                sessionManager.isConnected() &&
-                sessionManager.getRole() === 'guest'
-            ) {
+            if (isGuest()) {
                 await sessionManager.ensureAssetPath(relativePath);
             }
         },

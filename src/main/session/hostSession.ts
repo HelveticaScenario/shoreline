@@ -11,6 +11,7 @@ import type {
     SessionAssetSyncState,
     SessionControlApplyEvent,
     SessionNeededEdit,
+    SessionNotice,
     SessionPlaybackCommand,
     SessionPlaybackRunResult,
     SessionSnapshot,
@@ -26,6 +27,7 @@ import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
 import { HeldGates } from './heldGates';
 import {
+    announceTempo,
     applyHostControlEvent,
     type HostControlDeps,
     moveControlsInRuns,
@@ -122,14 +124,24 @@ export class HostSession implements HostRpcTarget {
             localPeerId: () => this.peerRegistry.selfId,
             onTextMutated: (mutation) => {
                 if (!this.disposed) {
+                    if (mutation.kind === 'control') {
+                        this.docs.keepEdits(mutation.filePath);
+                    }
                     this.slotClaims.handleTextMutation(mutation);
                     moveControlsInRuns(this.playback, mutation);
                 }
             },
         });
-        this.playback = new HostPlaybackController(bridge, (command) => {
-            this.peerRegistry.broadcastControl({ command, type: 'playback' });
-        });
+        this.playback = new HostPlaybackController(
+            bridge,
+            (command) =>
+                this.peerRegistry.broadcastControl({
+                    command,
+                    type: 'playback',
+                }),
+            (clock) =>
+                this.peerRegistry.broadcastControl({ clock, type: 'clock' }),
+        );
         this.slotClaims = new HostSlotClaims({
             broadcastControl: (msg) => this.peerRegistry.broadcastControl(msg),
             docs: this.docs,
@@ -150,12 +162,9 @@ export class HostSession implements HostRpcTarget {
             bridge,
             docs: this.docs,
             isDisposed: () => this.disposed,
+            isListed: (path) => this.editors.isOpen(path),
             onFileSaved: (filePath, content) =>
-                this.peerRegistry.broadcastControl({
-                    content,
-                    filePath,
-                    type: 'fileSaved',
-                }),
+                this.tellSaved(filePath, content),
             onPathDeleted: (normalized) => {
                 const playing = this.playback.getActiveBufferPath();
                 const wasPlayingDeleted =
@@ -212,7 +221,12 @@ export class HostSession implements HostRpcTarget {
             getCodeStyle: () => this.bridge.getCodeStyle(),
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
-            playControl: (intent) => playControl(this.controlDeps, intent),
+            playControl: (intent, author) => {
+                playControl(this.controlDeps, intent);
+                if (intent.kind === 'tempo') {
+                    announceTempo(this.controlDeps, intent, author);
+                }
+            },
         });
         this.peerRegistry = new HostPeerRegistry(
             options.displayName,
@@ -274,6 +288,9 @@ export class HostSession implements HostRpcTarget {
             hostName: this.peerRegistry.selfName,
             ...this.editors.getState(),
             peers: this.peerRegistry.getPeersSnapshot(),
+            closeRequests: this.editors.getCloseRequests((peerId) =>
+                this.peerRegistry.nameOf(peerId),
+            ),
             pendingJoinRequests: this.peerRegistry.getPendingJoinRequests(),
             role: 'host',
             roomCode: this.roomCode,
@@ -422,7 +439,7 @@ export class HostSession implements HostRpcTarget {
     openFile(
         relativePath: string,
     ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
-        return this.files.loadFile(normalizeRelativePath(relativePath));
+        return this.files.openFile(normalizeRelativePath(relativePath));
     }
 
     closeFile(_relativePath: string): void {
@@ -447,14 +464,24 @@ export class HostSession implements HostRpcTarget {
     syncHostFileFromDisk(relativePath: string, diskContent: string): void {
         try {
             const normalized = normalizeRelativePath(relativePath);
-            this.docs.syncFromDisk(
-                normalized,
-                diskContent,
-                this.peerRegistry.selfId,
-            );
+            this.docs.syncFromDisk(normalized, diskContent);
+            const saved = this.docs.getSavedContent(normalized);
+            if (saved !== null) {
+                this.tellSaved(normalized, saved);
+            }
         } catch {
             // Ignore paths outside workspace or ignored names.
         }
+    }
+
+    /** Tells everyone what a file's disk holds, which its edits are unsaved against. */
+    private tellSaved(filePath: string, content: string): void {
+        this.bridge.onFileSaved(filePath, content);
+        this.peerRegistry.broadcastControl({
+            content,
+            filePath,
+            type: 'fileSaved',
+        });
     }
 
     updateDisplayName(rawName: string): void {
@@ -523,9 +550,8 @@ export class HostSession implements HostRpcTarget {
     writeFileContent(
         relativePath: string,
         rawContent: string,
-        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
-        return this.files.writeFileContent(relativePath, rawContent, senderId);
+        return this.files.writeFileContent(relativePath, rawContent);
     }
 
     /** Tells every guest the history of the file at `relativePath` gained records. */
@@ -542,7 +568,7 @@ export class HostSession implements HostRpcTarget {
 
     async openSharedEditor(relativePath: string): Promise<void> {
         const normalized = normalizeRelativePath(relativePath);
-        await this.files.loadFile(normalized);
+        await this.files.openFile(normalized);
         this.editors.open(normalized);
     }
 
@@ -550,16 +576,73 @@ export class HostSession implements HostRpcTarget {
         return { path: this.editors.createUntitled(this.docs, content) };
     }
 
-    closeSharedEditor(relativePath: string): void {
+    /**
+     * Closes a tab for everyone, and returns whether it did: one with unsaved
+     * edits closes only with `discard`, which drops them.
+     */
+    closeSharedEditor(relativePath: string, discard = false): boolean {
         const normalized = normalizeRelativePath(relativePath);
+        if (
+            !discard &&
+            this.editors.isOpen(normalized) &&
+            this.hasUnsavedEdits(normalized)
+        ) {
+            return false;
+        }
         this.editors.close(normalized, () => {
             if (!isSessionUntitledPath(normalized)) {
+                if (discard) {
+                    this.docs.discardEdits(normalized);
+                }
                 return;
             }
             const wasPlaying = this.playback.isPlayingBuffer(normalized);
             this.docs.delete(normalized);
             this.forgetPath(normalized, wasPlaying);
         });
+        return true;
+    }
+
+    /**
+     * Closes a tab for a guest, or asks the host first when that gives up
+     * unsaved edits. Returns whether the host was asked.
+     */
+    requestEditorClose(relativePath: string, peerId: string): boolean {
+        const normalized = normalizeRelativePath(relativePath);
+        if (this.closeSharedEditor(normalized)) {
+            return false;
+        }
+        this.editors.requestClose(normalized, peerId);
+        this.emitState();
+        return true;
+    }
+
+    private hasUnsavedEdits(normalized: string): boolean {
+        const content = this.docs.getContent(normalized);
+        return (
+            content !== null &&
+            content !== this.docs.getSavedContent(normalized) &&
+            !(isSessionUntitledPath(normalized) && content.trim() === '')
+        );
+    }
+
+    /** Keeps a tab guests asked to close, and tells them. */
+    declineClose(relativePath: string): void {
+        const path = normalizeRelativePath(relativePath);
+        for (const peerId of this.editors.takeCloseRequest(path)) {
+            this.notify(peerId, { kind: 'closeDeclined', path });
+        }
+        this.emitState();
+    }
+
+    private notify(peerId: string, notice: SessionNotice): void {
+        if (peerId === this.peerRegistry.selfId) {
+            this.bridge.onNotice?.(notice);
+        } else {
+            this.peerRegistry.guests
+                .get(peerId)
+                ?.channels.sendControl({ notice, type: 'notice' });
+        }
     }
 
     /**
@@ -583,13 +666,12 @@ export class HostSession implements HostRpcTarget {
         untitledPath: string,
         filePath: string,
         rawContent: string,
-        senderId = this.peerRegistry.selfId,
     ): Promise<{ path: string; savedContent: string }> {
         return this.files.promoteUntitledToFile(
             untitledPath,
             filePath,
             rawContent,
-            senderId,
+            this.peerRegistry.selfId,
         );
     }
 
@@ -649,9 +731,7 @@ export class HostSession implements HostRpcTarget {
         this.assetFetches.handlePeerProgress(peerId, update);
     }
 
-    loadFile(
-        normalizedPath: string,
-    ): Promise<{ content: string; savedContent: string; state: Uint8Array }> {
+    loadFile(normalizedPath: string): Promise<{ savedContent: string }> {
         return this.files.loadFile(normalizedPath);
     }
 

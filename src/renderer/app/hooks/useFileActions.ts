@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from 'react';
 import electronAPI from '../../electronAPI';
+import { isManagedByHost } from '../../session/sessionBridge';
 import type { FileBuffer } from '../../types/editor';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { getBufferId } from '../buffers';
@@ -17,15 +18,19 @@ export function useFileActions({
     ensureKeybindingsFile,
     onPathRenamed,
     showError,
+    showNotice,
 }: {
     files: Buffers;
-    chooseWorkspace: () => Promise<void>;
+    /** Asks for a folder and opens it; returns whether one was chosen. */
+    chooseWorkspace: () => Promise<boolean>;
     /** Resolves to the keybindings file's path, creating the file if needed. */
     ensureKeybindingsFile: () => Promise<string>;
     /** Called as the buffers of a renamed or moved entry follow it, with its
      *  absolute paths. */
     onPathRenamed: (oldPath: string, newPath: string) => void;
     showError: (message: string) => void;
+    /** Tells the user something that is not an error, for a moment. */
+    showNotice: (message: string) => void;
 }) {
     /** Run `action`, reporting a failure as `fallback` when the error has
      *  no message of its own. */
@@ -40,8 +45,13 @@ export function useFileActions({
         }
     };
 
-    const save = (id?: string) =>
-        guarded(() => files.saveFile(id), 'Failed to save file');
+    const save = async (id?: string) => {
+        if (isManagedByHost(id || files.activeBufferId)) {
+            showNotice('Only the host can save files in this session');
+            return;
+        }
+        await guarded(() => files.saveFile(id), 'Failed to save file');
+    };
     const rename = (target?: string, inTree?: boolean) =>
         guarded(
             () => files.renameFile(target, inTree),
@@ -79,21 +89,24 @@ export function useFileActions({
 
     /**
      * Prompt to save or discard dirty file buffers before replacing the
-     * workspace. Returns false if the user cancelled or a save failed.
+     * workspace. A guest is not asked about the host's files, whose edits stay
+     * with the host. Returns the files to discard, or null if the user
+     * cancelled or a save failed.
      */
-    const settleDirtyFiles = async (): Promise<boolean> => {
+    const askAboutDirtyFiles = async (): Promise<string[] | null> => {
         const dirty = files.buffers.filter(
-            (b): b is FileBuffer => b.kind === 'file' && b.dirty,
+            (b): b is FileBuffer =>
+                b.kind === 'file' && b.dirty && !isManagedByHost(b.filePath),
         );
         if (dirty.length === 0) {
-            return true;
+            return [];
         }
         const response = await electronAPI.showUnsavedChangesDialog(
             dirty.map((b) => b.filePath).join(', '),
         );
         if (response === 2) {
             // Cancel
-            return false;
+            return null;
         }
         if (response === 0) {
             // Save
@@ -101,16 +114,26 @@ export function useFileActions({
                 try {
                     const saved = await files.saveFile(getBufferId(buffer));
                     if (saved === undefined) {
-                        return false;
+                        return null;
                     }
                 } catch (err) {
                     showError(getErrorMessage(err, 'Failed to save file'));
-                    return false;
+                    return null;
                 }
             }
-        } else {
-            // Don't Save
-            files.discardUnsavedFiles();
+            return [];
+        }
+        return dirty.map((b) => b.filePath);
+    };
+
+    /** Settles the dirty files, and returns whether the workspace may go. */
+    const settleDirtyFiles = async (): Promise<boolean> => {
+        const discarded = await askAboutDirtyFiles();
+        if (discarded === null) {
+            return false;
+        }
+        if (discarded.length > 0) {
+            files.discardUnsavedFiles(discarded);
         }
         return true;
     };
@@ -118,13 +141,14 @@ export function useFileActions({
     /**
      * Switch workspace folder, first settling the open files' unsaved
      * changes with the user. A file that fails to save or hits a save
-     * conflict keeps the current workspace open.
+     * conflict keeps the current workspace open, and files whose changes are
+     * to go keep them until a folder is chosen.
      */
     const settleAndSwitchWorkspace = async () => {
-        if (!(await settleDirtyFiles())) {
-            return;
+        const discarded = await askAboutDirtyFiles();
+        if (discarded !== null && (await chooseWorkspace())) {
+            files.discardUnsavedFiles(discarded);
         }
-        await chooseWorkspace();
     };
     const switchWorkspace = () =>
         guarded(settleAndSwitchWorkspace, 'Failed to switch workspace');

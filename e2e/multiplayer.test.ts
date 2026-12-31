@@ -1004,25 +1004,79 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     )
                     .toContain('// shared-untitled');
 
-                // Guest closes `Untitled-1` (dismiss unsaved dialog with "Don't Save") -> closes on Host too!
-                await guest.app.evaluate(({ dialog }) => {
-                    dialog.showMessageBox = async () => ({
-                        checkboxChecked: false,
-                        response: 1,
-                    });
-                });
+                // Only the Host saves: the Guest's shortcut says so, and its Save menu item is off.
+                await guest.window.keyboard.press(`${mod}+s`);
+                await expect(
+                    guest.window.getByText('Only the host can save files'),
+                ).toBeVisible();
+                const saveEnabled = ({ app }: Instance) =>
+                    app.evaluate(
+                        ({ Menu }) =>
+                            Menu.getApplicationMenu()?.getMenuItemById('save')
+                                ?.enabled,
+                    );
+                expect(await saveEnabled(guest)).toBe(false);
+                expect(await saveEnabled(host)).toBe(true);
+                expect(fs.readdirSync(hostWs).sort()).toEqual([
+                    '.shoreline',
+                    'song.sl',
+                    'wavs',
+                ]);
+
+                // Guest asks to close the edited `untitled-1` -> it stays open until the Host answers.
                 await host.window
                     .getByRole('button', { name: 'Explorer' })
                     .click();
+                const hostUntitledItem = host.window.locator('.buffer-item', {
+                    hasText: /untitled-1/i,
+                });
+                const closePrompt = host.window.getByRole('alert', {
+                    name: 'Close untitled-1?',
+                });
                 await guestUntitledItem.locator('.close-button').click();
+                await expect(closePrompt).toContainText(
+                    'asked to close untitled-1. Save changes?',
+                );
+                await expect(guestUntitledItem).toBeVisible();
+                await closePrompt
+                    .getByRole('button', { name: 'Cancel' })
+                    .click();
+                await expect(
+                    guest.window.getByText('The host kept untitled-1 open'),
+                ).toBeVisible();
+                await expect(closePrompt).toHaveCount(0);
+                await expect(guestUntitledItem).toBeVisible();
+
+                await guestUntitledItem.locator('.close-button').click();
+                await closePrompt
+                    .getByRole('button', { name: "Don't Save" })
+                    .click();
                 await expect(guestUntitledItem).toHaveCount(0, {
                     timeout: 10_000,
                 });
-                await expect(
-                    host.window.locator('.buffer-item', {
-                        hasText: /untitled-1/i,
-                    }),
-                ).toHaveCount(0, { timeout: 10_000 });
+                await expect(hostUntitledItem).toHaveCount(0);
+                await expect(closePrompt).toHaveCount(0);
+
+                // The Host saves on the Guest's request: the edits reach the disk and the tab closes for both.
+                const songItem = ({ window }: Instance) =>
+                    window.locator('.buffer-item', { hasText: 'song.sl' });
+                await songItem(guest).click();
+                await guest.window.locator('.view-line').first().click();
+                await guest.window.keyboard.press('Home');
+                await guest.window.keyboard.insertText('// from the guest ');
+                const songPath = path.join(hostWs, 'song.sl');
+                await songItem(guest).hover();
+                await songItem(guest).locator('.close-button').click();
+                await host.window
+                    .getByRole('alert', { name: 'Close song.sl?' })
+                    .getByRole('button', { exact: true, name: 'Save' })
+                    .click();
+                for (const peer of [host, guest]) {
+                    await expect(songItem(peer)).toHaveCount(0);
+                }
+                expect(fs.readFileSync(songPath, 'utf8')).toContain(
+                    '// from the guest ',
+                );
             } catch (err) {
                 if (host.logs.length > 0) {
                     console.log('--- HOST LOGS ---\n' + host.logs.join('\n'));
@@ -1111,9 +1165,9 @@ base.describe('Multiplayer 2-instance E2E', () => {
                     expect(names[1]).toBe(names[2]);
                 }
 
-                // The guest saves, which stars what plays for everyone.
-                await guest.window.locator('.monaco-editor').first().click();
-                await guest.window.keyboard.press('ControlOrMeta+s');
+                // The host saves, which stars what plays for everyone.
+                await host.window.locator('.monaco-editor').first().click();
+                await host.window.keyboard.press('ControlOrMeta+s');
                 for (const { window } of [host, guest]) {
                     await expect(
                         window.locator('.history-row').first(),

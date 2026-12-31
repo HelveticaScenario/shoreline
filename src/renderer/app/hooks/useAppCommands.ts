@@ -2,11 +2,13 @@ import { useEffect, useEffectEvent } from 'react';
 import type { QueuedTrigger } from '@modular/core';
 import electronAPI from '../../electronAPI';
 import {
+    type CommandHandler,
     type CommandMetadata,
     executeCommand,
     registerCommand,
     unregisterCommand,
 } from '../../keybindings/commands';
+import { contextKeys } from '../../keybindings/contextKey';
 import { queryClient } from '../../queries/client';
 import { changeConfig, configQuery } from '../../queries/config';
 import { performanceOutput } from '../../video/PerformanceOutput';
@@ -14,6 +16,8 @@ import { performanceOutput } from '../../video/PerformanceOutput';
 export interface AppCommandHandlers {
     submit: (trigger: QueuedTrigger) => void;
     stop: () => void;
+    /** A tap on the beat at `atMs`, in the time of `performance.now()`. */
+    tapTempo: (atMs: number) => void;
     cancelQueuedUpdate: () => void;
     newFile: () => void;
     closeActiveBuffer: () => void;
@@ -63,8 +67,14 @@ const MENU_COMMANDS = [
  * routes the Electron menu to them. The menu, the command palette, the
  * editor context menu and the keymap all dispatch through `executeCommand`,
  * so each command's behaviour lives in one place.
+ *
+ * While `canSave` is false, Save leaves the palette and is greyed out in the
+ * menu; its shortcut still runs, so the handler can say why nothing is saved.
  */
-export function useAppCommands(handlers: AppCommandHandlers): void {
+export function useAppCommands(
+    canSave: boolean,
+    handlers: AppCommandHandlers,
+): void {
     // Commands register once and always run the latest handlers.
     const run = useEffectEvent(
         <K extends keyof AppCommandHandlers>(
@@ -74,7 +84,7 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
     );
 
     useEffect(() => {
-        const commands: [string, () => void, CommandMetadata][] = [
+        const commands: [string, CommandHandler, CommandMetadata][] = [
             [
                 'shoreline.updatePatch',
                 () => run('submit', 'NextBar'),
@@ -104,6 +114,21 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
                 },
             ],
             [
+                'shoreline.tapTempo',
+                (_args, event) => {
+                    // A key held down is one tap.
+                    if (!(event instanceof KeyboardEvent && event.repeat)) {
+                        run(
+                            'tapTempo',
+                            event instanceof Event
+                                ? event.timeStamp
+                                : performance.now(),
+                        );
+                    }
+                },
+                { category: 'Patch', label: 'Tap Tempo' },
+            ],
+            [
                 'shoreline.newFile',
                 () => run('newFile'),
                 { category: 'File', label: 'New File' },
@@ -116,7 +141,11 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
             [
                 'shoreline.save',
                 () => run('save'),
-                { category: 'File', label: 'Save' },
+                {
+                    category: 'File',
+                    label: 'Save',
+                    when: '!savedByHost',
+                },
             ],
             [
                 'shoreline.star',
@@ -165,6 +194,11 @@ export function useAppCommands(handlers: AppCommandHandlers): void {
             }
         };
     }, []);
+
+    useEffect(() => {
+        contextKeys.set('savedByHost', !canSave);
+        electronAPI.menu.setSaveEnabled(canSave);
+    }, [canSave]);
 
     // The Syphon output exists on macOS only; elsewhere its command stays
     // out of the palette, as its menu item does. The action lives in the

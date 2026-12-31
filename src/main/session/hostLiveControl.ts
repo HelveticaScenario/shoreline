@@ -9,6 +9,7 @@ import {
 import type {
     SemanticControlIntent,
     SessionControlApplyEvent,
+    TempoControl,
 } from '../../shared/sessionTypes';
 import type { DocTextMutation } from './docTextMutation';
 import type { HeldGates } from './heldGates';
@@ -130,16 +131,33 @@ function movableIn(source: string, bufferPath: string) {
 }
 
 /**
+ * Tells every peer, whoever set it included, the tempo now written in the text.
+ * The host sends them in the order it wrote them, so all end at the same one.
+ */
+export function announceTempo(
+    { bridge, peerRegistry }: Pick<HostControlDeps, 'bridge' | 'peerRegistry'>,
+    event: TempoControl,
+    authorPeerId?: string,
+): void {
+    bridge.onControlApply?.(event, authorPeerId);
+    peerRegistry.broadcastControl({ event, type: 'controlApply' });
+}
+
+/**
  * Applies a control event from `senderId` on the host: drops it when another
  * peer's lock blocks it, writes a settled one in what plays, and relays it to
  * the renderer and the other peers. Live (in-gesture) events go best-effort.
  * Momentary buttons held down are noted, so a peer that leaves lets go of them.
+ * Only the host's own commits set the tempo.
  */
 export function applyHostControlEvent(
     deps: HostControlDeps,
     event: SessionControlApplyEvent,
     senderId: string,
 ): void {
+    if (event.kind === 'tempo') {
+        return;
+    }
     const isLive = isLiveControlApplyEvent(event);
     const lockId = controlLockIdForApplyEvent(event);
     if (lockId) {

@@ -57,10 +57,10 @@ export function registerBufferHooks(
                 fn();
             }
         },
-        land: (uri) => {
+        land: (uri, joinsLast) => {
             const bufferId = uriToBufferId(uri, idByUri());
             if (bufferId) {
-                binding.syncLocalPreviewToYjs(bufferId);
+                binding.syncLocalPreviewToYjs(bufferId, joinsLast);
             }
         },
         preview: (uri, isContinuation, edits, write) => {

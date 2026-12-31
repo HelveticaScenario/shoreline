@@ -52,6 +52,8 @@ export function controlIdentity(intent: SemanticControlIntent): unknown {
         case 'button':
         case 'groupCollapse':
             return [intent.kind, intent.group, intent.label];
+        case 'tempo':
+            return [intent.kind];
         case 'mixer': {
             const { action } = intent;
             return [

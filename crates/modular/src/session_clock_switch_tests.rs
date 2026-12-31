@@ -123,3 +123,46 @@ fn queued_update_after_reset_switch_lands_on_its_reset_relative_bar() {
     assert!((landing.bpm - 90.0).abs() < 1e-9);
     assert_eq!(landing.time_signature, Some((3, 4)));
 }
+
+#[test]
+fn a_tempo_change_after_the_switch_keeps_the_transport_continuous() {
+    let mut clock = SessionClockState::new();
+    clock.install(Some(switching_config()));
+    let mut now_ms = SWITCH_MS - 500.0;
+    while now_ms < SWITCH_MS + 0.5 * B_BAR_MS {
+        clock.capture_buffer_state_at(now_ms, SAMPLE_RATE, FRAMES, true);
+        now_ms += CALLBACK_MS;
+    }
+    let end = transport_bar(&clock, FRAMES);
+
+    // The host moved the tempo 50 ms before this engine hears of it.
+    let moved_ms = now_ms - 50.0;
+    clock.install(Some(SessionClockConfig {
+        origin_ms: moved_ms,
+        origin_bar: (moved_ms - SWITCH_MS) / B_BAR_MS,
+        ..rate(60.0, 3, 4)
+    }));
+    clock.capture_buffer_state_at(now_ms, SAMPLE_RATE, FRAMES, true);
+    let start = transport_bar(&clock, 0);
+    assert!(
+        (start - end).abs() < 1e-9,
+        "transport jumped from {end} to {start}"
+    );
+}
+
+#[test]
+fn a_cancelled_switch_after_a_tempo_change_keeps_the_transport_continuous() {
+    let mut clock = SessionClockState::new();
+    clock.install(Some(switching_config()));
+    let now_ms = SWITCH_MS - 500.0;
+    clock.capture_buffer_state_at(now_ms, SAMPLE_RATE, FRAMES, true);
+    let end = transport_bar(&clock, FRAMES);
+    clock.install(Some(SessionClockConfig {
+        origin_ms: A_ORIGIN_MS + 2_000.0,
+        origin_bar: 1.0,
+        ..rate(120.0, 4, 4)
+    }));
+    clock.capture_buffer_state_at(now_ms + CALLBACK_MS + 3.0, SAMPLE_RATE, FRAMES, true);
+    let start = transport_bar(&clock, 0);
+    assert!((start - end).abs() < 1e-9, "jumped from {end} to {start}");
+}

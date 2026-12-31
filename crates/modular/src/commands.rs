@@ -173,6 +173,15 @@ pub(crate) enum GraphCommand {
         update_id: u64,
     },
 
+    /// The tempo a rebuilt ROOT_CLOCK plays at, sent after the module. For the
+    /// playing patch, the meter shows it and Link takes it; for a queued one,
+    /// it lands with the update. A session clock keeps its own tempo.
+    SetTempo {
+        tempo: f64,
+        /// The patch update the clock was settled for.
+        update_id: u64,
+    },
+
     /// Transport control: start playback. When `at_bar` is `Some(bar)` and the
     /// multiplayer session clock is active, arms playback to release at `bar`.
     Start { at_bar: Option<f64> },

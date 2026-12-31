@@ -1058,8 +1058,7 @@ impl Synthesizer {
                 .refresh_single_module_state(landed.id.clone(), builder(&landed.params));
         }
         for edited in rebuilt {
-            self.state
-                .send_module_update(edited.id, edited.module, edited.update_id);
+            self.state.send_edited(edited);
         }
     }
 

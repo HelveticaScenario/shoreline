@@ -155,10 +155,10 @@ describe('host history over a session', () => {
         ]);
     });
 
-    it('follows a guest’s rename', async () => {
-        const { local, play, recorder, sendRpc } = setup();
+    it('follows a rename in the session', async () => {
+        const { host, local, play, recorder } = setup();
         await play('song.sl', SOURCE);
-        await sendRpc('renamePath', { newPath: 'pads.sl', oldPath: 'song.sl' });
+        await host.renamePath('song.sl', 'pads.sl');
         await recorder.flush();
         const view = await local.view(path.join(root, 'pads.sl'));
         expect(view!.rows).toHaveLength(1);

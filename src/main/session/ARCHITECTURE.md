@@ -49,8 +49,9 @@ connection proves it holds (`peerKey.ts`):
   `roomCode.ts`), so it can tell a guest that the session it was in has ended.
 
 Back in, the guest plays what the host plays, a stop included, and opens each file
-again to send what was typed meanwhile (`guestSession.ts`). It can ask for updates
-and saves once that is done, as before then they would leave that out. The host
+again to send what was typed meanwhile (`guestSession.ts`). It can ask for updates,
+new tabs and closes once that is done, as before then they would leave that out. The
+host
 finds each file by its document's ID (`workspaceDoc.ts`), so one that was renamed
 is renamed here too. One that was deleted closes, with what was typed in it, and
 so does one made anew at the same path, whose text would otherwise be there twice.
@@ -61,12 +62,12 @@ heard, for a second at most (`closeOnceHeard` in `hostJoinGate.ts`).
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                                                    |
-| --------- | ---------------------------------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                  |
-| `yjs`     | Edits to the shared text                                                                                   |
-| `assets`  | Samples, images and video, in pieces                                                                       |
-| `rpc`     | A guest's requests to the host: open, save, rename, write a control change, update, read or star a history |
+| Channel   | Carries                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                   |
+| `yjs`     | Edits to the shared text                                                                                    |
+| `assets`  | Samples, images and video, in pieces                                                                        |
+| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update, read or star a history |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).
@@ -93,6 +94,21 @@ What you type before a file's shared text has arrived is carried over to it
 The host tells everyone of a rename before it sends the new tab list, so each
 guest moves the open tab along rather than closing it and opening another. A save
 that arrives while the host renames its file waits, and is written at the new path.
+
+A guest edits, and leaves the files to the host: it cannot save, create, rename,
+move or delete one. The host answers no request that would
+(`hostRpc.ts`), and the guest's own `sessionManager.ts` and interface refuse
+first.
+
+The host also owns the list of open tabs (`hostOpenEditors.ts`). A guest asks for
+a new untitled buffer or a close, and its own tabs change when the host's list
+does. A tab without unsaved edits closes at once. Otherwise the host's user is
+asked to save, drop or keep the edits
+(`src/renderer/components/SessionCloseRequests.tsx`), and a guest hears if the
+tab is kept. A tab someone has typed in since the host's user chose to save stays
+open. A closed file is read from disk again when it is next opened, as another
+program may have changed it. The host never gives an untitled number out twice in
+a session, as a guest may still hold the text of a closed one.
 
 The editor uses a Yjs document outside a session too, so undo works the same
 alone and together: it takes back only your own edits. Where someone else has
@@ -201,6 +217,13 @@ before it plays, and sets the clock to the values that run gives, so they can
 come from a variable or a calculation. A patch that sets neither plays at 120 BPM
 in 4/4.
 
+Tapping the tempo changes it without an update. The host moves its clock from the
+same place in the bar, a change that waits for its bar included, and sends it to
+every guest as a `clock` message. What a cancel would go back to takes the tempo too.
+A patch that waits to replace another takes it when it lands.
+The host also tells everyone, whoever tapped included, the tempo it wrote in the
+code, so when several tap at once all end at the one in the text.
+
 Guests measure how far their computer's time is from the host's by exchanging
 pings, trusting the quickest replies most (`guestClockSync.ts`, `clockSync.ts`).
 The engine turns that into a position in the bar
@@ -255,14 +278,20 @@ them in a folder laid out like the host's, so patches need no changes.
 ## Rules
 
 - **The host decides.** A guest asks and shows the answer; it never changes
-  shared state on its own, apart from typing.
+  shared state on its own, apart from typing and the sound of a control or MIDI
+  note it plays.
 - **Nothing from the network is trusted.** Every message is size-limited and
   checked against a schema (`protocolSchemas.ts`, `protocolControlSchemas.ts`),
   and every path must stay inside the workspace (`hostWorkspaceFs.ts`).
+- **Only the host changes files.** Give a guest no request that writes, creates,
+  renames or deletes anything in the workspace folder.
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
   place in a preparing update all end when it leaves. One that goes silent without
   leaving is not waited for again until it is heard from.
-- **All peers run the same version.** A change to the messages changes the topic
-  in `roomCode.ts`, so different versions never meet.
+- **All peers speak the same protocol.** The topic in `roomCode.ts` holds its version,
+  so releases that differ never meet. A change to the messages raises that version
+  only while it equals the one in the latest full release, so at most once per
+  release. Dev and canary builds don't count: whoever runs one is expected to be on
+  the latest.
 - **Slow work stays off the main thread**, since a stalled one drops
   connections.

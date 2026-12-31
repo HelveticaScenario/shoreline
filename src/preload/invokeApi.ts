@@ -183,7 +183,11 @@ const INVOKE_METHODS = {
         cancelQueuedUpdate: 'SESSION_CANCEL_QUEUED_UPDATE',
         openSharedEditor: 'SESSION_OPEN_SHARED_EDITOR',
         createUntitled: 'SESSION_CREATE_UNTITLED',
+        /** On the host: closes a tab for everyone. Resolves to whether it did, which it does not with unsaved edits unless told to discard them. */
         closeSharedEditor: 'SESSION_CLOSE_SHARED_EDITOR',
+        /** On a guest: resolves to whether the host's user has to decide. */
+        requestEditorClose: 'SESSION_REQUEST_EDITOR_CLOSE',
+        declineClose: 'SESSION_DECLINE_CLOSE',
         promoteUntitled: 'SESSION_PROMOTE_UNTITLED',
         setControlLock: 'SESSION_SET_CONTROL_LOCK',
         cancelAssetSync: 'SESSION_CANCEL_ASSET_SYNC',

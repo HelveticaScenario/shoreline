@@ -26,10 +26,7 @@ import {
     RpcHistoryTagParamSchema,
     RpcPathParamSchema,
     RpcPlaybackRunParamSchema,
-    RpcPromoteUntitledParamSchema,
-    RpcRenamePathParamSchema,
     RpcReopenFileParamSchema,
-    RpcWriteFileParamSchema,
     type ControlMessage,
 } from './protocolSchemas';
 import type { WorkspaceDocStore } from './workspaceDoc';
@@ -60,36 +57,20 @@ export function handleGuestYjsSync(
 export interface HostRpcTarget {
     readonly peerRegistry: HostPeerRegistry;
     readonly docs: WorkspaceDocStore;
-    loadFile: (
-        normalizedPath: string,
-    ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
-    saveFile: (relativePath: string) => Promise<{ savedContent: string }>;
-    writeFileContent: (
+    openFile: (
         relativePath: string,
-        content: string,
-        senderId: string,
-    ) => Promise<{ path: string; savedContent: string }>;
+    ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
+    /** Loads a file whose shared document a guest already has. */
+    loadFile: (normalizedPath: string) => Promise<{ savedContent: string }>;
     openSharedEditor: (relativePath: string) => Promise<void>;
     createUntitledBuffer: (content: string) => { path: string };
-    closeSharedEditor: (relativePath: string) => void;
+    requestEditorClose: (relativePath: string, peerId: string) => boolean;
     getOpenEditorsState: () => {
         openEditors: string[];
         openEditorsRev: number;
     };
-    promoteUntitled: (
-        untitledPath: string,
-        filePath: string,
-        content: string,
-        senderId: string,
-    ) => Promise<{ path: string; savedContent: string }>;
     /** The host's patch histories, by workspace-relative path; none when it records none. */
     readonly history: HistoryMarker | undefined;
-    createFolder: (relativePath: string) => Promise<{ path: string }>;
-    renamePath: (
-        oldPath: string,
-        newPath: string,
-    ) => Promise<{ oldPath: string; newPath: string }>;
-    deletePath: (relativePath: string) => Promise<void>;
     commitControlIntent: (
         intent: SemanticControlIntent,
         senderId?: string,
@@ -118,6 +99,8 @@ export interface HostRpcTarget {
 /**
  * Register all `protomux-rpc` responders on an admitted guest's RPC channel.
  * Registered only after host admission so unapproved peers cannot invoke RPCs.
+ * None may write, create, rename or delete anything in the workspace folder:
+ * a guest edits shared text, and only the host changes files.
  */
 export function registerHostRpcResponders(
     target: HostRpcTarget,
@@ -144,7 +127,7 @@ export function registerHostRpcResponders(
     rpc.respond('openFile', async (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
         const normalized = normalizeRelativePath(rawPath);
-        const { savedContent } = await target.loadFile(normalized);
+        const { savedContent } = await target.openFile(normalized);
         share(normalized);
         return { id: target.docs.getId(normalized), savedContent };
     });
@@ -199,43 +182,8 @@ export function registerHostRpcResponders(
 
     rpc.respond('closeSharedEditor', (params) => {
         const { path: rawPath } = RpcPathParamSchema.parse(params);
-        target.closeSharedEditor(rawPath);
-        return { ok: true, ...target.getOpenEditorsState() };
-    });
-
-    rpc.respond('promoteUntitled', async (params) => {
-        const { content, filePath, untitledPath } =
-            RpcPromoteUntitledParamSchema.parse(params);
-        const res = await target.promoteUntitled(
-            untitledPath,
-            filePath,
-            content,
-            peerId,
-        );
-        guest.openFiles.add(res.path);
-        const step2 = target.docs.encodeSyncStep2(res.path);
-        if (step2) {
-            guest.channels.sendYjs({ filePath: res.path, payload: step2 });
-        }
-        return { ...res, id: target.docs.getId(res.path) };
-    });
-
-    rpc.respond('saveFile', (params) => {
-        const { path: rawPath } = RpcPathParamSchema.parse(params);
-        return target.saveFile(rawPath);
-    });
-
-    rpc.respond('writeFile', async (params) => {
-        const { path: rawPath, content } =
-            RpcWriteFileParamSchema.parse(params);
-        const normalized = normalizeRelativePath(rawPath);
-        const res = await target.writeFileContent(normalized, content, peerId);
-        guest.openFiles.add(normalized);
-        const step2 = target.docs.encodeSyncStep2(normalized);
-        if (step2) {
-            guest.channels.sendYjs({ filePath: normalized, payload: step2 });
-        }
-        return { ...res, id: target.docs.getId(normalized) };
+        const asked = target.requestEditorClose(rawPath, peerId);
+        return { asked, ...target.getOpenEditorsState() };
     });
 
     rpc.respond('historyGet', async (params) => {
@@ -275,22 +223,6 @@ export function registerHostRpcResponders(
                 guestName(),
             )) ?? { star: 'none', unplayed: false }
         );
-    });
-
-    rpc.respond('createFolder', (params) => {
-        const { path: rawPath } = RpcPathParamSchema.parse(params);
-        return target.createFolder(rawPath);
-    });
-
-    rpc.respond('renamePath', (params) => {
-        const { oldPath, newPath } = RpcRenamePathParamSchema.parse(params);
-        return target.renamePath(oldPath, newPath);
-    });
-
-    rpc.respond('deletePath', async (params) => {
-        const { path: rawPath } = RpcPathParamSchema.parse(params);
-        await target.deletePath(rawPath);
-        return { ok: true };
     });
 
     rpc.respond('controlCommit', (params) => {

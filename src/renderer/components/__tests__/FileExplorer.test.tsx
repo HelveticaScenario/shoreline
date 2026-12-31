@@ -67,6 +67,7 @@ function renderExplorer({
         createElement(FileExplorer, {
             activeBufferId: undefined,
             buffers: [],
+            canMove: true,
             fileTree: FILE_TREE,
             formatLabel: () => '',
             renaming: renamingPath
@@ -502,6 +503,15 @@ describe('workspace-tree drops', () => {
         expect(onMoveEntry.mock.calls).toEqual([
             ['song.mjs', 'samples/song.mjs'],
         ]);
+    });
+
+    test('no drop moves an entry while moving is off', async () => {
+        const onMoveEntry = vi.fn();
+        renderExplorer({ canMove: false, fileTree: TREE, onMoveEntry });
+        await dragOver('song.mjs', () => entry('takes'));
+        expect(highlighted()).toEqual([]);
+        drag('drop', entry('takes'));
+        expect(onMoveEntry).not.toHaveBeenCalled();
     });
 
     test('a drop below the rows lands in the workspace folder', async () => {

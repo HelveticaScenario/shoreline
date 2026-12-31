@@ -21,6 +21,7 @@ import type {
 import type {
     SessionControlApplyEvent,
     SessionCursorEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
@@ -91,6 +92,8 @@ interface PushAPI {
     menu: {
         /** Push command -> accelerator so the app menu shows live shortcuts. */
         setAccelerators: (accelerators: Record<string, string>) => void;
+        /** Enable or grey out the app menu's Save item. */
+        setSaveEnabled: (enabled: boolean) => void;
     };
     onMainLog: (callback: (entry: MainLogEntry) => void) => () => void;
     update: {
@@ -127,6 +130,7 @@ interface PushAPI {
         onPathRenamed: (
             callback: (event: SessionPathRenamedEvent) => void,
         ) => () => void;
+        onNotice: (callback: (notice: SessionNotice) => void) => () => void;
         onPathDeleted: (
             callback: (event: SessionPathDeletedEvent) => void,
         ) => () => void;
@@ -147,6 +151,7 @@ onLanguageStatus((status) => {
 });
 
 const setAccelerators = invoker('MENU_SET_ACCELERATORS');
+const setSaveEnabled = invoker('MENU_SET_SAVE_ENABLED');
 
 const pushAPI: PushAPI = {
     platform: process.platform,
@@ -210,6 +215,9 @@ const pushAPI: PushAPI = {
         setAccelerators: (accelerators) => {
             void setAccelerators(accelerators);
         },
+        setSaveEnabled: (enabled) => {
+            void setSaveEnabled(enabled);
+        },
     },
     onMainLog: menuEventHandler(IPC_CHANNELS.MAIN_LOG),
     update: {
@@ -250,6 +258,9 @@ const pushAPI: PushAPI = {
         ),
         onPathRenamed: menuEventHandler<[SessionPathRenamedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_RENAMED,
+        ),
+        onNotice: menuEventHandler<[SessionNotice]>(
+            IPC_CHANNELS.SESSION_ON_NOTICE,
         ),
         onPathDeleted: menuEventHandler<[SessionPathDeletedEvent]>(
             IPC_CHANNELS.SESSION_ON_PATH_DELETED,

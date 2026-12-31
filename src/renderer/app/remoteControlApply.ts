@@ -53,6 +53,7 @@ export function applyRemoteControl(
     }
 }
 
+/** Plays a control, but for the tempo, which the session's clock sets. */
 function playRemoteControl(
     event: SessionControlApplyEvent,
     target: RemoteControlTarget,
@@ -93,7 +94,7 @@ function playRemoteControl(
             event.action,
             event.live === true,
         );
-    } else {
+    } else if (event.kind === 'inlinePanel') {
         const panel = event.panelKind === 'eq' ? target.eq : target.keyframes;
         panel.applyRemoteParams(event.panelIndex, event.params);
     }

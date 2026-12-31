@@ -13,6 +13,7 @@ import {
     buildScopes,
     computeSetMainGainEdit,
     computeSetMainOpacityEdit,
+    computeSetTempoEdit,
     computeTrackBlendEdit,
     computeTrackOptionEdit,
     computeTrackSendEdit,
@@ -29,7 +30,11 @@ import {
     type TrackStatement,
 } from '@shoreline/lang';
 import { sliderLiteral } from './dsl/sliderLiteral';
-import type { SemanticControlIntent } from './sessionTypes';
+import {
+    MAX_TEMPO,
+    MIN_TEMPO,
+    type SemanticControlIntent,
+} from './sessionTypes';
 import { VIDEO_BLENDS, VIDEO_MAIN_KEY } from './video/videoMix';
 import { commitEq, commitKeyframes, commitScope } from './controlCommitInline';
 import {
@@ -166,6 +171,18 @@ function commitMain(
     return edit
         ? finalizeEdits(source, applyEdit(source, edit), [edit])
         : failCommit('no-change');
+}
+
+/** Sets the tempo. Refused as `missing` where the code sets it with anything
+ *  but a number of its own. */
+function commitTempo(source: string, bpm: number): ComputedControlCommit {
+    if (!(bpm >= MIN_TEMPO && bpm <= MAX_TEMPO)) {
+        return failCommit('invalid');
+    }
+    const edit = computeSetTempoEdit(source, bpm);
+    return edit
+        ? finalizeEdits(source, applyEdit(source, edit), [edit])
+        : failCommit('missing');
 }
 
 function commitMixer(
@@ -316,6 +333,8 @@ export function computeSemanticControlCommit(
             return commitGroupCollapse(source, intent, style);
         case 'mixer':
             return commitMixer(source, intent, style);
+        case 'tempo':
+            return commitTempo(source, intent.value);
         case 'eq':
             return commitEq(
                 source,
