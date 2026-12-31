@@ -87,6 +87,8 @@ beforeEach(() => {
     repo = path.join(dir, 'repo');
     mkdirSync(repo);
     git('init', '-q');
+    // Signing can wait on a prompt that no one answers.
+    git('config', 'commit.gpgsign', 'false');
     write('ARCHITECTURE.md');
     write('src/app/ARCHITECTURE.md', '**Covers:** `src/app/`, `src/run.ts`\n');
     write('src/app/video/ARCHITECTURE.md', '**Covers:** `src/app/video/`\n');

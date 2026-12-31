@@ -65,6 +65,8 @@ import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
+import { PreviewBlocks } from './performance/previewBlocks';
+import { ScopeBlocks } from './performance/scopeBlocks';
 import { useBottomPanel } from './hooks/useBottomPanel';
 import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
 import { useKeymap } from './keybindings/useKeymap';
@@ -132,6 +134,15 @@ function App() {
     const [keyframesController] = useState(createKeyframesController);
     const [mixer] = useState(createMixer);
     const [scopeCanvases] = useState(() => new ScopeCanvases());
+    const [scopeBlocks] = useState(() => new ScopeBlocks(scopeCanvases));
+    const [previewBlocks] = useState(() => new PreviewBlocks());
+    /** What the performance window shows under the code. */
+    const [blockSources] = useState(() => [
+        scopeBlocks,
+        previewBlocks,
+        eqController,
+        keyframesController,
+    ]);
     const [isEngineHealthOpen, setIsEngineHealthOpen] = useState(false);
     const [isModuleProfileOpen, setIsModuleProfileOpen] = useState(false);
     const [isPaletteOpen, setIsPaletteOpen] = useState(false);
@@ -305,14 +316,18 @@ function App() {
     }, [inSession]);
 
     useLayoutEffect(() => {
-        scopeCanvases.setViews(patchUi.scopeViews);
-    }, [scopeCanvases, patchUi.scopeViews]);
+        scopeBlocks.setViews(patchUi.scopeViews, patchUi.scopeDecorations);
+    }, [scopeBlocks, patchUi.scopeViews, patchUi.scopeDecorations]);
+    useLayoutEffect(() => {
+        previewBlocks.setPreviews(patchUi.videoPreviews);
+    }, [previewBlocks, patchUi.videoPreviews]);
     const recording = useRecording();
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const revealInPerformance = usePerformanceWindow({
         activeBufferId,
         bindBuffer: controls.bindBuffer,
+        blockSources,
         buffers,
         buttonDefs: patchUi.buttonDefs,
         editorInstance,
@@ -371,8 +386,8 @@ function App() {
             patch.settleQueuedUpdate(transport);
         },
         pollMeters: isMixerVisible,
-        // Only poll module states while a mounted signal or traced roll reads them.
-        pollModuleStates: () => scopeCanvases.hasMountedRecordedPianoroll(),
+        // Only poll module states while a signal or traced roll on screen reads them.
+        pollModuleStates: () => scopeCanvases.hasShownRecordedPianoroll(),
         running: isClockRunning,
     });
 

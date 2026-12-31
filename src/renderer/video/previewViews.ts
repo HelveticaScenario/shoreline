@@ -4,6 +4,16 @@ import type {
 } from '../../shared/video/videoGraph';
 import { tokens } from '../design';
 
+/** Heights of the editor's panels in pixels; the monitors need more room than
+ *  a picture. */
+export const PREVIEW_ZONE_HEIGHT = {
+    image: 112,
+    vectorscope: 152,
+    waveform: 136,
+} as const;
+/** Pixels of a panel's height left clear, half above and half below. */
+export const PREVIEW_PADDING = 8;
+
 /** Height of the waveform monitor's brightness axis, in pixels. */
 export const WAVEFORM_HEIGHT = 128;
 /** Side of the square vectorscope, in pixels. */
@@ -15,11 +25,38 @@ const luma = (data: Uint8Array, i: number): number =>
         data[i + 3]) /
     (255 * 255);
 
+/** The side of a checkerboard square, in pixels. */
+const CHECK_SIZE = 6;
+
 /**
  * What shows behind a preview picture, so transparent parts read as such. It
  * stops at the content box, so the canvas's translucent border stays plain.
  */
-const CHECKERBOARD = `repeating-conic-gradient(${tokens.color.text.muted} 0% 25%, ${tokens.color.text.secondary} 0% 50%) 50% / 12px 12px content-box`;
+const CHECKERBOARD = `repeating-conic-gradient(${tokens.color.text.muted} 0% 25%, ${tokens.color.text.secondary} 0% 50%) 50% / ${2 * CHECK_SIZE}px ${2 * CHECK_SIZE}px content-box`;
+
+/** Paints that checkerboard from (0, 0) to (`width`, `height`). */
+export function paintCheckerboard(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+): void {
+    const { muted, secondary } = tokens.color.text;
+    ctx.fillStyle = secondary;
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = muted;
+    for (let row = 0; row * CHECK_SIZE < height; row++) {
+        for (let column = row % 2; column * CHECK_SIZE < width; column += 2) {
+            const x = column * CHECK_SIZE;
+            const y = row * CHECK_SIZE;
+            ctx.fillRect(
+                x,
+                y,
+                Math.min(CHECK_SIZE, width - x),
+                Math.min(CHECK_SIZE, height - y),
+            );
+        }
+    }
+}
 
 /**
  * Writes green phosphor into a black RGBA image. Every plotted sample shows at

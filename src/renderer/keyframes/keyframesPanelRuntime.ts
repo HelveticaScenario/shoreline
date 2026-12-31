@@ -8,7 +8,12 @@ import {
 import type { ChangePhase } from '../inlinePanel/gestures';
 import type { Curve } from './keyframesCurve';
 import type { PenMode, PenStroke } from './keyframesPen';
-import type { KeyframesLive, RawKeyframesParams } from './keyframesModel';
+import {
+    type KeyframesLive,
+    type RawKeyframesParams,
+    viewLanes,
+    wraps,
+} from './keyframesModel';
 
 /** A dragged keyframe's new place; an absent axis is left as it is. */
 export interface KeyframeMove {
@@ -90,5 +95,17 @@ export function emptyKeyframesPanel(
         pendingCode: new Map(),
         selected: null,
         stroke: null,
+    };
+}
+
+/** What a panel draws of its keyframes. */
+export function shownKeyframes({ grid, lane, live, params }: KeyframesPanel) {
+    return {
+        grid,
+        lane,
+        lanes: viewLanes(params, live),
+        output: live?.value[lane] ?? null,
+        playhead: live?.playhead[lane] ?? null,
+        wrap: wraps(params),
     };
 }
