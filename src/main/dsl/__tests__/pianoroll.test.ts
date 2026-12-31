@@ -32,6 +32,43 @@ describe('.pianoroll()', () => {
         ).toBe(false);
     });
 
+    test('gives back the pattern itself, so pattern methods still apply', () => {
+        const plain = runPatch('const seq = $`c3 e3`\nlead: $saw(seq.fast(2))');
+        const rolled = runPatch(
+            'const seq = $`c3 e3`.pianoroll()\nlead: $saw(seq.fast(2))',
+        );
+        const playing = (result: DSLExecutionResult) => {
+            const saw = result.patch.modules.find(
+                (m) => m.moduleType === '$saw',
+            )!;
+            const [freq] = [saw.params.freq].flat() as { module: string }[];
+            return moduleOf(result, freq.module).params.pattern as {
+                __kind: string;
+                factor: number;
+            };
+        };
+        expect(playing(rolled).__kind).toBe('FastPattern');
+        expect(playing(rolled).factor).toBe(playing(plain).factor);
+        // The roll draws the pattern as it stood at the call.
+        const [roll] = rolled.pianorolls;
+        expect(roll.kind).toBe('pattern');
+        expect(roll.pattern!.notes).toHaveLength(2);
+        expect(() =>
+            runPatch(`const seq = $\`c3 e3\`
+if (seq.pianoroll() !== seq) {
+    throw new Error('a different pattern')
+}
+lead: $saw(seq)`),
+        ).not.toThrow();
+    });
+
+    test('a kit keeps its lanes by name', () => {
+        const result = runPatch(
+            'const drums = $`bd sd`.kit().pianoroll()\nkick: $tr808.kick(drums.k.bd.pianoroll().fast(2))',
+        );
+        expect(result.pianorolls).toHaveLength(2);
+    });
+
     test('is anchored at the call', () => {
         const source = 'const seq = $`c3 e3`\nlead: $saw(seq.pianoroll())';
         const [roll] = runPatch(source).pianorolls;

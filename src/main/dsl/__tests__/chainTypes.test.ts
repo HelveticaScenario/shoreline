@@ -49,9 +49,9 @@ test('a pattern types as the module that plays it', async () => {
             ),
         ),
     ).toEqual([]);
-    // A lane, a slice or the receiver `.scope()` returns is the sequencer's
-    // signal, which has no pattern methods.
-    expect(await errorsIn(`$('c3').scope().fast(2)`)).toHaveLength(1);
+    // What `.scope()` returns is still the pattern; a lane or a slice is the
+    // sequencer's signal, which has no pattern methods.
+    expect(await errorsIn(`$('c3').scope().fast(2)`)).toEqual([]);
     expect(await errorsIn(`$('c3')[0].glide(0.1)`)).toHaveLength(1);
 });
 

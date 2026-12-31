@@ -69,6 +69,8 @@ import {
     type OutputSet,
     outputSetOf,
 } from './outputResolution';
+import type { PatternPayload } from './miniNotation';
+import { kitSymbols } from './miniNotation/kit';
 import { isPatternPayload, patternSignal } from './patterns';
 import { mixerSpecOf } from './mixerSpec';
 import { isPlainObject } from './plainObject';
@@ -2809,7 +2811,8 @@ export class GraphBuilder implements ChainHost {
     /**
      * Scope a multi-output root as the output it is first plugged in as:
      * `$perc($('0').scope())` draws the trigger `$perc` takes. A root never
-     * plugged in draws the output it reads as itself.
+     * plugged in draws the output it reads as itself, or a kit's triggers, as
+     * a kit has no pitch.
      */
     scopeRoot(
         set: OutputSet,
@@ -2823,10 +2826,25 @@ export class GraphBuilder implements ChainHost {
     /** The lanes `scope` draws, a scoped root's those of the output it was taken as. */
     private scopedLanes(scope: ScopeWithLocation): ScopeWithLocation['lanes'] {
         const set = this.scopeRoots.get(scope);
-        const name = set && this.outputResolver.firstChoice(set);
+        const name =
+            set &&
+            (this.outputResolver.firstChoice(set) ??
+                (this.playsOnlyKits(scope.lanes) ? 'trig' : undefined));
         return name
             ? this.scopeLanes((set.values[name] as AnyCollection).items)
             : scope.lanes;
+    }
+
+    /** Whether every one of `lanes` is of a `$cycle` playing a kit. */
+    private playsOnlyKits(lanes: ScopeWithLocation['lanes']): boolean {
+        return lanes.every(({ moduleId }) => {
+            const module = this.getModule(moduleId);
+            return (
+                module?.moduleType === '$cycle' &&
+                kitSymbols(module.params.pattern as PatternPayload) !==
+                    undefined
+            );
+        });
     }
 
     /**
