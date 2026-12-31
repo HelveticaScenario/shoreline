@@ -28,7 +28,7 @@ struct EnvFollowerParams {
     #[deserr(default)]
     attack: Option<PolySignal>,
     #[input(
-        "how fast the output falls when the sound gets quieter, in seconds; longer is smoother",
+        "how fast the output falls when the sound gets quieter, in seconds; longer is smoother, and very short times follow the waveform itself",
         type = control,
         default = 0.15,
         range = (0.0, ..),
@@ -73,8 +73,9 @@ fn gain_from_volts(volts: f32) -> f32 {
 struct EnvFollowerLaneState {
     /// Catches each peak at once and falls at the release time.
     peak: f32,
-    /// `peak` smoothed by the attack time. Smoothing the held peak rather than
-    /// the waveform lets a steady tone read its peak level whatever the attack.
+    /// Climbs to `peak` at the attack time and falls with it, so the release
+    /// time alone sets the fall. Climbing to the held peak rather than the
+    /// waveform lets a steady tone read close to its peak level.
     level: f32,
     attack: Cached<f32>,
     release: Cached<f32>,
@@ -85,7 +86,7 @@ const ENV_FOLLOWER_DOCS: ModuleDocs = ModuleDocs {
     summary: "Envelope follower",
     description: "Turns the loudness of a sound into a control signal, so one sound can \
                   shape another: a drum loop opening a filter, or a kick ducking a pad. \
-                  A steady ±5 V tone reads 5 V, and anything louder stays there.",
+                  A steady ±5 V tone reads about 5 V, and anything louder stays there.",
     categories: &[ReferenceCategory::Envelope],
     sections: &[],
     examples: &[
@@ -147,7 +148,11 @@ impl EnvFollower {
                 .abs()
                 .min(FULL_LEVEL);
             state.peak = sanitize(heard.max(heard + (state.peak - heard) * release));
-            state.level = sanitize(state.peak + (state.level - state.peak) * attack);
+            state.level = if state.peak > state.level {
+                sanitize(state.peak + (state.level - state.peak) * attack)
+            } else {
+                state.peak
+            };
             self.outputs
                 .sample
                 .set(lane, state.level.clamp(0.0, FULL_LEVEL));
@@ -255,6 +260,18 @@ mod tests {
         assert_eq!(hold(&mut m, 4.0, 0.01), 4.0);
         let out = hold(&mut m, 0.0, 0.2);
         let expected = 4.0 * (-1.0f32).exp();
+        assert!((out - expected).abs() < 0.01, "{out} vs {expected}");
+    }
+
+    #[test]
+    fn a_long_attack_leaves_the_release_time_alone() {
+        let mut m = make(1);
+        m.params.attack = volts(0.5);
+        m.params.release = volts(0.05);
+        let settled = hold(&mut m, 4.0, 5.0);
+        assert!(settled > 3.99, "{settled}");
+        let out = hold(&mut m, 0.0, 0.05);
+        let expected = settled * (-1.0f32).exp();
         assert!((out - expected).abs() < 0.01, "{out} vs {expected}");
     }
 
