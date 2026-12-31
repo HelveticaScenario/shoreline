@@ -2,7 +2,7 @@ import type { ScopeView } from '../../types/editor';
 import type { editor } from 'monaco-editor';
 import type { CodeStyle } from '@shoreline/lang';
 import { DEFAULT_SCOPE_HEIGHT } from '../../../shared/dsl/scopeConstants';
-import type { ModelRanges } from '../../app/modelAnchors';
+import { endLineOf, type ModelRanges } from '../../app/modelAnchors';
 import { chromeOf } from '../../app/pianoroll/pianorollChrome';
 import type { ScopeCanvasRegistration } from '../../app/scopeCanvases';
 import { scopeChromeOf } from '../../app/scopeChrome';
@@ -38,25 +38,6 @@ interface ZoneEntry {
     decorationIndex: number | null;
     layout: HTMLElement;
     cleanups: (() => void)[];
-}
-
-/**
- * Resolve the afterLineNumber for a scope view zone from its view's
- * decoration index. Returns `null` for anchorless views (null index) and
- * when the decoration range has been deleted (empty/missing), signalling
- * that the view zone should be hidden.
- */
-function resolveLineNumber(
-    scopeDecorations: ModelRanges | null,
-    decorationIndex: number | null,
-): number | null {
-    if (scopeDecorations && decorationIndex !== null) {
-        const range = scopeDecorations.getRange(decorationIndex);
-        if (range && !range.isEmpty()) {
-            return range.endLineNumber;
-        }
-    }
-    return null;
 }
 
 export function createScopeViewZones({
@@ -153,10 +134,7 @@ export function createScopeViewZones({
         // decoration range that has collapsed) has no anchor line in the
         // document, so it gets no zone and no canvas — mirroring the removal
         // path in repositionZones.
-        const resolvedLine = resolveLineNumber(
-            scopeDecorations,
-            view.decorationIndex,
-        );
+        const resolvedLine = endLineOf(scopeDecorations, view.decorationIndex);
         if (resolvedLine === null) {
             continue;
         }
@@ -203,7 +181,7 @@ export function createScopeViewZones({
         const kept: ZoneEntry[] = [];
 
         for (const entry of zones) {
-            const resolvedLine = resolveLineNumber(
+            const resolvedLine = endLineOf(
                 scopeDecorations,
                 entry.decorationIndex,
             );

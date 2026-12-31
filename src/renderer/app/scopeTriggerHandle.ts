@@ -1,4 +1,5 @@
 import { SCOPE_PLOT_PAD_Y_CSS, voltageToPlotY } from './oscilloscope';
+import { formatTriggerLevel } from './scopeFormat';
 import {
     attachWindowDrag,
     setData,
@@ -144,8 +145,6 @@ export class ScopeTriggerHandle {
         if (this.root.style.top !== topPx) {
             this.root.style.top = topPx;
         }
-        const level = Math.abs(this.level) < 0.005 ? 0 : this.level;
-        const sign = level >= 0.005 ? '+' : '';
-        setText(this.tag, `${sign}${level.toFixed(2)}v`);
+        setText(this.tag, formatTriggerLevel(this.level));
     }
 }

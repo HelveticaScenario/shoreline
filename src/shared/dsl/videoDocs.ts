@@ -1079,7 +1079,7 @@ export const VIDEO_DOCS: VideoDoc[] = [
         name: 'preview',
         group: 'Output',
         description:
-            'Shows a signal in the editor, in a panel under this call, and returns it unchanged so a preview can sit inside an expression. The panel is drawn from the same frame the picture shows, loops included.',
+            'Shows a signal in a panel under this call, in the editor and the Performance Window, and returns it unchanged so a preview can sit inside an expression. The panel is drawn from the same frame the picture shows, loops included.',
         params: [
             {
                 name: 'config.view',

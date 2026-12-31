@@ -79,6 +79,7 @@ export function buildScopeZone(
     // long line widens past the visible area; the layout is pinned to the
     // visible content width (minus the vertical scrollbar) instead.
     const layout = document.createElement('div');
+    layout.className = 'scope-view-zone-layout';
     layout.style.width = `${initialWidth}px`;
     layout.style.height = '100%';
     layout.style.position = 'relative';

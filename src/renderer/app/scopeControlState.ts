@@ -5,6 +5,62 @@ import { isPresetRange, isPresetTimebase, statsToTimebase } from './scopeScale';
 /** Which pane a split scope's shared trigger comes from, seen from one pane. */
 export type ScopeTriggerRole = 'self' | 'source' | 'follower';
 
+/** The role of a pane that draws `laneKeys` in a scope whose panes trigger from
+ *  `source`, or each from itself when it is null. */
+export function triggerRoleOf(
+    source: string | null,
+    laneKeys: readonly string[],
+    isSplit: boolean,
+): ScopeTriggerRole {
+    // An overlaid scope draws every lane in its one pane, which shows its
+    // trigger whichever lane that is.
+    if (source === null || !isSplit || laneKeys.length !== 1) return 'self';
+    return laneKeys[0] === source ? 'source' : 'follower';
+}
+
+/** Whether a pane marks its trigger level. */
+export const showsTriggerLevel = (
+    mode: ScopeActiveMode,
+    role: ScopeTriggerRole,
+): boolean => mode !== 'roll' && role !== 'follower';
+
+/** Whether the scope captures one frame and holds it. */
+export const isSingleShot = (mode: ScopeActiveMode): boolean =>
+    mode === 'arm' || mode === 'single';
+
+const TRIGGERED_LABEL: Record<ScopeTriggerRole, string> = {
+    follower: 'SYNC',
+    self: 'TRIG',
+    source: 'SRC',
+};
+
+export function modeLabel(
+    mode: ScopeActiveMode,
+    role: ScopeTriggerRole,
+): string {
+    switch (mode) {
+        case 'single':
+            return 'HELD';
+        case 'arm':
+        case 'wait':
+            return 'WAIT';
+        case 'trig':
+            return TRIGGERED_LABEL[role];
+        default:
+            return 'ROLL';
+    }
+}
+
+export function modeVariant(mode: ScopeActiveMode, role: ScopeTriggerRole) {
+    if (mode === 'roll' || (mode === 'trig' && role === 'follower')) {
+        return 'secondary';
+    }
+    const waiting = mode === 'arm' || mode === 'wait';
+    return waiting || (mode === 'trig' && role === 'source')
+        ? 'warning'
+        : 'primary-soft';
+}
+
 export interface ScopeControlSnapshot {
     timebase: ScopeTimebase;
     range: [number, number];

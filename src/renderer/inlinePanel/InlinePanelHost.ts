@@ -12,6 +12,13 @@ import {
     type PanelWriter,
     type WritablePanel,
 } from './codeWriter';
+import { endLineOf } from '../app/modelAnchors';
+import type {
+    BlockPicture,
+    InlineBlock,
+    InlineBlockSource,
+} from '../performance/inlineBlocks';
+import { FrameFeed } from '../video/frameFeed';
 import { isInMultiplayerSession } from '../session/sessionBridge';
 import type { SetModuleParam } from '../electronAPI';
 import { LivePoller } from './livePoller';
@@ -45,9 +52,12 @@ interface HostedKind<P extends WritablePanel> {
     defsOf(result: DSLExecuteResult): P['def'][] | undefined;
 }
 
-export abstract class InlinePanelHost<
-    P extends WritablePanel,
-> implements PanelContext<P> {
+export abstract class InlinePanelHost<P extends WritablePanel>
+    implements PanelContext<P>, InlineBlockSource
+{
+    private readonly blockChanges = new FrameFeed<void>();
+    /** Whether the performance view shows the panels. */
+    private watched = false;
     protected readonly panels = new Map<string, P>();
     /** The setup a commit is fetching the engine's params for. */
     private committing: PanelSetup<P> | null = null;
@@ -79,7 +89,45 @@ export abstract class InlinePanelHost<
     /** Whether a shown panel needs its module's live state polled. */
     protected abstract wantsLive(panel: P): boolean;
 
-    abstract render(panel: P): void;
+    /** Render a panel's current state into its zone, if it has one. */
+    protected abstract renderZone(panel: P): void;
+
+    /** What the performance view shows of a panel. */
+    protected abstract picture(panel: P): BlockPicture;
+
+    render(panel: P): void {
+        this.blocksChanged();
+        this.renderZone(panel);
+    }
+
+    readonly onBlocksChange = this.blockChanges.subscribe;
+
+    protected blocksChanged(): void {
+        this.blockChanges.publish();
+    }
+
+    blocksIn(model: editor.ITextModel): InlineBlock[] {
+        const { setup } = this;
+        if (setup?.model !== model) {
+            return [];
+        }
+        return [...this.panels.values()].flatMap((panel) => {
+            const line = endLineOf(setup.decorations, panel.index);
+            return line === null
+                ? []
+                : [{ ...this.picture(panel), line: line - 1 }];
+        });
+    }
+
+    setWatched(watched: boolean): void {
+        this.watched = watched;
+        this.updateLivePolling();
+    }
+
+    /** Whether the editor or the performance view shows the panel. */
+    protected isShown(panel: P): boolean {
+        return panel.zone !== null || this.watched;
+    }
 
     /** A panel for a def no committed panel carries over to. */
     protected abstract newPanel(def: P['def']): P;
@@ -314,7 +362,7 @@ export abstract class InlinePanelHost<
     protected updateLivePolling(): void {
         this.livePoller.setActive(
             [...this.panels.values()].some(
-                (p) => p.zone !== null && this.wantsLive(p),
+                (p) => this.isShown(p) && this.wantsLive(p),
             ),
         );
     }
@@ -328,6 +376,7 @@ export abstract class InlinePanelHost<
         for (const [key, panel] of next) {
             this.panels.set(key, panel);
         }
+        this.blocksChanged();
     }
 
     /** Run a control's action only while its panel is still committed. */

@@ -13,6 +13,8 @@ import {
     type InlinePanelHostDeps,
 } from '../inlinePanel/InlinePanelHost';
 import type { PanelSetup } from '../inlinePanel/panelSetup';
+import type { BlockPicture } from '../performance/inlineBlocks';
+import { keyframesPicture } from './keyframesPicture';
 import { KEYFRAMES_PANEL_HEIGHT, KeyframesPanelView } from './KeyframesPanel';
 import { keyframesWriter } from './keyframesCodeWriter';
 import {
@@ -21,7 +23,6 @@ import {
     decodeKeyframes,
     laneCount,
     viewLane,
-    wraps,
 } from './keyframesModel';
 import {
     addKeyframe,
@@ -36,6 +37,7 @@ import {
 import {
     type KeyframesPanel,
     emptyKeyframesPanel,
+    shownKeyframes,
 } from './keyframesPanelRuntime';
 
 export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
@@ -188,26 +190,21 @@ export class KeyframesPanelController extends InlinePanelHost<KeyframesPanel> {
         return panel;
     }
 
-    render(panel: KeyframesPanel): void {
+    protected picture(panel: KeyframesPanel): BlockPicture {
+        return keyframesPicture(panel);
+    }
+
+    protected renderZone(panel: KeyframesPanel): void {
         if (!panel.zone) {
             return;
         }
-        const keyframes = decodeKeyframes(panel.params);
-        const lanes = laneCount(keyframes, panel.live);
         panel.zone.root.render(
             <KeyframesPanelView
                 editable={editable(this, panel)}
-                grid={panel.grid}
-                pen={panel.pen}
-                wrap={wraps(panel.params)}
-                lane={panel.lane}
-                lanes={Array.from({ length: lanes }, (_, l) =>
-                    viewLane(panel.params, l, panel.live),
-                )}
                 notice={panel.notice}
-                output={panel.live?.value[panel.lane] ?? null}
-                playhead={panel.live?.playhead[panel.lane] ?? null}
+                pen={panel.pen}
                 selected={panel.selected}
+                {...shownKeyframes(panel)}
                 {...panel.callbacks}
             />,
         );

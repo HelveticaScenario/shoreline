@@ -16,6 +16,14 @@ export function fitCanvas(
     }
 }
 
+/** The room a plot fills, from (0, 0). */
+export interface PlotArea {
+    width: number;
+    height: number;
+    /** Units of `width` and `height` in one CSS pixel. */
+    pixelRatio: number;
+}
+
 /** Where a graph's grid lines are, on its canvas. */
 export interface GridLines {
     left: number;

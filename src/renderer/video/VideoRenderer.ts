@@ -3,6 +3,7 @@ import type { VideoMixState } from '@modular/core';
 import { withinTextureLimit } from './canvasSize';
 import { regionAverage } from './cvSample';
 import { PicturePainter } from './PicturePainter';
+import { previewSize } from './PreviewCapture';
 import { ShaderGate } from './shaderGate';
 import type { OpenStream } from './SourceTextures';
 import { mixerFrames } from './mixerFrames';
@@ -299,7 +300,24 @@ export class VideoRenderer {
         for (const [moduleId, value] of this.pendingControls) {
             program?.setControl(moduleId, value);
         }
+        if (program !== null) this.clearRejectedPreviews(program);
         this.liveSink?.(program?.hasOutput ?? false);
+    }
+
+    /**
+     * Sends a transparent frame for each preview whose pass was rejected. No
+     * other frame comes for it, and its panel may hold a picture an earlier
+     * program drew.
+     */
+    private clearRejectedPreviews(program: VideoProgram): void {
+        const { height, width } = previewSize(
+            this.canvas.width / this.canvas.height,
+        );
+        program.previews.forEach(({ cv, pass }, index) => {
+            if (pass !== null || cv !== undefined) return;
+            const data = new Uint8Array(width * height * 4);
+            this.previewSink?.({ data, height, index, width });
+        });
     }
 
     /**
