@@ -15,8 +15,8 @@ export class ComingRun {
     /** What a patch that sets no tempo or time signature plays at. */
     transport: PatchTransport = { denominator: 4, numerator: 4, tempo: 120 };
     private code: string | null = null;
-    /** The controls that moved before it was known what the run plays. */
-    private readonly moves: Move[] = [];
+    /** The controls that moved since it was asked for. */
+    private moves: readonly Move[] = [];
 
     constructor(readonly bufferPath: string) {}
 
@@ -33,11 +33,26 @@ export class ComingRun {
         this.code = this.moves.reduce(afterMove, source);
     }
 
+    /**
+     * Has another run of the buffer, `landed`, play before it. A control that
+     * run plays at another value than it was moved to was set there since, so
+     * that value stands. Returns what undoes this if that run is cancelled.
+     */
+    goAfter(landed: string): () => void {
+        const before = this.moves;
+        const kept = before.filter(
+            (move) => afterMove(landed, move) === landed,
+        );
+        this.moves = kept;
+        return () => {
+            this.moves = [...before, ...this.moves.slice(kept.length)];
+        };
+    }
+
     /** Writes a control that moved in what it plays. */
     move(...move: Move): void {
-        if (this.code === null) {
-            this.moves.push(move);
-        } else {
+        this.moves = [...this.moves, move];
+        if (this.code !== null) {
             this.code = afterMove(this.code, move);
         }
     }

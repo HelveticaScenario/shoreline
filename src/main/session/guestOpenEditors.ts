@@ -61,12 +61,17 @@ export async function requestUntitledBuffer(
 ): Promise<{ path: string }> {
     const res = (await mirror.transport.sendRpc('createUntitled', {
         content,
-    })) as OpenEditorsReply & { path: string; state: string };
+    })) as OpenEditorsReply & {
+        id: string;
+        path: string;
+        state: string;
+    };
     mirror.docs.ensureDoc(
         res.path,
         undefined,
         new Uint8Array(Buffer.from(res.state, 'base64')),
     );
+    mirror.docs.setId(res.path, res.id);
     applyOpenEditorsReply(mirror, res);
     return { path: res.path };
 }

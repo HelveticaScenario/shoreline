@@ -75,6 +75,10 @@ other (`src/main/pathMoves.ts`). The
 tree rebuilds every row when a prop changes, so its handlers reach the rows
 through a ref.
 
+The app holds every line ending as `\n`, so an offset means the same in a model, a
+buffer and main. A file that has Windows line endings keeps them when it is saved
+(`src/main/lineEndings.ts`).
+
 Unsaved buffers are kept in local storage, so they survive a restart. When a file
 changes on disk, a buffer without edits takes the new text. One with edits keeps
 them, and its next save reports a conflict (`components/SaveConflicts.tsx`).
@@ -99,11 +103,23 @@ What a patch shows inside its code has two parts:
   you type around it.
 - **View zones.** These gaps between lines hold scopes, piano rolls, video
   previews and panels (`components/monaco/scopeViewZones.ts`,
-  `inlinePanel/zoneHost.ts`), and follow their anchors.
+  `inlinePanel/zoneHost.ts`), and follow their anchors. The Performance Window
+  draws its own pictures of them all
+  ([video](video/ARCHITECTURE.md#the-performance-window)).
 
 Playing pattern steps are decorations too
-(`components/monaco/moduleStateTracking.ts`), and so are the marks on code that
-differs from what is playing (`components/patchEditor/useSlotDiffHighlights.ts`).
+(`components/monaco/moduleStateTracking.ts`). A run's result says where its patterns
+are in the text that ran. Once the patch plays, each step's place is carried over the
+edits made since, and follows later edits as anchors do
+(`components/monaco/stepAnchors.ts`). A step that no longer reads as it did when it
+ran has no highlight until an undo puts it back. Places go from statement to
+statement (`components/monaco/statementCarry.ts`), and only where it is sure which one
+a statement is: no highlight is better than one on a statement that isn't playing.
+Text that does not parse, such as a line commented out, has no statements to go by,
+so there a step goes where Monaco moved it.
+
+The marks on code that differs from what is playing are decorations as well
+(`components/patchEditor/useSlotDiffHighlights.ts`).
 Each of those shows the code that still plays: inside the end of its outline, or
 struck through where nothing replaces it. A statement that is gone from the text
 is struck through on a line of its own (`components/monaco/removedSlotZones.ts`),
@@ -112,6 +128,8 @@ it is. While a statement does not parse, it is compared as it last parsed
 (`components/monaco/keptMarks.ts`): its marks move with the text, and go once their
 code is what plays or an edit replaces the whole statement. The `showPlayingCode`
 setting turns the playing code off, struck through or not, and leaves the outlines.
+Comparing takes reading both patches, so what a control writes
+(`app/controlWrites.ts`) is compared once the control holds still.
 
 ## Pressing Update
 
@@ -165,11 +183,14 @@ The mixers (`mixer/MixerController.ts`), the control panel
 2. **Code.** Replace the value in the model, found through its anchor or its name.
    `app/editGesture.ts` makes the whole drag one undo step.
 3. **Record.** Tell `app/slotRunState.ts` the engine already plays this edit, so
-   the code is not marked as waiting for an update. Once the control holds still,
-   or a run starts or lands, the edit is written in the runs on their way too, and
-   sent to main's own record of what plays (`src/main/submittedRuns.ts`). An EQ or
-   keyframe call is found there by the text from before the drag, which is how those
-   records still have it.
+   the code is not marked as waiting for an update. Writing it in the text that
+   plays takes reading the whole patch, too slow for a frame of a large one, so a
+   drag's steps are held as one move (`app/controlMoves.ts`) until the control
+   holds still, a run starts or lands, or something reads what plays
+   (`playingSource`). Once the control holds still, or a run starts or lands, the
+   edit is also written in the runs on their way, and sent to main's own record of
+   what plays (`src/main/submittedRuns.ts`). An EQ or keyframe call is found there
+   by the text from before the drag, which is how those records still have it.
 
 The mixers' faders and knobs share their gestures (`mixer/useControlGesture.ts`): a
 drag and a key held down each end in one commit. In a session, moving a control

@@ -36,6 +36,7 @@ export {
     surePairOf,
     surePairs,
 } from './pairing';
+export { canonicalFingerprint } from './facets/syntax';
 export { sameProgram } from './sameProgram';
 export { diffEdits, type Hunk, hunksOf, layoutHunksOf } from './textDiff';
 export * from './sourceMap';

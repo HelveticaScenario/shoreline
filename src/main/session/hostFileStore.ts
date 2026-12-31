@@ -51,8 +51,6 @@ export class HostFileStore {
     private fsMutationGen = 0;
     private refreshInFlight: Promise<void> | null = null;
     private refreshDirty = false;
-    /** Closed files whose unsaved edits the host's user chose to drop. */
-    private readonly discarded = new Set<string>();
 
     constructor(private readonly hooks: HostFileStoreHooks) {}
 
@@ -128,7 +126,7 @@ export class HostFileStore {
         const { bridge, docs, isListed, workspaceRoot } = this.hooks;
         const takesDisk = () =>
             !isListed(path) &&
-            (this.discarded.has(path) ||
+            (docs.isDiscarded(path) ||
                 docs.getContent(path) === docs.getSavedContent(path));
         if (!isSessionUntitledPath(path) && docs.has(path) && takesDisk()) {
             const saved = docs.getSavedContent(path) ?? '';
@@ -138,25 +136,10 @@ export class HostFileStore {
             ).catch(() => saved);
             if (takesDisk()) {
                 docs.syncFromDisk(path, disk);
-                this.discarded.delete(path);
+                docs.keepEdits(path);
             }
         }
         return this.loadFile(path);
-    }
-
-    /** Puts a closing file's text back to what was last saved. */
-    discardEdits(path: string): void {
-        const { docs } = this.hooks;
-        const saved = docs.getSavedContent(path);
-        if (saved !== null) {
-            docs.syncFromDisk(path, saved);
-            this.discarded.add(path);
-        }
-    }
-
-    /** Keeps what a control that still plays writes in a closed file. */
-    keepEdits(path: string): void {
-        this.discarded.delete(path);
     }
 
     async loadFile(
@@ -230,7 +213,6 @@ export class HostFileStore {
         );
         await writeDiskFromEditor(absPath, content, this.hooks.bridge);
         this.hooks.docs.markSaved(normalized, content);
-        this.hooks.bridge.onFileSaved(normalized, content);
         this.hooks.onFileSaved(normalized, content);
         return { savedContent: content };
     }
@@ -276,7 +258,6 @@ export class HostFileStore {
         });
         this.hooks.onPathRenamed(untitledNorm, fileNorm);
         this.hooks.onOverwritten(fileNorm, authorPeerId);
-        this.hooks.bridge.onFileSaved(fileNorm, content);
         this.hooks.onFileSaved(fileNorm, content);
         if (!existedOnDisk) {
             await this.refreshWorkspace();
@@ -309,7 +290,6 @@ export class HostFileStore {
             this.hooks.docs.ensureDoc(normalized, content);
             this.hooks.docs.markSaved(normalized, content);
         }
-        this.hooks.bridge.onFileSaved(normalized, content);
         this.hooks.onFileSaved(normalized, content);
         if (!existedOnDisk) {
             await this.refreshWorkspace();

@@ -164,8 +164,8 @@ fn sampler_lane_count(params: &GranularSamplerParams) -> usize {
 }
 
 const GRANULAR_SAMPLER_DOCS: ModuleDocs = ModuleDocs {
-    summary: "Granular WAV player",
-    description: "Plays grains from a WAV file, one per trigger, the way `$granular` does from \
+    summary: "Granular sample player",
+    description: "Plays grains from an audio file, one per trigger, the way `$granular` does from \
                   a live input: turn a sample into a texture, a stretched drone or a pitched \
                   cloud. For grain-to-grain variation, modulate its settings with something \
                   sampled on the same trigger, such as `$sah`.",

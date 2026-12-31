@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'With Ableton Link on, `$clock._barTrigger` fires on the first bar when you press Play. It stayed silent until the second.'
+time: 2026-12-25T06:00:00.000000-05:00

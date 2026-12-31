@@ -5,7 +5,6 @@ import {
     PatchPositions,
     type CompiledPatch,
     type PatchLocation,
-    type ResolvedInterpolation,
 } from '@shoreline/lang';
 import {
     DSLContext,
@@ -44,7 +43,8 @@ import type { ChainFunction } from './chainModules';
 import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
-import type { SourceLocationInfo } from '../../shared/ipcTypes';
+import type { SourceLocationInfo, StepLocations } from '../../shared/ipcTypes';
+import { ARGUMENT_SPANS_KEY, type ArgumentSpans } from './argumentSpans';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
@@ -86,6 +86,17 @@ declare global {
     }
 }
 
+/** The literals each module of `patch` was given, by its id. */
+const literalsOf = ({ modules }: PatchGraph): StepLocations['literals'] =>
+    Object.fromEntries(
+        modules.flatMap(({ id, params }) => {
+            const spans = (
+                params as { [ARGUMENT_SPANS_KEY]?: ArgumentSpans } | undefined
+            )?.[ARGUMENT_SPANS_KEY];
+            return spans ? [[id, spans]] : [];
+        }),
+    );
+
 /**
  * Result of executing a DSL script.
  */
@@ -94,8 +105,8 @@ export interface DSLExecutionResult {
     patch: PatchGraph;
     /** Map from module ID to source location in DSL code */
     sourceLocationMap: Map<string, SourceLocationInfo>;
-    /** The named values of each template, by the template's `start:end` */
-    interpolationResolutions: Record<string, ResolvedInterpolation[]>;
+    /** Where the literals its patterns come from are in the text that ran */
+    stepLocations: StepLocations;
     /** Slider definitions created by $slider() DSL function calls */
     sliders: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
@@ -120,7 +131,7 @@ export interface DSLExecutionResult {
     moduleChannels: ModuleChannelsRecord[];
 }
 
-/** What the engine reports about a decoded WAV or media audio track. */
+/** What the engine reports about a decoded audio file or media audio track. */
 interface LoadedWav {
     channels: number;
     frameCount: number;
@@ -194,7 +205,7 @@ export interface DSLExecutionOptions {
     /** Whether a workspace-relative path names an existing file, for media errors. */
     mediaExists?: (path: string) => boolean;
     workspaceRoot?: string | null;
-    /** Decodes a WAV file named by a `/`-rooted workspace path. */
+    /** Decodes an audio file named by a `/`-rooted workspace path. */
     loadWav?: (path: string) => LoadedWav;
     /**
      * Decodes the audio track of a workspace media file, or returns null when
@@ -891,7 +902,7 @@ export function executePatchScript(
     const loadWavFile = (fn: string, path: unknown): LoadedWav => {
         const rooted = assetPath(fn, path, 'wav');
         if (!options.loadWav) {
-            throw new Error(`${fn}: WAV loading is not available`);
+            throw new Error(`${fn}: audio file loading is not available`);
         }
         return wavTimer.run(() => options.loadWav!(rooted));
     };
@@ -926,7 +937,7 @@ export function executePatchScript(
         return selectVoice(module, rooted, voice, voices);
     });
 
-    /** The format, tempo, loops and cue points of a WAV file. */
+    /** The format, tempo, loops and cue points of an audio file. */
     const $wavMeta = (path: string) => wavMeta(loadWavFile('$wavMeta', path));
 
     /**
@@ -1189,18 +1200,22 @@ ${jsCode}
             ),
             eqPanels: resultBuilder.getEqPanels(),
             keyframesPanels: resultBuilder.getKeyframesPanels(),
-            interpolationResolutions: Object.fromEntries(
-                runTable.interpolations.map(({ parts, span }) => [
-                    `${span.start}:${span.end}`,
-                    parts,
-                ]),
-            ),
             moduleChannels: resultBuilder.moduleChannelRecords,
             outputResolutions: resultBuilder.outputResolver.records,
             patch,
             pianorolls,
             sliders: controls.sliders,
             sourceLocationMap,
+            stepLocations: {
+                interpolations: Object.fromEntries(
+                    runTable.interpolations.map(({ parts, span }) => [
+                        `${span.start}:${span.end}`,
+                        parts,
+                    ]),
+                ),
+                literals: literalsOf(patch),
+                source: compiled.source,
+            },
             video: videoGraph === null ? null : compileVideoGraph(videoGraph),
             videoPreviews: videoBuilder.getPreviewSites(),
             videoStrips: videoBuilder.stripDefs(),
@@ -1211,7 +1226,7 @@ ${jsCode}
             'ERR_SCRIPT_EXECUTION_TIMEOUT'
         ) {
             // The timeout counts wall-clock time, including synchronous host
-            // call-outs. When most of the budget went to loading WAV files or
+            // call-outs. When most of the budget went to loading audio files or
             // preparing SVG drawings, say so — the caches keep everything
             // already loaded, so a re-run makes progress.
             const seconds = executionTimeoutMs / 1000;
@@ -1220,11 +1235,11 @@ ${jsCode}
             const totalAssetMs = totalWavMs + totalDrawingMs;
             let message: string;
             if (totalAssetMs >= executionTimeoutMs / 2) {
-                let what = 'loading WAV files';
+                let what = 'loading audio files';
                 if (totalDrawingMs > 0) {
                     what =
                         totalWavMs > 0
-                            ? 'loading WAV files and SVG drawings'
+                            ? 'loading audio files and SVG drawings'
                             : 'loading SVG drawings';
                 }
                 message = `DSL execution error: Patch script timed out after ${seconds}s, ${(totalAssetMs / 1000).toFixed(1)}s of it ${what} — loaded files stay cached, so run again to continue`;
@@ -1251,8 +1266,7 @@ ${jsCode}
         }
         throw error;
     } finally {
-        // The spans are baked into module state via ARGUMENT_SPANS_KEY, and
-        // patterns play only while the script runs.
+        // Patterns play only while the script runs.
         setRunningPatch(null);
         setActiveCycleFactory(null);
     }

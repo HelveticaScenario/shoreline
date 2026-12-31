@@ -2,13 +2,8 @@
 import React from 'react';
 
 import { EqPanel } from './EqPanel';
-import { isPerLane } from './eqPanelModel';
-import { type PanelRuntime, sectionKey, shownLists } from './eqPanelRuntime';
+import { type PanelRuntime, shownSections } from './eqPanelRuntime';
 
-/**
- * The edited list's sections (with live values for driven params) and, for
- * sections the code holds differently, the code-side view as a ghost.
- */
 export function renderEqPanel(
     panel: PanelRuntime,
     opts: { editable: boolean; sampleRate: number },
@@ -16,25 +11,12 @@ export function renderEqPanel(
     if (!panel.zone) {
         return;
     }
-    const lists = shownLists(panel);
-    const sections = lists[panel.lane] ?? [];
-    const ghosts = sections.map((s, i) => {
-        const g = panel.ghosts.get(sectionKey(panel.lane, i));
-        return g
-            ? {
-                  ...s,
-                  ...(g.type !== undefined && { type: g.type }),
-                  ...(g.freqHz !== undefined && { freqHz: g.freqHz }),
-                  ...(g.gainDb !== undefined && { gainDb: g.gainDb }),
-                  ...(g.q !== undefined && { q: g.q }),
-              }
-            : null;
-    });
+    const { ghosts, laneLists, sections } = shownSections(panel);
     panel.zone.root.render(
         <EqPanel
             adaptiveQ={panel.params.adaptiveQ === true}
             lane={panel.lane}
-            laneLists={isPerLane(panel.params) ? lists : null}
+            laneLists={laneLists}
             editable={opts.editable}
             ghosts={ghosts}
             notice={panel.notice}

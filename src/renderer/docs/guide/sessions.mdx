@@ -48,7 +48,13 @@ Updating a patch (<Key command="shoreline.updatePatch" /> or
 <Key command="shoreline.updatePatchNextBeat" />) or stopping
 (<Key command="shoreline.stop" />) applies to everyone in the room. The sound is
 made on each computer, all following one clock, so bars and patterns line up for
-everyone.
+everyone. Canceling a waiting update
+(<Key command="shoreline.cancelQueuedUpdate" />) cancels it for everyone too,
+whoever sent it, until just before it plays.
+
+If a guest loses the connection, their patch plays on and Shoreline reconnects by
+itself. What they typed meanwhile is shared once they are back, except in a file
+that was deleted while they were away.
 
 Ableton Link is off while you are in a session and becomes available again once
 you leave.

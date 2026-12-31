@@ -220,7 +220,7 @@ export const GLOBALS: FunctionDoc[] = [
         docs: {
             categories: ['sampler'],
             description:
-                'Reads a WAV file’s format, tempo, loops and cue points, so a patch can follow the file it plays.',
+                'Reads an audio file’s format and tempo, and a WAV file’s loops and cue points, so a patch can follow the file it plays.',
             examples: [
                 {
                     code: "const loop = '/wavs/loop.wav'\n$setTempo($wavMeta(loop).bpm ?? 120)\nsample: $sampler(loop, $clock._barTrigger)",
@@ -228,7 +228,7 @@ export const GLOBALS: FunctionDoc[] = [
                 },
             ],
             sections: [],
-            summary: 'WAV file details',
+            summary: 'Audio file details',
         },
         params: {
             path: "The file, from the workspace folder, e.g. `'/wavs/loop.wav'`",

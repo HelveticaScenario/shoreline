@@ -32,6 +32,43 @@ fn total_highlight_spans(module: &dyn modular_core::types::Sampleable) -> usize 
     pod_total_spans(&pod)
 }
 
+/// The state the editor polls for a `$cycle` playing `pattern`, while the spans
+/// in `active` (source, start, end) light up.
+fn editor_state(pattern: serde_json::Value, active: &[(usize, u32, u32)]) -> serde_json::Value {
+    let builders = modular_core::dsp::get_module_state_builders();
+    let (mut live, meta) = builders["$cycle"](&json!({ "pattern": pattern })).unwrap();
+    let state = live
+        .as_any_mut()
+        .downcast_mut::<modular_core::dsp::seq::SeqHighlightState>()
+        .unwrap();
+    for &(source, start, end) in active {
+        state.push_span(source, start, end);
+    }
+    meta.build_json(&*live)
+}
+
+#[test]
+fn the_editor_reads_the_steps_of_each_pattern_source() {
+    assert_eq!(
+        editor_state(mini_payload("0 1"), &[(0, 2, 3)]),
+        json!({ "param_spans": {
+            "pattern": { "source": "0 1", "all_spans": [[0, 1], [2, 3]], "spans": [[2, 3]] },
+        } })
+    );
+    assert_eq!(
+        editor_state(
+            sp_payload(&["0 5", "2 4"], "c(maj)", vec!["in"]),
+            &[(0, 0, 1), (1, 0, 1), (1, 2, 3)]
+        ),
+        json!({ "param_spans": {
+            "pattern.0": { "source": "0 5", "all_spans": [[0, 1], [2, 3]], "spans": [[0, 1]] },
+            "pattern.1": {
+                "source": "2 4", "all_spans": [[0, 1], [2, 3]], "spans": [[0, 1], [2, 3]],
+            },
+        } })
+    );
+}
+
 #[test]
 fn seq_highlight_survives_state_transfer_from_single_to_multi_source() {
     // A held voice keeps its highlight across a state transfer that changes

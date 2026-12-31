@@ -3,7 +3,11 @@ import type {
     AssetManifestEntry,
     SessionAssetSyncState,
 } from '../../../shared/sessionTypes';
-import { HostAssetBarrier, PEER_STALL_MS } from '../hostAssetBarrier';
+import {
+    HostAssetBarrier,
+    PEER_SILENT_MS,
+    PEER_STALL_MS,
+} from '../hostAssetBarrier';
 import type { ConnectedGuest } from '../hostPeers';
 import type { ControlMessage } from '../protocolSchemas';
 
@@ -20,6 +24,9 @@ function makeGuest(
                 return true;
             },
         },
+        heldAssets: new Set<string>(),
+        // It goes on pinging, unless a test says otherwise.
+        lastHeardMs: Number.POSITIVE_INFINITY,
         openFiles: new Set<string>(),
         peer: { color: '#5ec2f2', id, name, role: 'guest' as const },
     } as unknown as ConnectedGuest;
@@ -248,7 +255,46 @@ describe('HostAssetBarrier', () => {
             vi.useRealTimers();
         });
 
-        it('starts without a guest that stays silent, and cancels its prepare', async () => {
+        it('starts soon without a guest that sends nothing at all, and does not wait for it again', async () => {
+            vi.useFakeTimers();
+            const barrier = new HostAssetBarrier(() => {});
+            const { guest, sent } = makeGuest('peer-a', 'Alex');
+            guest.lastHeardMs = Date.now();
+            const guests = new Map([['peer-a', guest]]);
+            const first = barrier.prepare('song.sl', [], guests, 'kick: 1');
+            await vi.advanceTimersByTimeAsync(PEER_SILENT_MS + 1_000);
+            expect(await first).toEqual({ ready: true });
+            expect(sent.map(({ type }) => type)).toEqual([
+                'prepareAssets',
+                'cancelPrepareAssets',
+            ]);
+            expect(
+                await barrier.prepare('song.sl', [], guests, 'kick: 2'),
+            ).toEqual({ ready: true });
+            expect(sent).toHaveLength(2);
+        });
+
+        it('waits for a guest whose word it was too busy to read', async () => {
+            vi.useFakeTimers();
+            const barrier = new HostAssetBarrier(() => {});
+            const { guest, sent } = makeGuest('peer-a', 'Alex');
+            guest.lastHeardMs = Date.now();
+            void barrier.prepare(
+                'song.sl',
+                [],
+                new Map([['peer-a', guest]]),
+                'kick: 1',
+            );
+            await vi.advanceTimersByTimeAsync(1_500);
+            vi.setSystemTime(Date.now() + PEER_SILENT_MS);
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(barrier.isActive()).toBe(true);
+            await vi.advanceTimersByTimeAsync(PEER_SILENT_MS);
+            expect(barrier.isActive()).toBe(false);
+            expect(sent.at(-1)?.type).toBe('cancelPrepareAssets');
+        });
+
+        it('starts without a guest that stops reporting, and cancels its prepare', async () => {
             vi.useFakeTimers();
             const barrier = new HostAssetBarrier(() => {});
             const a = makeGuest('peer-a', 'Alex');

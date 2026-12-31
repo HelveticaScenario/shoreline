@@ -1,0 +1,12 @@
+kind: Breaking
+body: |-
+    `$cycle` plays every note of a pattern whose speed or section changes while a note is held, giving the overlapping notes a voice each. It used to drop the notes that came in while one was held. To keep those patterns on one voice, set `lanes`:
+
+    ```js
+    // before
+    lead: $`c4 e4 g4`.fast('1 2').saw()
+
+    // after
+    lead: $`c4 e4 g4`.fast('1 2').lanes(1).saw()
+    ```
+time: 2026-12-27T03:30:26.260476-06:00

@@ -5,11 +5,15 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { mount } from '../../../__tests__/mount';
 
 const calls: string[] = [];
+const isAway = { current: false };
 vi.mock('../../../electronAPI', () => ({
     default: {
         session: {
             createUntitled: async () => {
                 calls.push('createUntitled');
+                if (isAway.current) {
+                    throw new Error('Not connected');
+                }
                 return { path: 'untitled:1' };
             },
             openFile: async (rel: string) => {
@@ -33,6 +37,7 @@ const idle = getSessionBridgeState().snapshot;
 
 beforeEach(() => {
     calls.length = 0;
+    isAway.current = false;
     setSessionSnapshot(idle);
 });
 
@@ -47,7 +52,9 @@ function renderTabs() {
                 calls.push(`dispatch ${type}`);
             },
             saveFile: async () => undefined,
-            showError: () => {},
+            showError: (message) => {
+                calls.push(`error ${message}`);
+            },
             showNotice: () => {},
             workspaceRoot: '/ws',
         });
@@ -73,6 +80,14 @@ test('a session tab opens only once the Host lists its shared editor', async () 
         'openSharedEditor b.sl',
         'dispatch openRemoteFile',
     ]);
+});
+
+test('a guest that lost the host makes no new file of its own in the session', async () => {
+    setSessionSnapshot({ ...idle, role: 'guest', status: 'connected' });
+    isAway.current = true;
+    const tabs = renderTabs();
+    await act(async () => tabs().createUntitledFile());
+    expect(calls).toEqual(['createUntitled', 'error Not connected']);
 });
 
 test('tabs opened while the Host’s session connects open in it, shared', async () => {

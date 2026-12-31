@@ -170,6 +170,38 @@ export function shownLists(panel: PanelRuntime): EqSectionView[][] {
     );
 }
 
+/** What a panel draws of its sections. */
+export interface ShownSections {
+    /** The edited list's sections, with live values for driven params. */
+    sections: EqSectionView[];
+    /** For each section the code holds differently, the code's view of it. */
+    ghosts: (EqSectionView | null)[];
+    /** Every lane's list in the per-lane form, else null. */
+    laneLists: EqSectionView[][] | null;
+}
+
+export function shownSections(panel: PanelRuntime): ShownSections {
+    const lists = shownLists(panel);
+    const sections = lists[panel.lane] ?? [];
+    const ghosts = sections.map((s, i) => {
+        const g = panel.ghosts.get(sectionKey(panel.lane, i));
+        return g
+            ? {
+                  ...s,
+                  ...(g.type !== undefined && { type: g.type }),
+                  ...(g.freqHz !== undefined && { freqHz: g.freqHz }),
+                  ...(g.gainDb !== undefined && { gainDb: g.gainDb }),
+                  ...(g.q !== undefined && { q: g.q }),
+              }
+            : null;
+    });
+    return {
+        ghosts,
+        laneLists: isPerLane(panel.params) ? lists : null,
+        sections,
+    };
+}
+
 export function paramsAreModulated(params: RawEqParams): boolean {
     return sectionLists(params).some((l) =>
         l.some((raw) => sectionIsModulated(decodeSection(raw))),

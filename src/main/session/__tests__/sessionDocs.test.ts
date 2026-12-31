@@ -233,6 +233,7 @@ describe("a guest and the host's files", () => {
             trackKey: 'bass',
         });
         await manager.requestPlaybackStop();
+        await manager.cancelQueuedUpdate();
         await manager.requestEditorClose('song.sl');
         await manager.requestEditorClose(untitled);
         await manager.leaveSession();

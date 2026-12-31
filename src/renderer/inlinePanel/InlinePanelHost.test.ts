@@ -13,15 +13,17 @@ type Panel = WritablePanel & { params: { value: number; list?: unknown[] } };
  *  the next time the panels settle. */
 class TestHost extends InlinePanelHost<Panel> {
     pending: number | null = null;
+    readonly getModuleStates;
 
     constructor(
         getModuleParams: (ids: string[]) => Promise<Record<string, object>>,
         setModuleParam = (_sourceId: string | null) => Promise.resolve(),
     ) {
+        const getModuleStates = vi.fn(() => Promise.resolve({}));
         super(
             {
                 getModuleParams,
-                getModuleStates: () => Promise.resolve({}),
+                getModuleStates,
                 setModuleParam,
             },
             {
@@ -41,6 +43,7 @@ class TestHost extends InlinePanelHost<Panel> {
                 zone: { className: '', height: 0 },
             },
         );
+        this.getModuleStates = getModuleStates;
     }
 
     commit(setup: PanelSetup<Panel>): Promise<void> {
@@ -64,9 +67,12 @@ class TestHost extends InlinePanelHost<Panel> {
 
     protected onModuleStates(): void {}
     protected wantsLive(): boolean {
-        return false;
+        return true;
     }
-    render(): void {}
+    protected renderZone(): void {}
+    protected picture() {
+        return { height: () => 0, paint: () => {} };
+    }
     protected newPanel(def: Panel['def']): Panel {
         return {
             ...blankPanel(),
@@ -186,6 +192,30 @@ describe('InlinePanelHost commit', () => {
         await newer;
         expect(host.firstPanel()).toBe(panel);
         expect(host.panelValue()).toBe(3);
+    });
+
+    it('reads live values for a panel out of the editor only while the performance view shows it', async () => {
+        vi.stubGlobal('window', globalThis);
+        vi.useFakeTimers();
+        try {
+            const { answers, read } = reads();
+            const host = new TestHost(read);
+            const committed = host.commit(setupOf());
+            answers[0]({ m: { value: 1 } });
+            await committed;
+            await vi.advanceTimersByTimeAsync(200);
+            expect(host.getModuleStates).not.toHaveBeenCalled();
+            host.setWatched(true);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(host.getModuleStates).toHaveBeenCalled();
+            host.setWatched(false);
+            host.getModuleStates.mockClear();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(host.getModuleStates).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+            vi.unstubAllGlobals();
+        }
     });
 
     it('cancels an in-flight commit when disposed', async () => {

@@ -8,6 +8,7 @@ import {
 } from './GraphBuilder';
 import type { Channels } from '../../shared/dsl/channels';
 import type { PatchLocation, RunTableCall, SourceSpan } from '@shoreline/lang';
+import { ARGUMENT_SPANS_KEY, type ArgumentSpans } from './argumentSpans';
 import {
     chooseOutput,
     elementSlot,
@@ -29,17 +30,6 @@ import {
     captureSourceLocation,
     runningCallAt,
 } from './captureSourceLocation';
-
-/**
- * Key used for internal metadata field storing argument source spans.
- * Must match modular_core::types::ARGUMENT_SPANS_KEY in Rust.
- */
-export const ARGUMENT_SPANS_KEY = '__argument_spans';
-
-/**
- * Type for argument spans attached to module params
- */
-export type ArgumentSpans = Record<string, SourceSpan>;
 
 /** A `wav` param value already resolved to the engine's reference. */
 function isWavRef(value: unknown): boolean {
@@ -234,7 +224,7 @@ export class DSLContext {
     private resolveWav: (module: string, path: unknown) => unknown = (
         module,
     ) => {
-        throw new Error(`${module}: WAV loading is not available`);
+        throw new Error(`${module}: audio file loading is not available`);
     };
     private resolveDrawing: (
         module: string,
@@ -504,8 +494,8 @@ export class DSLContext {
                 );
             }
 
-            // Attach argument spans to params if available
-            // This allows Rust-side modules to access source locations for highlighting
+            // The executor finds the pattern literals of a run in these
+            // (`stepLocations`), for the editor to highlight their steps.
             if (Object.keys(mergedArgumentSpans).length > 0) {
                 params[ARGUMENT_SPANS_KEY] = mergedArgumentSpans;
             }

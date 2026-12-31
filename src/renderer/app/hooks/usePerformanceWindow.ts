@@ -3,6 +3,7 @@ import type { editor } from 'monaco-editor';
 import type { ButtonDefinition } from '../../../shared/dsl/buttonTypes';
 import { formatPath } from '../../components/monaco/monacoHelpers';
 import { useCustomMonaco } from '../../hooks/useCustomMonaco';
+import type { InlineBlockSource } from '../../performance/inlineBlocks';
 import { usePerformanceCode } from '../../performance/usePerformanceCode';
 import { useSettings } from '../../settings/useSettings';
 import type { EditorBuffer } from '../../types/editor';
@@ -19,7 +20,7 @@ import {
 type ControlViews = ReturnType<typeof bindControls>;
 
 /**
- * Lays the playing buffer's code and controls over the performance window.
+ * Lays the playing buffer's code, controls, scopes and panels over the performance window.
  * The window shows the playing buffer from when its patch starts playing
  * until another buffer's does, stop included. It finds the buffer by id,
  * which survives renames. Once no tab holds that id, it shows the buffer's
@@ -39,6 +40,7 @@ export function usePerformanceWindow({
     bindBuffer,
     buttonDefs,
     editorInstance,
+    blockSources,
 }: {
     buffers: EditorBuffer[];
     activeBufferId: string | undefined;
@@ -48,6 +50,8 @@ export function usePerformanceWindow({
     bindBuffer: (bufferId: string) => ControlViews;
     buttonDefs: ButtonDefinition[];
     editorInstance: editor.IStandaloneCodeEditor | null;
+    /** Whose scopes and panels show under the code; always the same array. */
+    blockSources: readonly InlineBlockSource[];
 }): (offset: number) => void {
     const { performanceView } = useSettings();
     const monaco = useCustomMonaco();
@@ -98,6 +102,7 @@ export function usePerformanceWindow({
         bufferPath,
         performanceView,
         performanceControls(views.sliders, views.buttons, buttonDefs),
+        blockSources,
     );
 
     const slotRun = useSyncExternalStore(

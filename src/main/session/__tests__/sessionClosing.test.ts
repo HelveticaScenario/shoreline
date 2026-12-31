@@ -206,6 +206,51 @@ describe('the host closing a tab', () => {
         expect(host.manager.getDocContent('song.sl')).toBe(SONG);
     });
 
+    it('dropped edits stay out of a file renamed since', async () => {
+        const { guest, host } = await session();
+        await edit(guest, host);
+        await host.manager.closeSharedEditor('song.sl', true);
+        await host.manager.renamePath('song.sl', 'verse.sl');
+        await vi.waitFor(() =>
+            expect(guest.manager.getDocContent('verse.sl')).toBe(SONG),
+        );
+        typeAtStart(guest.manager, 'verse.sl', '/* late */ ');
+        await vi.waitFor(() =>
+            expect(host.manager.getDocContent('verse.sl')).toContain('late'),
+        );
+        expect(await host.manager.openFile('verse.sl')).toMatchObject({
+            content: SONG,
+        });
+    });
+
+    it('a new file where one was dropped keeps what is typed in it', async () => {
+        const { guest, host } = await session();
+        await edit(guest, host);
+        await host.manager.closeSharedEditor('song.sl', true);
+        await host.manager.renamePath('song.sl', 'verse.sl');
+        await host.manager.writeFileContent('song.sl', SONG);
+        await guest.manager.openFile('song.sl');
+        typeAtStart(guest.manager, 'song.sl', '// ');
+        await vi.waitFor(() =>
+            expect(host.manager.getDocContent('song.sl')).toBe(`// ${SONG}`),
+        );
+        expect(await host.manager.openFile('song.sl')).toMatchObject({
+            content: `// ${SONG}`,
+        });
+    });
+
+    it('everyone hears what another program wrote to it', async () => {
+        const { guest, host } = await session();
+        await host.manager.openSharedEditor('song.sl');
+        await guest.manager.openFile('song.sl');
+        const newer = SONG.replace('c2', 'g2');
+        host.manager.syncHostFileFromDisk('song.sl', newer);
+        expect(host.onFileSaved).toHaveBeenCalledWith('song.sl', newer);
+        await vi.waitFor(() =>
+            expect(guest.onFileSaved).toHaveBeenCalledWith('song.sl', newer),
+        );
+    });
+
     it('a control moved in what still plays stays once it is opened again', async () => {
         const { guest, host } = await session();
         await edit(guest, host);

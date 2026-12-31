@@ -142,7 +142,11 @@ export class MixerVideo {
                 );
         if (!codeOnly) {
             this.playBlend(strip, blend);
-        } else if (!this.showGhost(strip, 'blend', blend, writing(blend))) {
+        } else if (
+            !this.showGhost(strip, 'blend', blend, {
+                makeEdit: writing(blend),
+            })
+        ) {
             return;
         }
         edits.apply(
@@ -203,8 +207,8 @@ export class MixerVideo {
         if (!codeOnly) {
             this.playLevel(strip, level, value);
         } else {
-            const { makeEdit } = levelEdit(strip, level, value, false);
-            if (!this.showGhost(strip, level, value, makeEdit)) {
+            const edit = levelEdit(strip, level, value, false);
+            if (!this.showGhost(strip, level, value, edit)) {
                 return null;
             }
         }
@@ -214,13 +218,13 @@ export class MixerVideo {
     /**
      * Show `value` as what the code has for `control` of `strip`, which is no
      * ghost where that plays. Returns false, showing nothing, where the code has
-     * no place for the literal `write` puts there.
+     * no place for the literal `edit` puts there.
      */
     private showGhost<C extends VideoLevel | 'blend'>(
         strip: VideoStripDef,
         control: C,
         value: MixerGhost[C],
-        write: MakeTrackEdit,
+        edit: Pick<ControlEdit, 'makeEdit' | 'semanticAction'>,
     ): boolean {
         const { edits, store } = this.parts;
         const playing =
@@ -228,7 +232,7 @@ export class MixerVideo {
         const isPlaying = value === playing;
         if (
             !isInCode(strip) ||
-            (!isPlaying && !edits.canWrite(strip.key, write))
+            (!isPlaying && !edits.canWrite(strip.key, control, edit))
         ) {
             return false;
         }

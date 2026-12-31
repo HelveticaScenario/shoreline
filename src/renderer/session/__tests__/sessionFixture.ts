@@ -33,7 +33,9 @@ export async function startSession(
         await waitFor(() => !!host.ui.files && !!guest.ui.files, 'mount');
         await host.run(() => host.ui.files.openFile(shown));
         await waitFor(
-            () => host.surface.shown?.text() === files[shown],
+            () =>
+                host.ui.files.buffers.length > 0 &&
+                host.surface.shown?.text() === files[shown],
             `host shows ${shown}`,
         );
         await admitGuest(host, guest);

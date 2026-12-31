@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { diffEdits, type SourceEdit } from '@shoreline/lang';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
@@ -35,11 +36,18 @@ export interface WorkspaceDocCallbacks {
 }
 
 interface TrackedDoc {
+    /**
+     * Which document it is, wherever it moves: a file made anew at the same
+     * path is another one. A guest's copy has the id of the host's.
+     */
+    id: string;
     /** Mutable current workspace-relative path so `rename` works in place without destroying the doc. */
     path: string;
     doc: Y.Doc;
     text: Y.Text;
     savedContent: string | null;
+    /** Whether edits that reach it while its tab is closed are dropped. */
+    discarded: boolean;
 }
 
 /**
@@ -61,6 +69,28 @@ export class WorkspaceDocStore {
         return this.docs.get(filePath)?.text.toJSON() ?? null;
     }
 
+    getId(filePath: string): string | null {
+        return this.docs.get(filePath)?.id ?? null;
+    }
+
+    /** Takes the document at `filePath` as a copy of the host's document `id`. */
+    setId(filePath: string, id: string): void {
+        const entry = this.docs.get(filePath);
+        if (entry) {
+            entry.id = id;
+        }
+    }
+
+    /** Where document `id` is, or null if there is none. */
+    pathOf(id: string): string | null {
+        return this.all.find((each) => each.id === id)?.path ?? null;
+    }
+
+    /** Every document's id and path. */
+    get all(): Pick<TrackedDoc, 'id' | 'path'>[] {
+        return [...this.docs.values()].map(({ id, path }) => ({ id, path }));
+    }
+
     getSavedContent(filePath: string): string | null {
         return this.docs.get(filePath)?.savedContent ?? null;
     }
@@ -69,6 +99,31 @@ export class WorkspaceDocStore {
         const entry = this.docs.get(filePath);
         if (entry) {
             entry.savedContent = normalizeLf(content);
+        }
+    }
+
+    /**
+     * Puts a closing file's text back to what was last saved. Edits still on
+     * their way go too, until `keepEdits`.
+     */
+    discardEdits(filePath: string): void {
+        const entry = this.docs.get(filePath);
+        if (entry && entry.savedContent !== null) {
+            this.syncFromDisk(filePath, entry.savedContent);
+            entry.discarded = true;
+        }
+    }
+
+    /** Whether what a closed file holds beyond its saved text is to be dropped. */
+    isDiscarded(filePath: string): boolean {
+        return this.docs.get(filePath)?.discarded ?? false;
+    }
+
+    /** Keeps the edits a file has and gets, such as a control's that still plays. */
+    keepEdits(filePath: string): void {
+        const entry = this.docs.get(filePath);
+        if (entry) {
+            entry.discarded = false;
         }
     }
 
@@ -89,7 +144,9 @@ export class WorkspaceDocStore {
                 ? normalizeLf(initialContent)
                 : undefined;
         const entry: TrackedDoc = {
+            discarded: false,
             doc,
+            id: randomUUID(),
             path: filePath,
             savedContent: normalizedInit ?? null,
             text,

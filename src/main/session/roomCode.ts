@@ -55,8 +55,9 @@ const NOUNS = [
 ];
 
 /** Changes with the session protocol, so only peers that speak the same one meet. */
-const TOPIC_NAMESPACE = 'shoreline-session-v8:';
+const TOPIC_NAMESPACE = 'shoreline-session-v10:';
 const GUEST_KEY_NAMESPACE = 'shoreline-guest-v1:';
+const HOST_SEED_NAMESPACE = 'shoreline-host-seed-v1:';
 
 /**
  * Generate a human-readable room code with ~41 bits of entropy
@@ -91,4 +92,14 @@ export function guestKeyFor(roomCode: string, installIdentity: string): string {
     return createHmac('sha256', installIdentity)
         .update(GUEST_KEY_NAMESPACE + normalizeRoomCode(roomCode))
         .digest('hex');
+}
+
+/**
+ * What a host's connection key in a room comes from, so a guest that lost it
+ * recognises it when it hosts that room again. No other room gets that key.
+ */
+export function hostSeedFor(roomCode: string, installIdentity: string): Buffer {
+    return createHmac('sha256', installIdentity)
+        .update(HOST_SEED_NAMESPACE + normalizeRoomCode(roomCode))
+        .digest();
 }

@@ -218,9 +218,9 @@ function drawHandles(
         } else {
             ctx.rect(h.x - size, h.y - size, size * 2, size * 2);
         }
-        // Clear the curve inside so the handle reads as hollow.
+        // Cover the curve inside so the handle reads as hollow.
         ctx.save();
-        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = tokens.color.bg.primary;
         ctx.fill();
         ctx.restore();
         ctx.stroke();
@@ -279,6 +279,15 @@ export function drawKeyframes(
     const dpr = canvas.width / Math.max(1, g.width);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.width, g.height);
+    paintKeyframes(ctx, g, state);
+}
+
+/** Paint the graph over whatever its area holds. */
+export function paintKeyframes(
+    ctx: CanvasRenderingContext2D,
+    g: KeyframesGeometry,
+    state: KeyframesDrawState,
+): void {
     drawGrid(ctx, g, state.grid);
 
     ctx.lineWidth = 1.5;

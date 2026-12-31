@@ -63,6 +63,17 @@ describe('a run', () => {
         expect(await good.done).toBe('ran b');
     });
 
+    test.each<[string, () => void]>([
+        ['a stop', () => runs.cancel()],
+        ['a newer run', () => void start('b')],
+    ])('whose compile fails after %s fails nothing', async (_what, act) => {
+        const run = start('a');
+        act();
+        run.fail(new Error('Cancelled'));
+        expect(await run.done).toBeNull();
+        expect(engine).toEqual([]);
+    });
+
     test('that loses to a newer one does not end it', async () => {
         const first = start('a');
         const second = start('b');

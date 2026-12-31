@@ -1,5 +1,7 @@
 import { fontFamilyWithFallback } from '../../shared/fonts';
 import { tokens as designTokens } from '../design';
+import type { CodeRows } from './codeRows';
+import { drawBlocks, type PlacedBlock } from './drawBlocks';
 import { drawLineControls, type InlineControl } from './drawControls';
 import type { TokenColors, TokenStyle } from './tokenColors';
 
@@ -36,8 +38,10 @@ export interface CodeFrame {
     /** Tokens per line, or null before the code has been tokenized. */
     tokens: readonly (readonly CodeToken[])[] | null;
     tabSize: number;
-    /** The line at the top of the view, fractional while it scrolls. */
-    topLine: number;
+    /** Where the lines and the blocks between them sit. */
+    rows: CodeRows;
+    /** The row at the top of the view, fractional while it scrolls. */
+    topRow: number;
     /** The column at the left of the text, in columns with tabs expanded. */
     leftColumn: number;
     selections: readonly CodeSelection[];
@@ -47,6 +51,8 @@ export interface CodeFrame {
     brackets: readonly ColoredRange[];
     /** Widgets of the control calls, in the order of the calls. */
     controls: readonly InlineControl[];
+    /** Blocks under lines of the code, in the order `rows` has them. */
+    blocks: readonly PlacedBlock[];
 }
 
 /** How the code is drawn, in canvas pixels. */
@@ -75,11 +81,19 @@ export interface CodeLayout {
     textX: number;
     /** Top edge of the first line when scrolled to the top. */
     padY: number;
-    /** Lines that fit, counting a partly shown one. */
-    visibleLines: number;
+    /** Rows of code that fit, counting a partly shown one. */
+    visibleRows: number;
     /** Columns of text that fit. */
     visibleColumns: number;
+    /** Pixels in one unit of a block's size: blocks are as large as the text,
+     *  or smaller where the view is too narrow for all they show. */
+    blockScale: number;
+    /** How wide blocks are laid out, in their own units. */
+    blockWidth: number;
 }
+
+/** The narrowest a block is laid out. Its labels and values fit from here up. */
+const MIN_BLOCK_WIDTH = 440;
 
 export function codeLayout(
     look: CodeLook,
@@ -93,13 +107,21 @@ export function codeLayout(
         ? (String(Math.max(1, lineCount)).length + 2) * look.charWidth
         : 0;
     const textX = pad + gutter;
+    const visibleColumns = Math.max(1, (width - textX - pad) / look.charWidth);
+    const blockWidthPx = visibleColumns * look.charWidth;
+    const blockScale = Math.min(
+        look.fontPx / Number.parseFloat(designTokens.text.base),
+        blockWidthPx / MIN_BLOCK_WIDTH,
+    );
     return {
+        blockScale,
+        blockWidth: blockWidthPx / blockScale,
         gutterX: pad,
         height,
         padY,
         textX,
-        visibleColumns: Math.max(1, (width - textX - pad) / look.charWidth),
-        visibleLines: Math.max(1, (height - 2 * padY) / look.lineHeightPx),
+        visibleColumns,
+        visibleRows: Math.max(1, (height - 2 * padY) / look.lineHeightPx),
         width,
     };
 }
@@ -198,13 +220,16 @@ export function drawCode(
     ctx.clearRect(0, 0, layout.width, layout.height);
     ctx.textBaseline = 'middle';
 
-    const first = Math.max(0, Math.floor(frame.topLine));
+    const { rows, topRow } = frame;
+    const first = Math.max(0, Math.floor(rows.lineAt(topRow)));
     const last = Math.min(
         frame.lines.length - 1,
-        Math.ceil(frame.topLine + layout.visibleLines),
+        Math.ceil(rows.lineAt(topRow + layout.visibleRows)),
     );
-    const yOf = (line: number) =>
-        layout.padY + (line - frame.topLine) * lineHeightPx;
+    // On whole pixels, so the backings of neighbouring lines meet cleanly.
+    const yOfRow = (row: number) =>
+        Math.round(layout.padY + (row - topRow) * lineHeightPx);
+    const yOf = (line: number) => yOfRow(rows.rowOf(line));
     const xOf = (column: number) =>
         layout.textX + (column - frame.leftColumn) * charWidth;
     const cursorLines = new Set(frame.selections.map((s) => s.active.line));
@@ -335,6 +360,8 @@ export function drawCode(
         }
         ctx.restore();
     }
+
+    drawBlocks(ctx, frame, look, layout, yOfRow);
 
     ctx.fillStyle = editor.cursor;
     const caret = Math.max(2, Math.round(look.fontPx * 0.08));

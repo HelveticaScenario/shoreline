@@ -9,6 +9,8 @@ declare module 'hyperswarm' {
 
     export interface HyperswarmOptions {
         bootstrap?: HyperswarmBootstrapNode[];
+        /** 32 bytes that its key comes from, or a new key when left out. */
+        seed?: Uint8Array;
     }
 
     export interface HyperswarmDiscovery {

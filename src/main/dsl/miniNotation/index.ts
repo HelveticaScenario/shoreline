@@ -12,6 +12,7 @@
  */
 
 import type { SourceSpan } from '@shoreline/lang';
+import type { PianorollConfig } from '../../../shared/dsl/pianorollTypes';
 import type { AtomValue, MiniAST, ParsedPattern, Located } from './ast';
 import { collectLeafSpans } from './collectLeafSpans';
 import {
@@ -26,7 +27,7 @@ import { MiniParseError, parseMini } from './parser';
 import { ALIGNMENT_MODES, type AlignmentMode } from '../alignmentModes';
 import { captureSourceLocation } from '../captureSourceLocation';
 import { lookupArgumentSpan } from '../factories';
-import { Collection } from '../GraphBuilder';
+import { Collection, type ScopeConfig } from '../GraphBuilder';
 import {
     type CycleSettings,
     cycleOf,
@@ -525,6 +526,12 @@ export type Pattern<T extends PatternPayload = PatternPayload> =
  * it, and its lane count is fixed by its symbols so `.lanes` refuses it too.
  * `.k.bd` is the pattern of one symbol's hits.
  *
+ * `.pianoroll(config)`: draws the notes of the pattern as it stands at the
+ * call, and gives back the pattern itself.
+ *
+ * `.scope(config)`: draws the signal of the pattern's `$cycle`, and gives back
+ * the pattern, played by that same `$cycle`.
+ *
  * `.cycle(...rest)`: shorthand for `$cycle(pattern, ...rest)`, forwarding
  * every argument after the pattern to the `$cycle` factory. The `$cycle` it
  * makes is its own, apart from the one the pattern plays through as a
@@ -550,6 +557,8 @@ export interface PatternMethods {
     velocity(velocity: unknown): Pattern;
     lanes(lanes: number): Pattern;
     kit(symbols?: readonly string[]): Pattern<KitPattern>;
+    pianoroll(config?: PianorollConfig): this;
+    scope(config?: ScopeConfig): this;
 }
 
 /**
@@ -833,6 +842,8 @@ function isCycleMember(prop: string | symbol): boolean {
  * collection member, or using the pattern where a signal belongs, makes that
  * `$cycle`. The payload is what crosses to the engine: `patternPayload` gives
  * it to host code, and the script cannot reach it.
+ * `.pianoroll` draws that `$cycle` and gives back this same handle; `.scope`
+ * draws it and gives back a handle on the same notes and the same `$cycle`.
  * A pattern method's result keeps the `$cycle` settings of the pattern it
  * wraps. `playedBy` is as `registerPattern` takes it.
  */
@@ -875,9 +886,20 @@ function patternHandle<T extends PatternPayload>(
             }
             return withSettings({ lanes });
         },
+        // The collection's own hands back the `$cycle`; a pattern stays one.
+        pianoroll: (config?: PianorollConfig) => {
+            (cycleOf(pattern) as Collection).pianoroll(config);
+            return handle;
+        },
         playhead: (playhead: unknown) => withSettings({ playhead }),
         ribbon: (offset: number, length: number) =>
             withSettings({ ribbon: [offset, length] }),
+        // A scope draws the output its own result is first plugged in as, so
+        // that result is a pattern apart, played by the scoped `$cycle`.
+        scope: (config?: ScopeConfig) => {
+            const scoped = (cycleOf(pattern) as Collection).scope(config);
+            return patternHandle({ ...pattern }, settings, () => scoped);
+        },
         scale: (scale: string) => makeScale(pitched(pattern, 'scale'), scale),
         get shift(): Shift {
             return shifter(pitched(pattern, 'shift'));
@@ -890,8 +912,11 @@ function patternHandle<T extends PatternPayload>(
         },
         velocity: (velocity: unknown) => withSettings({ velocity }),
         ...(k && { k }),
-    } satisfies Record<(typeof PATTERN_METHODS)[number], unknown>;
-    const handle = new Proxy(
+    } satisfies Record<
+        (typeof PATTERN_METHODS)[number] | 'pianoroll' | 'scope',
+        unknown
+    >;
+    const handle: Pattern<T> = new Proxy(
         {},
         {
             get: (target, prop) => {

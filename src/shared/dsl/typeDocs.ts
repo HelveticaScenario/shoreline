@@ -247,7 +247,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
         description:
             'A mini-notation pattern, made by `$` or `$arrange`. A pattern is the sequencer that plays it: use it wherever a module goes, read its outputs (`_cv`, `_gate`, `_trig`, `_velocity`) and chain any Collection method or module. ' +
             'Every such use of one pattern shares one sequencer, whichever tracks read it. ' +
-            'The pattern methods each give a new pattern; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by whole semitones otherwise, and `.shift` adds volts. To change how a pattern plays, use methods like `.groove(...)` and `.ribbon(...)`. To give it a sequencer of its own, pass it to `$cycle` or call `.cycle(...)`.',
+            'The pattern methods each give a new pattern, but for `.pianoroll` and `.scope`, which draw this one; `.trans` transposes by scale degrees on a `.scale(...)` pattern, or by whole semitones otherwise, and `.shift` adds volts. To change how a pattern plays, use methods like `.groove(...)` and `.ribbon(...)`. To give it a sequencer of its own, pass it to `$cycle` or call `.cycle(...)`.',
         examples: [
             'const seq = $`c e g a`\nmelody: $saw(seq).amp($perc(seq))   // one sequencer: pitch for the saw, triggers for the envelope',
             "melody: $`c3 ~ g3 ~`.fast(2).saw().lpf('800hz')   // pattern methods, then chain modules",
@@ -346,6 +346,21 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
                 example: '$`[c4,e4,g4]`.lanes(4)',
                 name: 'lanes',
                 signature: 'lanes(lanes: number): Pattern',
+            },
+            {
+                description:
+                    'Draw this pattern as a piano roll under the call and give back the pattern itself, so other pattern methods still apply. The roll draws the pattern as it stands at the call. Its options are those of `PianorollConfig`',
+                example:
+                    "$`<c3:M7 a2:m7>`.pianoroll({ color: 'rainbow' }).struct('x ~ x x')",
+                name: 'pianoroll',
+                signature: 'pianoroll(config?: PianorollConfig): this',
+            },
+            {
+                description:
+                    "Draw this pattern's signal on a scope and give back the pattern, so other pattern methods still apply. The scope draws the output the result is first used as. When the result is only changed or read by output, it draws the pitch, or the triggers of a kit; `seq._gate.scope()` picks the output yourself. Its options are those of `ScopeConfig`",
+                example: '$`c4 e4 g4`.scope().fast(2)',
+                name: 'scope',
+                signature: 'scope(config?: ScopeConfig): this',
             },
             {
                 description:

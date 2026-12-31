@@ -258,6 +258,81 @@ describe('a scoped root', () => {
         ).toEqual(['gate', 'gate']);
     });
 
+    test('a scoped pattern takes pattern methods, and draws itself as it was', () => {
+        const { patch } = runPatch(
+            'const seq = $`c e`.scope().fast(2)\nout: $perc(seq)',
+        );
+        const kindOf = (id: string) => {
+            const { params } = patch.modules.find((m) => m.id === id)!;
+            return (params.pattern as { __kind: string }).__kind;
+        };
+        const [lane] = patch.scopes[0].lanes;
+        expect(lane.portName).toBe('cv');
+        expect(kindOf(lane.moduleId)).toBe('ParsedPattern');
+        expect(
+            patch.modules
+                .filter((m) => m.moduleType === '$cycle')
+                .map((m) => kindOf(m.id))
+                .sort(),
+        ).toEqual(['FastPattern', 'ParsedPattern']);
+    });
+
+    test('a scoped pattern shares the sequencer of the pattern', () => {
+        const { patch } = runPatch(
+            'const seq = $`c e`\nout: $saw(seq).amp($perc(seq.scope().scope()))',
+        );
+        expect(
+            patch.modules.filter((m) => m.moduleType === '$cycle'),
+        ).toHaveLength(1);
+        expect(
+            patch.scopes.flatMap((s) => s.lanes.map((l) => l.portName)),
+        ).toEqual(['trig', 'trig']);
+    });
+
+    test('a scoped kit draws what its hits are plugged in as', () => {
+        expect(
+            new Set(
+                scopedPorts(
+                    'const drums = $`bd sd`.kit().scope()\nkick: $tr808.kick(drums.k.bd)',
+                ),
+            ),
+        ).toEqual(new Set(['trig']));
+    });
+
+    test.each([
+        'drums.scope()',
+        'const _ = drums.scope()',
+        'kick: $tr808.kick(drums.scope().fast(2).k.bd)',
+        'snare: $tr808.snare(drums.k.sd.scope().fast(2))',
+        '$cycle(drums).scope()',
+        'drums.fast(2).scope()',
+    ])('a kit never plugged in draws its triggers: %s', (line) => {
+        expect(
+            new Set(
+                scopedPorts(
+                    `const drums = $\`bd sd\`.kit(['bd', 'sd'])\n${line}`,
+                ),
+            ),
+        ).toEqual(new Set(['trig']));
+    });
+
+    test('a kit joined with notes and never plugged in draws the pitch', () => {
+        expect(
+            new Set(scopedPorts("$`bd`.kit(['bd']).concat($`c`).scope()")),
+        ).toEqual(new Set(['cv']));
+    });
+
+    test('a scoped pattern keeps its $cycle settings', () => {
+        const { patch } = runPatch(
+            'const seq = $`c3 e3`.groove(0).lanes(3).scope().fast(2)\nout: $saw(seq)',
+        );
+        const cycles = patch.modules.filter((m) => m.moduleType === '$cycle');
+        expect(cycles).toHaveLength(2);
+        for (const { params } of cycles) {
+            expect(params).toMatchObject({ groove: 0, lanes: 3 });
+        }
+    });
+
     test('a named output draws that output', () => {
         expect(scopedPorts('out: $perc($`0`._gate.scope())')).toEqual(['gate']);
     });

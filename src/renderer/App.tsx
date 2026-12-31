@@ -49,6 +49,7 @@ import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
 import { SessionCloseRequests } from './components/SessionCloseRequests';
+import { SessionReconnectBanner } from './components/SessionReconnectBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
 import { StatusNotice, type Notice } from './components/StatusNotice';
@@ -66,6 +67,8 @@ import { resolvePrettierOptions } from '../shared/dsl/prettierOptions';
 import electronAPI from './electronAPI';
 import { EqPanelController } from './eq/eqPanelController';
 import { KeyframesPanelController } from './keyframes/keyframesPanelController';
+import { PreviewBlocks } from './performance/previewBlocks';
+import { ScopeBlocks } from './performance/scopeBlocks';
 import { useBottomPanel } from './hooks/useBottomPanel';
 import { useKeybindingsFile } from './keybindings/useKeybindingsFile';
 import { useKeymap } from './keybindings/useKeymap';
@@ -136,6 +139,15 @@ function App() {
     const [keyframesController] = useState(createKeyframesController);
     const [mixer] = useState(createMixer);
     const [scopeCanvases] = useState(() => new ScopeCanvases());
+    const [scopeBlocks] = useState(() => new ScopeBlocks(scopeCanvases));
+    const [previewBlocks] = useState(() => new PreviewBlocks());
+    /** What the performance window shows under the code. */
+    const [blockSources] = useState(() => [
+        scopeBlocks,
+        previewBlocks,
+        eqController,
+        keyframesController,
+    ]);
     const [isEngineHealthOpen, setIsEngineHealthOpen] = useState(false);
     const [isModuleProfileOpen, setIsModuleProfileOpen] = useState(false);
     const [isPaletteOpen, setIsPaletteOpen] = useState(false);
@@ -312,14 +324,18 @@ function App() {
     }, [inSession]);
 
     useLayoutEffect(() => {
-        scopeCanvases.setViews(patchUi.scopeViews);
-    }, [scopeCanvases, patchUi.scopeViews]);
+        scopeBlocks.setViews(patchUi.scopeViews, patchUi.scopeDecorations);
+    }, [scopeBlocks, patchUi.scopeViews, patchUi.scopeDecorations]);
+    useLayoutEffect(() => {
+        previewBlocks.setPreviews(patchUi.videoPreviews);
+    }, [previewBlocks, patchUi.videoPreviews]);
     const recording = useRecording();
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const revealInPerformance = usePerformanceWindow({
         activeBufferId,
         bindBuffer: controls.bindBuffer,
+        blockSources,
         buffers,
         buttonDefs: patchUi.buttonDefs,
         editorInstance,
@@ -378,8 +394,8 @@ function App() {
             patch.settleQueuedUpdate(transport);
         },
         pollMeters: isMixerVisible,
-        // Only poll module states while a mounted signal or traced roll reads them.
-        pollModuleStates: () => scopeCanvases.hasMountedRecordedPianoroll(),
+        // Only poll module states while a signal or traced roll on screen reads them.
+        pollModuleStates: () => scopeCanvases.hasShownRecordedPianoroll(),
         running: isClockRunning,
     });
 
@@ -411,6 +427,7 @@ function App() {
 
     const canSave = !isManagedByHost(activeBufferId, session.snapshot);
     useAppCommands(canSave, {
+        cancelQueuedUpdate: () => void patch.cancelQueued(),
         closeActiveBuffer: () => {
             if (activeBufferId) {
                 void files.closeBuffer(activeBufferId);
@@ -476,6 +493,7 @@ function App() {
                 />
             </header>
 
+            <SessionReconnectBanner onLeave={() => void session.leave()} />
             <SessionAssetSyncBanner
                 onCancel={() => void electronAPI.session.cancelAssetSync()}
             />
@@ -525,7 +543,8 @@ function App() {
                             />
                             <PatchEditor
                                 value={patchCode}
-                                runningBufferId={patch.runningBufferId}
+                                highlightedBufferId={patch.highlightedBufferId}
+                                stepLocations={patchUi.stepLocations}
                                 currentFile={activeBufferId}
                                 viewStates={files.viewStates}
                                 openFiles={buffers.map(getBufferId)}

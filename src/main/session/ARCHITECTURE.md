@@ -35,6 +35,31 @@ The host remembers each guest by a key made from a secret on the guest's
 computer and the room code (`installIdentity.ts`). A guest that rejoins gets its
 color and its pending edits back, and no host can recognise it in another room.
 
+A guest that loses the host stays in the session and looks for it until the user
+leaves (`guestConnection.ts`). Its patch plays on, its files stay open, and the
+user can type and stop their own sound. Found again, the host lets it back in
+without the lobby (`hostPeers.ts`), and each goes by the key that the other's
+connection proves it holds (`peerKey.ts`):
+
+- The guest greets no one but its host. Anyone with the room code can say that
+  they serve the room, and could repeat what the guest tells them.
+- The host lets back in only the copy of the app it let in last. If the user
+  joins from a second copy, the first leaves.
+- A host's key is the same each time it hosts a room (`hostSeedFor` in
+  `roomCode.ts`), so it can tell a guest that the session it was in has ended.
+
+Back in, the guest plays what the host plays, a stop included, and opens each file
+again to send what was typed meanwhile (`guestSession.ts`). It can ask for updates,
+new tabs and closes once that is done, as before then they would leave that out. The
+host
+finds each file by its document's ID (`workspaceDoc.ts`), so one that was renamed
+is renamed here too. One that was deleted closes, with what was typed in it, and
+so does one made anew at the same path, whose text would otherwise be there twice.
+
+A guest that is not told that the session has ended looks for the host in vain. So
+a host that ends it, or quits, keeps each connection open until its guest has
+heard, for a second at most (`closeOnceHeard` in `hostJoinGate.ts`).
+
 Each connection carries four channels (`protocol.ts`):
 
 | Channel   | Carries                                                                                                     |
@@ -148,18 +173,38 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    needs anything they were not shown.
 2. **Check.** Run the result without playing it. Any error refuses the update,
    and only the sender sees it.
-3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
-   and builds its modules (`hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
+3. **Fetch.** Guests download the samples they lack (`hostAssetFetches.ts`). The
+   update leaves the line meanwhile and the others go first. Once every guest has
+   them it joins the end of the line, and is composed again on what plays by then,
+   where a control that another update set meanwhile keeps that value.
+   A guest that cannot get a sample stops the update.
+4. **Prepare.** Every computer compiles the text and builds its modules
+   (`hostRunPreparation.ts`, `hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
    `src/main/sessionPatchStaging.ts`). The host waits for all of them, but goes
-   on without a guest that cannot build the patch or has stopped answering. A
-   guest that cannot get a sample stops the update.
-4. **Commit.** The host picks where in the bar count the update lands: the next
+   on without a guest that cannot build the patch or has stopped answering: ten
+   seconds without a word from it, or longer without progress.
+5. **Commit.** The host picks where in the bar count the update lands: the next
    bar, the next beat, or a moment from now (`hostRunClock.ts`). It sends
    everyone the text and that position. Each engine already holds the finished
    patch and swaps it in when the position comes.
 
-Updates from different people land one after another. A newer update by the same
-person, or a stop, takes the place of theirs.
+Updates from different people wait in one line (`hostRunLine.ts`) and land one
+after another. A newer update by the same person, or a stop, takes the place of
+theirs.
+
+An engine holds one waiting patch, and a newer one replaces it and plays its
+edits too. So an update never moves one of the same buffer that waits for its
+bar: it lands with it, or, when it is too late for that bar, commits only once
+that one has landed. An immediate update still plays both at once.
+
+Cancel Queued Update cancels for everyone. It ends the sender's own bar or beat
+update if that is still being prepared, and otherwise the one that waits for its bar,
+whoever sent it, with all that lands with it. The host refuses once the bar is too
+near for word to reach every guest. It remembers what played before the waiting
+update (`standing.ts`) and whose each edit was, so the edits of a cancelled update
+are pending again, along with what was typed since. The cancel names the update that
+plays on, for a guest that never had it: one that joined during the wait got only
+the cancelled one.
 
 ## One clock
 
@@ -187,7 +232,10 @@ code.
   (`hostLiveControl.ts`) and shows in every editor as a preview that is not yet
   in the shared text (`src/renderer/session/yjsPreview.ts`). These messages may
   be dropped, as the next one replaces them. Sound and picture glide between them
-  (`src/renderer/app/remoteControlPreview.ts`).
+  (`src/renderer/app/remoteControlPreview.ts`). Reading a large patch takes too
+  long for each frame, so an editor reads it once to find what the control writes,
+  and again only when other text has changed
+  (`src/renderer/session/shownLiterals.ts`).
 - **While someone holds a control**, it is locked for everyone else
   (`hostControlLocks.ts`). A lock runs out by itself if its holder goes quiet. Each
   level of a video track has a lock of its own; a mute, a solo and a blend are one
@@ -211,7 +259,7 @@ code.
   in it. Text that peers merge, as when one rejoins, counts as typed. See
   [whose edit is whose](changes/ARCHITECTURE.md).
 - **A held `$btn`** is let go for everyone if its holder leaves
-  (`hostHeldGates.ts`).
+  (`heldGates.ts`).
 
 ## Samples
 
@@ -231,7 +279,8 @@ them in a folder laid out like the host's, so patches need no changes.
 - **Only the host changes files.** Give a guest no request that writes, creates,
   renames or deletes anything in the workspace folder.
 - **A peer that vanishes cannot hold anything up.** Its locks, held buttons and
-  place in a preparing update all end when it leaves.
+  place in a preparing update all end when it leaves. One that goes silent without
+  leaving is not waited for again until it is heard from.
 - **All peers run the same version.** A change to the messages changes the topic
   in `roomCode.ts`, so different versions never meet.
 - **Slow work stays off the main thread**, since a stalled one drops

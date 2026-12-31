@@ -8,7 +8,14 @@ interface Socket extends Duplex {
 
 const SecretStream = createRequire(import.meta.url)(
     '@hyperswarm/secret-stream',
-) as new (isInitiator: boolean) => Socket;
+) as {
+    keyPair: (seed?: Uint8Array) => object;
+    new (
+        isInitiator: boolean,
+        rawStream: null,
+        options: { keyPair: object },
+    ): Socket;
+};
 
 /**
  * Carries `from`'s bytes into `to`. Either end closing ends the other cleanly,
@@ -28,6 +35,25 @@ function forward(from: Duplex, to: Duplex): void {
 }
 
 const servers = new Map<string, InMemorySwarm>();
+/** The clients to connect, by the topic they joined. */
+const clients = new Map<InMemorySwarm, string>();
+const offline = new Set<InMemorySwarm>();
+
+/** Ends every connection. The clients there are make no other until `goOnline`. */
+export function goOffline(): void {
+    for (const client of clients.keys()) {
+        offline.add(client);
+        client.drop();
+    }
+}
+
+/** Connects every client to the host that serves its topic. */
+export function goOnline(): void {
+    offline.clear();
+    for (const [client, key] of clients) {
+        client.connectTo(key);
+    }
+}
 
 function topicKey(topic: Uint8Array): string {
     return Buffer.from(topic).toString('hex');
@@ -42,6 +68,12 @@ export class InMemorySwarm extends EventEmitter {
     readonly peers = new Map<string, unknown>();
     private readonly topics = new Set<string>();
     private readonly sockets = new Set<Socket>();
+    private readonly keyPair: object;
+
+    constructor({ seed }: { seed?: Uint8Array } = {}) {
+        super();
+        this.keyPair = SecretStream.keyPair(seed);
+    }
 
     join(
         topic: Uint8Array,
@@ -52,10 +84,8 @@ export class InMemorySwarm extends EventEmitter {
             servers.set(key, this);
             this.topics.add(key);
         } else {
-            const host = servers.get(key);
-            if (host) {
-                queueMicrotask(() => this.connect(host));
-            }
+            clients.set(this, key);
+            queueMicrotask(() => this.connectTo(key));
         }
         return { flushed: async () => {}, refresh: async () => true };
     }
@@ -69,20 +99,33 @@ export class InMemorySwarm extends EventEmitter {
             }
         }
         this.topics.clear();
+        clients.delete(this);
+        this.drop();
+    }
+
+    drop(): void {
         for (const socket of this.sockets) {
             socket.destroy();
         }
         this.sockets.clear();
     }
 
+    connectTo(key: string): void {
+        const host = servers.get(key);
+        if (host && !offline.has(this)) {
+            this.connect(host);
+        }
+    }
+
     private connect(host: InMemorySwarm): void {
-        const client = new SecretStream(true);
-        const server = new SecretStream(false);
+        const client = new SecretStream(true, null, { keyPair: this.keyPair });
+        const server = new SecretStream(false, null, { keyPair: host.keyPair });
         forward(client.rawStream, server.rawStream);
         forward(server.rawStream, client.rawStream);
         this.sockets.add(client);
         host.sockets.add(server);
-        host.emit('connection', server, {});
-        this.emit('connection', client, {});
+        // A swarm hands over a connection once the two ends know each other.
+        server.once('open', () => host.emit('connection', server, {}));
+        client.once('open', () => this.emit('connection', client, {}));
     }
 }

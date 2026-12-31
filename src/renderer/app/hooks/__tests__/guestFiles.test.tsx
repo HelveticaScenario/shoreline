@@ -70,6 +70,7 @@ function setRole(
 const saveFile = vi.fn(async (id?: string) => id);
 const dispatch = vi.fn();
 const discardUnsavedFiles = vi.fn();
+const chooseWorkspace = vi.fn(async () => true);
 const showNotice = vi.fn();
 const showError = vi.fn();
 
@@ -90,7 +91,7 @@ function render(buffers: EditorBuffer[], activeBufferId?: string) {
             workspaceRoot: '/cache/ws',
         });
         const actions = useFileActions({
-            chooseWorkspace: async () => {},
+            chooseWorkspace,
             ensureKeybindingsFile: async () => KEYBINDINGS,
             files: {
                 activeBufferId,
@@ -203,7 +204,7 @@ describe('closing as a guest', () => {
     test('says so when the host cannot be asked', async () => {
         api.session.requestEditorClose.mockRejectedValue(new Error('gone'));
         expect(await close(file(SONG, false))).toBe(false);
-        expect(showError).toHaveBeenCalledWith('Failed to close song.sl');
+        expect(showError).toHaveBeenCalledWith('Failed to close song.sl: gone');
     });
 
     test.each(SESSION_CHANGES)(
@@ -284,7 +285,7 @@ describe('closing with unsaved edits', () => {
         setRole('host');
         api.session.closeSharedEditor.mockRejectedValueOnce(new Error('gone'));
         expect(await close(file(SONG, false))).toBe(false);
-        expect(showError).toHaveBeenCalledWith('Failed to close song.sl');
+        expect(showError).toHaveBeenCalledWith('Failed to close song.sl: gone');
     });
 
     test.each(SESSION_CHANGES)(
@@ -343,9 +344,7 @@ describe('a new untitled buffer in a session', () => {
     test('opens nowhere when the host cannot open it', async () => {
         api.session.createUntitled.mockRejectedValue(new Error('timed out'));
         expect(await openNew()).toEqual([]);
-        expect(showError).toHaveBeenCalledWith(
-            'Failed to open a new patch in this session',
-        );
+        expect(showError).toHaveBeenCalledWith('timed out');
     });
 
     test('is the user’s own once the session is over', async () => {
@@ -358,6 +357,26 @@ describe('a new untitled buffer in a session', () => {
         ]);
         expect(showError).not.toHaveBeenCalled();
     });
+});
+
+describe('opening another workspace', () => {
+    test.each([true, false])(
+        'files keep their edits until a folder is chosen: %s',
+        async (isChosen) => {
+            setRole('host');
+            api.showUnsavedChangesDialog.mockResolvedValue(1);
+            chooseWorkspace.mockImplementationOnce(async () => {
+                expect(discardUnsavedFiles).not.toHaveBeenCalled();
+                return isChosen;
+            });
+            const { actions } = render([file(SONG, true)], SONG);
+            await act(() => actions.switchWorkspace());
+            expect(chooseWorkspace).toHaveBeenCalled();
+            expect(discardUnsavedFiles.mock.calls).toEqual(
+                isChosen ? [[[SONG]]] : [],
+            );
+        },
+    );
 });
 
 describe('leaving the workspace as a guest', () => {

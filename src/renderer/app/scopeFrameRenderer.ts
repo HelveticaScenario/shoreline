@@ -1,25 +1,19 @@
-import type { ScopeActiveMode, ScopeBufferKey } from '@modular/core';
+import type { ScopeActiveMode } from '@modular/core';
 import type { ScopeTriggerMode } from '../../shared/dsl/scopeConstants';
-import { type ScopeTraceLane, drawOscilloscope } from './oscilloscope';
+import { drawOscilloscope } from './oscilloscope';
 import type { ScopeFrames } from './scopeFrames';
+import { type PaneReading, readPane } from './scopeReading';
 import type { ScopeViewRegistry } from './scopeViewRegistry';
 import {
     type PaneRecord,
     mergeActiveMode,
-    optimisticActiveMode,
+    shownActiveMode,
+    shownTriggerLevel,
 } from './scopeViewState';
 
 interface PaneSnapshot {
     pane: PaneRecord;
-    lanes: ScopeTraceLane[];
-    min: number;
-    max: number;
-    msPerFrame: number;
-    timebaseLabel: string | null;
-    triggerLevel: number | null;
-    paneMode: ScopeActiveMode;
-    detectedHz: number | null;
-    chordName: string | null;
+    reading: PaneReading;
 }
 
 interface GroupAgg {
@@ -39,90 +33,12 @@ export function drawScopeFrames(
 
     // Pass 1: gather per-pane traces and aggregate group-level trigger/gate state.
     for (const pane of views.panes.values()) {
-        const lanes: ScopeTraceLane[] = [];
-        const bufferKeys: ScopeBufferKey[] = [];
-        const detectedHzs: number[] = [];
-        let min = Infinity;
-        let max = -Infinity;
-        let msPerFrame = 0;
-        let timebaseLabel: string | null = null;
-        let triggerLevel: number | null = null;
-        let paneMode: ScopeActiveMode = 'roll';
-        let chordName: string | null = null;
-        let allGateOrTrig = true;
-
-        for (const laneKey of pane.laneKeys) {
-            const entry = frames.get(laneKey);
-            if (!entry) {
-                continue;
-            }
-            const { data, key, stats } = entry;
-            lanes.push({ data, stats });
-            bufferKeys.push(key);
-            if (stats.min < min) {
-                min = stats.min;
-            }
-            if (stats.max > max) {
-                max = stats.max;
-            }
-            if (stats.msPerFrame > msPerFrame) {
-                msPerFrame = stats.msPerFrame;
-            }
-            if (stats.timebaseLabel && timebaseLabel === null) {
-                timebaseLabel = stats.timebaseLabel;
-            }
-            if (
-                stats.triggerLevel !== undefined &&
-                stats.triggerLevel !== null &&
-                triggerLevel === null
-            ) {
-                triggerLevel = stats.triggerLevel;
-            }
-            paneMode = mergeActiveMode(paneMode, stats.activeMode ?? 'roll');
-            if (
-                stats.detectedHz !== undefined &&
-                stats.detectedHz !== null &&
-                Number.isFinite(stats.detectedHz) &&
-                stats.detectedHz > 0
-            ) {
-                detectedHzs.push(stats.detectedHz);
-            }
-            if (stats.chordName && chordName === null) {
-                chordName = stats.chordName;
-            }
-            if (stats.outputType !== 'gate' && stats.outputType !== 'trig') {
-                allGateOrTrig = false;
-            }
-        }
-
-        if (lanes.length === 0) {
+        const reading = readPane(pane.laneKeys, frames);
+        if (!reading) {
             continue;
         }
-        pane.lastBufferKeys = bufferKeys;
-
-        // Show detected pitch when single-lane or when all overlaid lanes agree
-        // within 2% (stereo / unison), avoiding a misleading single note on chords.
-        const refHz = detectedHzs[0];
-        const detectedHz =
-            detectedHzs.length > 0 &&
-            detectedHzs.every(
-                (hz) => Math.abs(hz - refHz) / Math.max(refHz, 1e-6) < 0.02,
-            )
-                ? refHz
-                : null;
-
-        snapshots.push({
-            chordName,
-            detectedHz,
-            lanes,
-            max: Number.isFinite(max) ? max : 0,
-            min: Number.isFinite(min) ? min : 0,
-            msPerFrame,
-            pane,
-            paneMode,
-            timebaseLabel,
-            triggerLevel,
-        });
+        pane.lastBufferKeys = reading.bufferKeys;
+        snapshots.push({ pane, reading });
 
         let agg = groupAggs.get(pane.viewKey);
         if (!agg) {
@@ -134,12 +50,12 @@ export function drawScopeFrames(
             };
             groupAggs.set(pane.viewKey, agg);
         }
-        if (!allGateOrTrig) {
+        if (!reading.allGateOrTrig) {
             agg.allGateOrTrig = false;
         }
-        agg.activeMode = mergeActiveMode(agg.activeMode, paneMode);
-        if (agg.triggerLevel === null && triggerLevel !== null) {
-            agg.triggerLevel = triggerLevel;
+        agg.activeMode = mergeActiveMode(agg.activeMode, reading.mode);
+        if (agg.triggerLevel === null && reading.triggerLevel !== null) {
+            agg.triggerLevel = reading.triggerLevel;
         }
         if (pane.chrome.isDraggingTrigger()) {
             agg.dragging = true;
@@ -182,7 +98,7 @@ export function drawScopeFrames(
 
     // Pass 2: draw every canvas with its view's shared range and per-pane stats.
     const updatedGroupBars = new Set<string>();
-    for (const snap of snapshots) {
+    for (const { pane, reading } of snapshots) {
         const {
             chordName,
             detectedHz,
@@ -190,25 +106,14 @@ export function drawScopeFrames(
             max,
             min,
             msPerFrame,
-            pane,
-            paneMode,
             timebaseLabel,
-            triggerLevel,
-        } = snap;
+        } = reading;
         const agg = groupAggs.get(pane.viewKey);
         const state = views.getState(pane.viewKey);
         const range = state?.range ?? [-5, 5];
 
-        const overrideTrig = state?.triggerThresholdOverride ?? null;
-        const effectiveTriggerLevel =
-            triggerLevel !== null && overrideTrig !== null
-                ? overrideTrig
-                : triggerLevel;
-
-        const suppressModeSync = (state?.pendingControlOps ?? 0) > 0;
-        const activeMode = suppressModeSync
-            ? optimisticActiveMode(state!.triggerMode)
-            : paneMode;
+        const triggerLevel = shownTriggerLevel(state, reading.triggerLevel);
+        const activeMode = shownActiveMode(state, reading.mode);
 
         pane.chrome.update({
             activeMode,
@@ -223,15 +128,16 @@ export function drawScopeFrames(
             peakToPeak: max - min,
             range,
             timebaseLabel,
-            triggerLevel: effectiveTriggerLevel,
+            triggerLevel,
         });
 
         const groupBar = state?.groupBar ?? null;
         if (groupBar && !updatedGroupBars.has(pane.viewKey)) {
             updatedGroupBars.add(pane.viewKey);
-            const groupMode = suppressModeSync
-                ? optimisticActiveMode(state!.triggerMode)
-                : (agg?.activeMode ?? activeMode);
+            const groupMode = shownActiveMode(
+                state,
+                agg?.activeMode ?? reading.mode,
+            );
             const justFrozeGroupSingle =
                 state!.lastGroupActiveMode !== 'single' &&
                 groupMode === 'single';
@@ -244,11 +150,11 @@ export function drawScopeFrames(
         pane.lastDraw = {
             lanes,
             range,
-            triggerLevel: effectiveTriggerLevel,
+            triggerLevel,
         };
         drawOscilloscope(lanes, pane.canvas, {
             range,
-            triggerLevel: effectiveTriggerLevel,
+            triggerLevel,
         });
     }
 }

@@ -42,10 +42,6 @@ export function forgetUntitledHistory(bufferId: string): void {
     }
 }
 
-/** What `reply` resolves to, or null when it fails. */
-const orNull = <T>(reply: Promise<T>): Promise<T | null> =>
-    reply.catch(() => null);
-
 interface UseBufferTabsParams {
     buffers: EditorBuffer[];
     activeBufferId: string | undefined;
@@ -151,9 +147,12 @@ export function useBufferTabs({
         }
         const session = currentSessionKey();
         if (session !== null) {
-            const created = await orNull(
-                electronAPI.session.createUntitled(defaultPatch),
-            );
+            let failure: unknown;
+            const created = await electronAPI.session
+                .createUntitled(defaultPatch)
+                .catch((error: unknown) => {
+                    failure = error;
+                });
             if (currentSessionKey() === session) {
                 const id = fromUntitledSessionPath(created?.path);
                 if (id) {
@@ -165,7 +164,9 @@ export function useBufferTabs({
                         type: 'openRemoteUntitled',
                     });
                 } else {
-                    showError('Failed to open a new patch in this session');
+                    showError(
+                        getErrorMessage(failure, 'Failed to open a new patch'),
+                    );
                 }
                 return;
             }
@@ -180,16 +181,30 @@ export function useBufferTabs({
         forgetUntitledHistory(bufferId);
     };
 
+    /** Says why a shared tab stays open, unless its `session` has ended. */
+    const showCloseError = (
+        rel: string,
+        session: string | null,
+        error: unknown,
+    ) => {
+        if (currentSessionKey() === session) {
+            const reason = getErrorMessage(error, 'unknown error');
+            showError(`Failed to close ${sessionTabName(rel)}: ${reason}`);
+        }
+    };
+
     /** Asks the host to close a shared tab, which stays open until it has. */
     const requestClose = async (bufferId: string, rel: string) => {
         const session = currentSessionKey();
-        const asked = await orNull(electronAPI.session.requestEditorClose(rel));
-        if (currentSessionKey() !== session) {
+        const asked = await electronAPI.session
+            .requestEditorClose(rel)
+            .catch((error: unknown) => {
+                showCloseError(rel, session, error);
+            });
+        if (asked === undefined || currentSessionKey() !== session) {
             return;
         }
-        if (asked === null) {
-            showError(`Failed to close ${sessionTabName(rel)}`);
-        } else if (asked) {
+        if (asked) {
             showNotice(`Asked the host to close ${sessionTabName(rel)}`);
         } else {
             closeHere(bufferId);
@@ -204,20 +219,17 @@ export function useBufferTabs({
         const rel = activeSessionBufferPath(bufferId);
         if (rel) {
             const session = currentSessionKey();
-            const closed = await orNull(
-                electronAPI.session.closeSharedEditor(rel, discard),
-            );
+            const closed = await electronAPI.session
+                .closeSharedEditor(rel, discard)
+                .catch((error: unknown) => {
+                    showCloseError(rel, session, error);
+                });
+            if (closed === false && currentSessionKey() === session) {
+                showNotice(
+                    `Kept ${sessionTabName(rel)} open: it has new edits`,
+                );
+            }
             if (!closed) {
-                if (currentSessionKey() !== session) {
-                    return;
-                }
-                if (closed === null) {
-                    showError(`Failed to close ${sessionTabName(rel)}`);
-                } else {
-                    showNotice(
-                        `Kept ${sessionTabName(rel)} open: it has new edits`,
-                    );
-                }
                 return;
             }
         }

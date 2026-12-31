@@ -18,6 +18,7 @@ import { GuestSession } from './guestSession';
 import { HostSession } from './hostSession';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import { askForLocalNetwork } from './localNetworkPermission';
+import { hostSeedFor } from './roomCode';
 import type { SessionHostBridge } from './sessionTypesInternal';
 
 export { normalizeRelativePath };
@@ -47,12 +48,15 @@ function parseBootstrapEnv():
     return nodes.length > 0 ? nodes : undefined;
 }
 
-function createSwarm(): Hyperswarm {
+function createSwarm(seed?: Uint8Array): Hyperswarm {
     const bootstrap = parseBootstrapEnv();
     if (!bootstrap) {
         askForLocalNetwork();
     }
-    const swarm = bootstrap ? new Hyperswarm({ bootstrap }) : new Hyperswarm();
+    const swarm = new Hyperswarm({
+        ...(bootstrap ? { bootstrap } : {}),
+        ...(seed ? { seed } : {}),
+    });
     swarm.on('error', (err) => {
         console.warn('[session] swarm error:', err);
     });
@@ -172,7 +176,8 @@ export class SessionManager {
             this.lastError = undefined;
             const host = new HostSession(
                 this.bridge,
-                createSwarm,
+                (roomCode) =>
+                    createSwarm(hostSeedFor(roomCode, this.installIdentity)),
                 workspaceRoot,
                 options,
             );
@@ -207,7 +212,7 @@ export class SessionManager {
             this.lastError = undefined;
             const guest = new GuestSession(
                 this.bridge,
-                createSwarm,
+                () => createSwarm(),
                 (reason) => {
                     if (this.active === guest && gen === this.lifecycleGen) {
                         void this.leaveSession(reason);
@@ -455,6 +460,13 @@ export class SessionManager {
     requestPlaybackStop(): Promise<SessionPlaybackCommand> {
         return Promise.resolve().then(() =>
             this.requireActive().requestPlaybackStop(),
+        );
+    }
+
+    /** Cancels the update that waits for its bar or beat, for everyone. */
+    cancelQueuedUpdate(): Promise<boolean> {
+        return Promise.resolve().then(() =>
+            this.requireActive().cancelQueuedUpdate(),
         );
     }
 

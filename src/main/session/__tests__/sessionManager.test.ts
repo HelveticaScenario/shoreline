@@ -844,9 +844,8 @@ describe('SessionManager P2P integration (Hyperswarm testnet)', () => {
         // The Guest's own run reaches it over RPC as a typed outcome.
         const cancelRun = guest.requestPlaybackRun('main.sl', 'NextBar');
         await waitFor(() => preparedPaths.includes('wavs/bigC.wav'));
-        await waitFor(() => host.getSnapshot().assetSync !== null);
 
-        // Guest cancels the pending sync — playback must NOT receive a stop command!
+        // Guest cancels the update as it is prepared — playback must NOT receive a stop command!
         const cancelled = await guest.cancelAssetSync();
         expect(cancelled).toBe(true);
         releasePrepare!();

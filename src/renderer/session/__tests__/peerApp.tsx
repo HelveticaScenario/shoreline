@@ -147,8 +147,8 @@ export function PeerApp({ peer }: { peer: Peer }): ReactElement | null {
             }),
         onRemoteFileOpened: files.openRemoteFile,
         onRemoteFileSaved: () => {},
-        onRemotePathDeleted: () => {},
-        onRemotePathRenamed: () => {},
+        onRemotePathDeleted: files.applyRemotePathDeleted,
+        onRemotePathRenamed: files.applyRemotePathRenamed,
         onRemotePlayback: (command) => {
             peer.playbacks.push(command);
         },

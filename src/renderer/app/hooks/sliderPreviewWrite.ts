@@ -1,11 +1,12 @@
+import { failCommit } from '../../../shared/controlCommitValidation';
 import { sliderLiteral } from '../../../shared/dsl/sliderLiteral';
 import { setValue } from '../../../shared/paramOps';
 import type { SliderView } from '../controlBinding';
 import { findControlLiteralEdit } from '../controlLiteral';
 import { setPlayingModuleParam } from '../playingModuleParam';
 import {
-    applySessionCodePreview,
-    getSessionModelText,
+    commitOfEdit,
+    previewSemanticIntent,
 } from '../../session/sessionEditorBinding';
 
 /**
@@ -18,21 +19,26 @@ export function previewSessionSlider(
     newValue: number,
     bufferPath: string,
 ): number {
-    const source = getSessionModelText(bufferPath);
-    const edit =
-        source === null
-            ? null
-            : findControlLiteralEdit(
-                  source,
-                  'sliders',
-                  slider,
-                  shown,
-                  (quote) => sliderLiteral(slider.unit, newValue, quote).text,
-              );
-    if (edit) {
-        applySessionCodePreview(bufferPath, [edit]);
-    }
-    const { volts } = sliderLiteral(slider.unit, newValue, "'");
+    const { group, label, unit } = slider;
+    previewSemanticIntent(
+        bufferPath,
+        { bufferPath, group, kind: 'slider', label, value: newValue },
+        {
+            commit(source) {
+                const edit = findControlLiteralEdit(
+                    source,
+                    'sliders',
+                    slider,
+                    shown,
+                    (quote) => sliderLiteral(unit, newValue, quote).text,
+                );
+                return edit
+                    ? { ...commitOfEdit(source, edit), scale: slider }
+                    : failCommit('missing');
+            },
+        },
+    );
+    const { volts } = sliderLiteral(unit, newValue, "'");
     if (slider.moduleId !== null) {
         void setPlayingModuleParam(
             slider.moduleId,

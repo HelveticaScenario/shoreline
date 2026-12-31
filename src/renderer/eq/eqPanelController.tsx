@@ -15,6 +15,8 @@ import {
 } from '../inlinePanel/InlinePanelHost';
 import type { PanelSetup } from '../inlinePanel/panelSetup';
 import { EQ_PANEL_HEIGHT } from './EqPanel';
+import type { BlockPicture } from '../performance/inlineBlocks';
+import { eqPicture } from './eqPicture';
 import { renderEqPanel } from './eqPanelRender';
 import { editable } from '../inlinePanel/codeWriter';
 import { eqWriter } from './eqCodeWriter';
@@ -164,7 +166,7 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
     /** Feed one scope poll to the panels' spectra. */
     onScopeFrames(frames: ScopeFrames, nowMs: number): void {
         for (const panel of this.panels.values()) {
-            if (!panel.zone) {
+            if (!this.isShown(panel)) {
                 continue;
             }
             const entry = frames.get(panel.spectrumKeys[panel.lane] ?? '');
@@ -174,6 +176,7 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
             panel.spectrum.sampleRate = this.sampleRate;
             if (panel.spectrum.push(entry.data, entry.stats.writtenSamples)) {
                 panel.spectrum.compute(nowMs);
+                this.blocksChanged();
                 for (const cb of panel.frameListeners) {
                     cb();
                 }
@@ -189,6 +192,7 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
                 cb();
             }
         }
+        this.blocksChanged();
     }
 
     /** Live panel state, for tests. */
@@ -236,7 +240,11 @@ export class EqPanelController extends InlinePanelHost<PanelRuntime> {
         return panel;
     }
 
-    render(panel: PanelRuntime): void {
+    protected picture(panel: PanelRuntime): BlockPicture {
+        return eqPicture(panel, this.sampleRate);
+    }
+
+    protected renderZone(panel: PanelRuntime): void {
         renderEqPanel(panel, {
             editable: editable(this, panel),
             sampleRate: this.sampleRate,

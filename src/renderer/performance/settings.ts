@@ -6,7 +6,7 @@ export interface PerformanceViewSettings {
     codeVisible: boolean;
     /** Opacity of the code while it shows, 0 to 1. */
     codeOpacity: number;
-    /** Opacity of the backing behind each line of code and of the cursor line's highlight, 0 to 1. */
+    /** Opacity of the backing behind each line of code, scope and panel, and of the cursor line's highlight, 0 to 1. */
     backing: number;
     font: MonospaceFont;
     /** Font size in points of the performance window. */

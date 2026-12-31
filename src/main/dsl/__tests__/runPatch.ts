@@ -6,7 +6,7 @@ import {
     type DSLExecutionResult,
     executePatchScript,
 } from '../executor';
-import { ARGUMENT_SPANS_KEY } from '../factories';
+import { ARGUMENT_SPANS_KEY } from '../argumentSpans';
 import { patchRefusal } from '../patchRefusal';
 
 /** A WAV file of two channels when its name says stereo, else of one. */

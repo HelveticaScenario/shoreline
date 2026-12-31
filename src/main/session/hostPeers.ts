@@ -11,7 +11,7 @@ import type {
 } from '../../shared/sessionTypes';
 import { sanitizeDisplayName } from './clockSync';
 import type { HostAssetStore } from './hostAssetStore';
-import { flushAndDestroySockets, HostJoinGate } from './hostJoinGate';
+import { closeOnceHeard, HostJoinGate, refuseGuest } from './hostJoinGate';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 import { normalizeRelativePath } from './hostWorkspaceFs';
 import {
@@ -19,18 +19,25 @@ import {
     type SessionChannels,
     type YjsWireMessage,
 } from './protocol';
+import { peerKeyOf } from './peerKey';
 import type { ControlMessage } from './protocolSchemas';
 import { PEER_PALETTE } from '../../shared/palette';
 
 const PEER_COLORS = PEER_PALETTE;
 
 const HELLO_TIMEOUT_MS = 10_000;
+const REPLACED =
+    'You joined this session from another copy of Shoreline, so this one left it.';
 
 export interface ConnectedGuest {
     channels: SessionChannels;
     peer: SessionPeer;
     openFiles: Set<string>;
     activeAssetStreams: Map<string, AbortController>;
+    /** When it last sent anything. */
+    lastHeardMs: number;
+    /** The hashes of the assets it has reported that it holds. */
+    readonly heldAssets: Set<string>;
 }
 
 export interface HostPeerCallbacks {
@@ -67,10 +74,13 @@ export class HostPeerRegistry {
     private readonly pendingSockets = new Set<Duplex>();
     private peers: SessionPeer[];
     private colorCounter = 1;
-    /** Every guest admitted so far, by guest key, so a rejoin restores its id and color. */
+    /**
+     * Every guest admitted so far, by guest key, so a rejoin restores its id and
+     * color. `connectionKey` is that of the copy of the app let in last.
+     */
     private readonly identities = new Map<
         string,
-        { id: string; color: string }
+        { id: string; color: string; connectionKey: string | null }
     >();
     /** What each of those guests goes by, or went by when they left, by peer id. */
     private readonly guestNames = new Map<string, string>();
@@ -190,40 +200,57 @@ export class HostPeerRegistry {
         if (!entry) {
             return false;
         }
-        let identity = this.identities.get(entry.guestKey);
+        const { channels, guestKey, helloT0, onAdmitted, request } = entry;
+        onAdmitted(this.admit(channels, request.name, helloT0, guestKey));
+        return true;
+    }
+
+    /** Lets a guest in, and returns its id. */
+    private admit(
+        channels: SessionChannels,
+        name: string,
+        helloT0: number,
+        guestKey: string,
+    ): string {
+        let identity = this.identities.get(guestKey);
         if (!identity) {
             identity = {
                 color: PEER_COLORS[this.colorCounter++ % PEER_COLORS.length],
+                connectionKey: null,
                 id: randomUUID(),
             };
-            this.identities.set(entry.guestKey, identity);
+            this.identities.set(guestKey, identity);
         }
+        identity.connectionKey = peerKeyOf(channels.socket);
         const { color, id: peerId } = identity;
-        // A guest can rejoin before its dropped connection is noticed.
+        // A guest can rejoin before its dropped connection is noticed. Another
+        // copy of the app can also still be on the old one, and has to leave.
         const stale = this.guests.get(peerId);
         if (stale) {
             this.removeGuest(peerId, stale);
-            stale.channels.socket.destroy();
+            stale.channels.rpc.destroy(new Error(REPLACED));
+            refuseGuest(stale.channels, REPLACED);
         }
         const peer: SessionPeer = {
             color,
             id: peerId,
-            name: entry.request.name,
+            name,
             role: 'guest',
         };
         const guest: ConnectedGuest = {
             activeAssetStreams: new Map(),
-            channels: entry.channels,
+            channels,
+            heldAssets: new Set(),
+            lastHeardMs: Date.now(),
             openFiles: new Set(),
             peer,
         };
         this.guests.set(peer.id, guest);
         this.guestNames.set(peer.id, peer.name);
         this.callbacks.onGuestAdmitted(peer.id, guest);
-        entry.onAdmitted(peer.id);
         this.peers = [...this.peers, peer];
         const welcome = this.callbacks.getWelcomeState();
-        entry.channels.sendControl({
+        channels.sendControl({
             activeEditor: welcome.activeEditor,
             assignedPeerId: peer.id,
             claims: welcome.claims,
@@ -237,13 +264,33 @@ export class HostPeerRegistry {
             openEditors: welcome.openEditors,
             openEditorsRev: welcome.openEditorsRev,
             peers: this.peers,
-            t0: entry.helloT0,
+            t0: helloT0,
             t1: Date.now(),
             type: 'welcome',
         });
         this.broadcastPeers();
         this.callbacks.emitState();
-        return true;
+        return peer.id;
+    }
+
+    /**
+     * Why a guest that says it was in the session of host `rejoins` cannot come
+     * back without the lobby, or null if it can. Its connection proves who it
+     * is: a guest key can be repeated by whoever it was sent to.
+     */
+    private refusalOf(
+        rejoins: string,
+        guestKey: string,
+        socket: Duplex,
+    ): string | null {
+        const identity = this.identities.get(guestKey);
+        if (rejoins !== this.selfId || !identity) {
+            return 'That session has ended. Join again to be in the new one.';
+        }
+        return identity.connectionKey !== null &&
+            identity.connectionKey === peerKeyOf(socket)
+            ? null
+            : REPLACED;
     }
 
     private removeGuest(peerId: string, guest: ConnectedGuest): void {
@@ -299,6 +346,12 @@ export class HostPeerRegistry {
             }
         };
 
+        /** The guest on this connection, unless a newer one took its place. */
+        const currentGuest = (): ConnectedGuest | null => {
+            const guest = peerId === null ? null : this.guests.get(peerId);
+            return guest?.channels.socket === socket ? guest : null;
+        };
+
         let channels: SessionChannels;
         try {
             channels = attachSessionChannels(socket, {
@@ -311,12 +364,9 @@ export class HostPeerRegistry {
                         this.joinGate.removeClosed(pendingJoinId);
                         pendingJoinId = null;
                     }
-                    if (!peerId) {
-                        return;
-                    }
-                    const active = this.guests.get(peerId);
-                    if (active && active.channels.socket === socket) {
-                        this.removeGuest(peerId, active);
+                    const guest = currentGuest();
+                    if (guest) {
+                        this.removeGuest(guest.peer.id, guest);
                     }
                 },
                 onControl: (msg) => {
@@ -331,6 +381,27 @@ export class HostPeerRegistry {
                     ) {
                         clearHelloTimer();
                         this.pendingSockets.delete(socket);
+                        if (msg.rejoins !== undefined) {
+                            // Its text can only be merged into the session it
+                            // was in.
+                            const refusal = this.refusalOf(
+                                msg.rejoins,
+                                msg.guestKey,
+                                socket,
+                            );
+                            if (refusal === null) {
+                                peerId = this.admit(
+                                    channels,
+                                    sanitizeDisplayName(msg.name, 'Guest'),
+                                    msg.t0,
+                                    msg.guestKey,
+                                );
+                            } else {
+                                denied = true;
+                                refuseGuest(channels, refusal);
+                            }
+                            return;
+                        }
                         const reqId = this.joinGate.enqueue(
                             channels,
                             msg.name,
@@ -347,12 +418,17 @@ export class HostPeerRegistry {
                         } else {
                             pendingJoinId = reqId;
                         }
-                    } else if (peerId) {
-                        this.callbacks.onGuestControl(peerId, msg);
+                        return;
+                    }
+                    const guest = currentGuest();
+                    if (guest) {
+                        guest.lastHeardMs = Date.now();
+                        this.callbacks.onGuestControl(guest.peer.id, msg);
                     }
                 },
                 onYjs: (msg) => {
-                    if (!peerId || this.callbacks.isDisposed()) {
+                    const guest = currentGuest();
+                    if (!guest || this.callbacks.isDisposed()) {
                         return;
                     }
                     let normalized: string;
@@ -361,11 +437,11 @@ export class HostPeerRegistry {
                     } catch {
                         return;
                     }
-                    const guest = this.guests.get(peerId);
-                    if (!guest || !guest.openFiles.has(normalized)) {
+                    guest.lastHeardMs = Date.now();
+                    if (!guest.openFiles.has(normalized)) {
                         return;
                     }
-                    this.callbacks.onGuestYjs(peerId, guest, {
+                    this.callbacks.onGuestYjs(guest.peer.id, guest, {
                         filePath: normalized,
                         kind: msg.kind,
                         payload: msg.payload,
@@ -413,7 +489,7 @@ export class HostPeerRegistry {
             }
         }
 
-        await flushAndDestroySockets(endingSockets);
+        await closeOnceHeard(endingSockets);
 
         for (const guest of this.guests.values()) {
             guest.channels.socket.destroy();

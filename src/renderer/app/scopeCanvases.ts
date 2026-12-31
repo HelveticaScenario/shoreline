@@ -1,13 +1,18 @@
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 import type { ScopeView } from '../types/editor';
-import { PianorollCanvases } from './pianoroll/pianorollCanvases';
+import { FrameFeed } from '../video/frameFeed';
+import {
+    type LastPianoroll,
+    PianorollCanvases,
+} from './pianoroll/pianorollCanvases';
 import type { ScopeChrome } from './scopeChrome';
 import { ScopeControls } from './scopeControls';
 import { drawScopeFrames } from './scopeFrameRenderer';
 import type { ScopeFrames } from './scopeFrames';
 import type { ScopeGroupBar } from './scopeGroupBar';
 import { ScopeViewRegistry } from './scopeViewRegistry';
-import type { ScopeZoneHeight } from './scopeViewState';
+import { type PaneReading, readPane } from './scopeReading';
+import type { ScopeViewState, ScopeZoneHeight } from './scopeViewState';
 
 export {
     type ScopeFrames,
@@ -36,29 +41,60 @@ export type ScopeCanvasRegistration =
  * engine.
  */
 export class ScopeCanvases {
+    private readonly changes = new FrameFeed<void>();
     private readonly views = new ScopeViewRegistry();
     private readonly pianorolls = new PianorollCanvases();
     private readonly controls = new ScopeControls(this.views, {
         draw: (frames) => this.draw(frames),
-        redrawLast: () => {
-            if (this.lastFrames) {
-                this.draw(this.lastFrames);
-            }
-        },
+        redrawLast: () => this.draw(this.lastFrames),
     });
-    /** Most recent scope frame snapshot, replayed once after batched pane registration. */
-    private lastFrames: ScopeFrames | null = null;
+    /**
+     * Each lane's latest frame, replayed once after batched pane registration.
+     * A poll can come back without some lanes, or empty while the audio thread
+     * writes the scopes, and those lanes keep the frame they have.
+     */
+    private readonly lastFrames: ScopeFrames = new Map();
     private replayScheduled = false;
 
     /** Take the running patch's views, updating piano rolls and resetting state for changed/removed scopes. */
-    setViews(views: ScopeView[]): void {
+    setViews(views: readonly ScopeView[]): void {
         this.views.setViews(views);
         this.pianorolls.setViews(views);
+        const shown = new Set(views.flatMap((view) => view.laneKeys ?? []));
+        for (const laneKey of this.lastFrames.keys()) {
+            if (!shown.has(laneKey)) {
+                this.lastFrames.delete(laneKey);
+            }
+        }
+        this.changes.publish();
     }
 
-    /** Whether any mounted pianoroll canvas needs live module state polling. */
-    hasMountedRecordedPianoroll(): boolean {
-        return this.pianorolls.hasMountedRecorded();
+    /** Whether any piano roll on screen needs live module state polling. */
+    hasShownRecordedPianoroll(): boolean {
+        return this.pianorolls.hasShownRecorded();
+    }
+
+    /** Whether the performance view shows the views, mounted or not. */
+    setWatched(watched: boolean): void {
+        this.pianorolls.watched = watched;
+    }
+
+    /** Calls `listener` when a view comes, goes or has something new to draw. */
+    readonly onChange = this.changes.subscribe;
+
+    /** The live state of oscilloscope view `key`, once it has been mounted. */
+    stateOf(key: string): ScopeViewState | undefined {
+        return this.views.getState(key);
+    }
+
+    /** The latest frames of the lanes `laneKeys` name, or null before any. */
+    read(laneKeys: readonly string[]): PaneReading | null {
+        return readPane(laneKeys, this.lastFrames);
+    }
+
+    /** The last frame of piano roll `key`. */
+    lastRoll(key: string): LastPianoroll | undefined {
+        return this.pianorolls.lastFrame(key);
     }
 
     /**
@@ -71,6 +107,7 @@ export class ScopeCanvases {
         moduleStates: Record<string, unknown> | null,
     ): void {
         this.pianorolls.draw(transport, moduleStates);
+        this.changes.publish();
     }
 
     /**
@@ -86,7 +123,7 @@ export class ScopeCanvases {
         this.replayScheduled = true;
         queueMicrotask(() => {
             this.replayScheduled = false;
-            if (this.lastFrames && this.views.panes.size > 0) {
+            if (this.lastFrames.size > 0 && this.views.panes.size > 0) {
                 this.draw(this.lastFrames);
             }
             this.pianorolls.redraw();
@@ -122,10 +159,7 @@ export class ScopeCanvases {
         this.controls.bind(viewKey, chrome, newGroupBar);
         this.views.syncViewChrome(viewKey, state);
 
-        if (
-            this.lastFrames &&
-            laneKeys.some((lk) => this.lastFrames!.has(lk))
-        ) {
+        if (laneKeys.some((lk) => this.lastFrames.has(lk))) {
             this.scheduleReplay();
         }
     };
@@ -136,7 +170,10 @@ export class ScopeCanvases {
     };
 
     draw(frames: ScopeFrames): void {
-        this.lastFrames = frames;
+        for (const [laneKey, frame] of frames) {
+            this.lastFrames.set(laneKey, frame);
+        }
         drawScopeFrames(this.views, frames);
+        this.changes.publish();
     }
 }
