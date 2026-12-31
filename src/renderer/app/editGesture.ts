@@ -184,6 +184,11 @@ export class EditGesture {
         }
     }
 
+    /** Whether literal `key` is still as the gesture last wrote or found it. */
+    holds(key: string): boolean {
+        return this.rangeOf(key) !== null;
+    }
+
     /** The gesture is over: format what it reshaped, in the same undo step. */
     end(): void {
         const { model, reshaped } = this;

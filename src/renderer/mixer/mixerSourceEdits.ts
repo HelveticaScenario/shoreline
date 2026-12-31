@@ -15,6 +15,7 @@ import {
 import { runBufferHistory } from '../session/sessionBufferHooks';
 import {
     commitOfEdit,
+    isPreviewWritable,
     previewSemanticIntent,
 } from '../session/sessionEditorBinding';
 import {
@@ -163,14 +164,53 @@ export class MixerSourceEdits {
     }
 
     /**
-     * Whether the code can take the edit `makeEdit` builds for the track named
-     * `key`. In a session it can where this window has no copy to look at.
+     * Whether the code can take `edit` of track `key`'s `control`. In a session
+     * it can where this window has no copy to look at. The patch is not read
+     * for a control whose drag has its literal, as each step of one asks this.
      */
-    canWrite(key: string, makeEdit: MakeTrackEdit): boolean {
+    canWrite(
+        key: string,
+        control: string,
+        edit: Pick<ControlEdit, 'makeEdit' | 'semanticAction'>,
+    ): boolean {
         const model = this.modelFor(key);
         return model
-            ? this.editOf(model, key, makeEdit) !== null
+            ? this.dragHolds(key, control, edit.semanticAction) ||
+                  this.editOf(model, key, edit.makeEdit) !== null
             : this.buffer.sessionPath() !== null;
+    }
+
+    /** Whether the drag of track `key`'s `control` has found the literal that
+     *  `action` writes, and it is still there. */
+    private dragHolds(
+        key: string,
+        control: string,
+        action: MixerControlAction | undefined,
+    ): boolean {
+        const target = this.buffer.sessionPath();
+        if (target === null) {
+            const drag = this.drags.get(dragKey(key, control));
+            return drag?.gesture?.holds(VALUE) ?? false;
+        }
+        return (
+            action !== undefined &&
+            isPreviewWritable(target, this.intentOf(key, action, target))
+        );
+    }
+
+    /** `action` on track `key`, whose code is in `bufferPath`. */
+    private intentOf(
+        key: string,
+        action: MixerControlAction,
+        bufferPath: string,
+    ): SemanticControlIntent {
+        return {
+            action,
+            bufferPath,
+            kind: 'mixer',
+            main: this.store.strip(key)?.main,
+            trackKey: key,
+        };
     }
 
     /** Active session buffer path for the running mixer, or null when solo. */
@@ -327,13 +367,7 @@ export class MixerSourceEdits {
         if (!style || !action) {
             return false;
         }
-        const intent: SemanticControlIntent = {
-            action,
-            bufferPath: target,
-            kind: 'mixer',
-            main: this.store.strip(key)?.main,
-            trackKey: key,
-        };
+        const intent = this.intentOf(key, action, target);
         const anchor = this.labelOffset(key);
         return previewSemanticIntent(target, intent, {
             commit(source) {

@@ -106,6 +106,26 @@ export function getSessionModelText(pathOrBufferId: string): string | null {
     return editorBinding?.getModelText(bufferIdOf(pathOrBufferId)) ?? null;
 }
 
+/** The literals known to be in `source`, the text `bufferId`'s model shows. */
+function shownIn(bufferId: string, source: string): ShownLiterals {
+    const last = shownByBuffer.get(bufferId);
+    return last?.text === source ? last : new ShownLiterals(source);
+}
+
+/**
+ * Whether the literals that `intent` writes are known to be in `bufferPath`'s
+ * model, from previewing the control in the text that it still shows.
+ */
+export function isPreviewWritable(
+    bufferPath: string,
+    intent: SemanticControlIntent,
+): boolean {
+    const source = getSessionModelText(bufferPath);
+    return (
+        source !== null && shownIn(bufferIdOf(bufferPath), source).holds(intent)
+    );
+}
+
 interface IntentPreview {
     /** The call offset in the model text for intents anchored to a call (EQ, keyframes). */
     resolvedAnchor?: number;
@@ -155,8 +175,7 @@ export function previewSemanticIntent(
         return false;
     }
     const bufferId = bufferIdOf(bufferPath);
-    const last = shownByBuffer.get(bufferId);
-    const shown = last?.text === source ? last : new ShownLiterals(source);
+    const shown = shownIn(bufferId, source);
     const known = shown.editsOf(intent);
     if (known) {
         const isShown = applySessionCodePreview(bufferPath, known, owner);

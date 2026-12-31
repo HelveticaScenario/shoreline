@@ -88,6 +88,15 @@ export class ShownLiterals {
         return edits.sort((a, b) => b.start - a.start);
     }
 
+    /** Whether the text is known to have every literal that `intent` writes. */
+    holds(intent: SemanticControlIntent): boolean {
+        const known = this.controls.get(keyOf(intent));
+        const texts = known && literalTexts(intent, known.scale);
+        return (
+            !!texts && [...texts.keys()].every((key) => known.places.get(key))
+        );
+    }
+
     /** The literals once `edits` are made, each in the text the last one left. */
     after(edits: readonly SourceEdit[]): ShownLiterals {
         const next = new ShownLiterals(edits.reduce(applyEdit, this.text));
