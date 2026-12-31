@@ -1,5 +1,5 @@
 //! Decodes the audio track of a media file (mp4, m4v, mov, mkv, webm, ogg,
-//! mp3, flac, wav) into per-channel f32 samples.
+//! opus, mp3, flac, aiff, wav) into per-channel f32 samples.
 
 use std::ffi::c_int;
 use std::fs::File;
@@ -12,12 +12,18 @@ use opusic_c::{
     SampleRate as OpusSampleRate, sys as opus_sys,
 };
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, CODEC_TYPE_OPUS, CodecParameters, DecoderOptions};
+use symphonia::core::codecs::{
+    CODEC_TYPE_MP3, CODEC_TYPE_NULL, CODEC_TYPE_OPUS, CODEC_TYPE_PCM_ALAW, CODEC_TYPE_PCM_F32BE,
+    CODEC_TYPE_PCM_F32LE, CODEC_TYPE_PCM_F64BE, CODEC_TYPE_PCM_F64LE, CODEC_TYPE_PCM_MULAW,
+    CodecParameters, DecoderOptions,
+};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, Packet};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+
+use crate::audio_container::{Container, aiff_frames, ogg_audio_fits_one_page};
 
 /// Longest media audio track that is decoded into memory, in seconds.
 pub(crate) const MAX_MEDIA_DURATION_SECONDS: u64 = 600;
@@ -39,6 +45,9 @@ const SUPPORTED_CODECS: &str = "AAC, ALAC, FLAC, MP3, Opus, Vorbis and PCM";
 pub(crate) struct DecodedAudio {
     pub channels: Vec<Vec<f32>>,
     pub sample_rate: u32,
+    /// Bits per sample the file stores. `None` for a lossy codec, which has no
+    /// fixed depth.
+    pub bit_depth: Option<u32>,
 }
 
 /// Decodes the first audio track of `path`. `Ok(None)` means the file has no
@@ -50,25 +59,24 @@ pub(crate) fn decode_audio(
     path: &Path,
     max_duration_seconds: Option<u64>,
 ) -> Result<Option<DecodedAudio>, String> {
-    let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let read_error = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let mut file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let container = Container::of(&mut file).map_err(read_error)?;
+    let one_page_ogg =
+        container == Container::Ogg && ogg_audio_fits_one_page(&mut file).map_err(read_error)?;
+    let aiff_frames = match container {
+        Container::Aiff => aiff_frames(&mut file).map_err(read_error)?,
+        _ => None,
+    };
     let file_len = file.metadata().map_or(0, |m| m.len());
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut hint = Hint::new();
-    if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(extension);
+    let mut format = probe(path, true)?;
+    // An MP3 that records no padding may state no length either, and its
+    // estimated length must not cut the sound.
+    if format.tracks().iter().any(|track| {
+        track.codec_params.codec == CODEC_TYPE_MP3 && track.codec_params.delay.is_none()
+    }) {
+        format = probe(path, false)?;
     }
-    let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            stream,
-            &FormatOptions {
-                enable_gapless: true,
-                ..Default::default()
-            },
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let mut format = probed.format;
 
     let Some(track) = format.tracks().iter().find(|t| {
         t.codec_params.codec != CODEC_TYPE_NULL
@@ -85,12 +93,14 @@ pub(crate) fn decode_audio(
             &codec_params,
             file_len,
             max_duration_seconds,
+            one_page_ogg,
             path,
         );
     }
     let container_rate = track.codec_params.sample_rate.unwrap_or(0);
     let container_frames = track.codec_params.n_frames;
     let coded_bits_per_sample = track.codec_params.bits_per_coded_sample;
+    let bit_depth = stored_bit_depth(&track.codec_params);
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| {
@@ -152,7 +162,42 @@ pub(crate) fn decode_audio(
         check_duration_limit(&channels, max_frames, max_duration_seconds, path)?;
     }
 
-    Ok(finish_decoded_audio(channels, sample_rate))
+    let stated_frames = aiff_frames.or(container_frames.filter(|_| one_page_ogg));
+    Ok(finish_decoded_audio(
+        channels,
+        sample_rate,
+        bit_depth,
+        stated_frames,
+    ))
+}
+
+/// Opens `path` for demuxing. `gapless` trims the padding its headers record.
+fn probe(path: &Path, gapless: bool) -> Result<Box<dyn FormatReader>, String> {
+    let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(extension);
+    }
+    let options = FormatOptions {
+        enable_gapless: gapless,
+        ..Default::default()
+    };
+    symphonia::default::get_probe()
+        .format(&hint, stream, &options, &MetadataOptions::default())
+        .map(|probed| probed.format)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// Bits per sample `params` states or its codec fixes, or `None` for a codec
+/// with no fixed depth.
+fn stored_bit_depth(params: &CodecParameters) -> Option<u32> {
+    params.bits_per_sample.or(match params.codec {
+        CODEC_TYPE_PCM_F64BE | CODEC_TYPE_PCM_F64LE => Some(64),
+        CODEC_TYPE_PCM_F32BE | CODEC_TYPE_PCM_F32LE => Some(32),
+        CODEC_TYPE_PCM_ALAW | CODEC_TYPE_PCM_MULAW => Some(8),
+        _ => None,
+    })
 }
 
 /// Reads the next packet belonging to `track_id`, returning `Ok(None)` at EOF
@@ -227,13 +272,26 @@ fn check_duration_limit(
     ))
 }
 
-fn finish_decoded_audio(channels: Vec<Vec<f32>>, sample_rate: u32) -> Option<DecodedAudio> {
+/// Cuts `channels` to `stated_frames`, the length the file states when the
+/// demuxer reads past it.
+fn finish_decoded_audio(
+    mut channels: Vec<Vec<f32>>,
+    sample_rate: u32,
+    bit_depth: Option<u32>,
+    stated_frames: Option<u64>,
+) -> Option<DecodedAudio> {
+    if let Some(frames) = stated_frames.filter(|&frames| frames > 0) {
+        for channel in &mut channels {
+            channel.truncate(frames as usize);
+        }
+    }
     if channels.first().is_none_or(Vec::is_empty) {
         return None;
     }
     Some(DecodedAudio {
         channels,
         sample_rate,
+        bit_depth,
     })
 }
 
@@ -460,6 +518,7 @@ fn decode_opus(
     codec_params: &CodecParameters,
     file_len: u64,
     max_duration_seconds: Option<u64>,
+    one_page_ogg: bool,
     path: &Path,
 ) -> Result<Option<DecodedAudio>, String> {
     let header = match codec_params.extra_data.as_deref() {
@@ -519,17 +578,32 @@ fn decode_opus(
         }
         // Trim both header pre-skip and any container-supplied leading trim
         // without double-trimming when a container reports the same skip on
-        // leading packets.
-        let start = pre_skip_remaining
-            .max(packet.trim_start() as usize)
-            .min(frames);
+        // leading packets. When an Ogg stream's audio fits in one page, the
+        // demuxer can report its end padding as a leading trim, so the header
+        // and the stated length settle both ends.
+        let (trim_start, trim_end) = if one_page_ogg {
+            (0, 0)
+        } else {
+            (packet.trim_start() as usize, packet.trim_end() as usize)
+        };
+        let start = pre_skip_remaining.max(trim_start).min(frames);
         pre_skip_remaining = pre_skip_remaining.saturating_sub(start);
-        let end = frames.saturating_sub(packet.trim_end() as usize).max(start);
+        let end = frames.saturating_sub(trim_end).max(start);
         append_frames(&mut channels, &pcm[start * stride..end * stride], stride);
         check_duration_limit(&channels, max_frames, max_duration_seconds, path)?;
     }
 
-    Ok(finish_decoded_audio(channels, OPUS_SAMPLE_RATE))
+    // An Ogg Opus stream's stated length counts the pre-skip (RFC 7845 §4).
+    let stated_frames = codec_params
+        .n_frames
+        .filter(|_| one_page_ogg)
+        .map(|frames| frames.saturating_sub(header.pre_skip as u64));
+    Ok(finish_decoded_audio(
+        channels,
+        OPUS_SAMPLE_RATE,
+        None,
+        stated_frames,
+    ))
 }
 
 #[cfg(test)]
@@ -638,6 +712,14 @@ mod tests {
             out.push(buf);
         }
         out
+    }
+
+    #[test]
+    fn a_codec_that_fixes_its_bit_depth_reports_it() {
+        let depth = |codec| stored_bit_depth(CodecParameters::new().for_codec(codec));
+        assert_eq!(depth(CODEC_TYPE_PCM_F64BE), Some(64));
+        assert_eq!(depth(CODEC_TYPE_PCM_MULAW), Some(8));
+        assert_eq!(depth(CODEC_TYPE_MP3), None);
     }
 
     #[test]
@@ -810,6 +892,7 @@ mod tests {
             &params,
             1024,
             Some(10),
+            false,
             Path::new("ogg.opus"),
         )
         .unwrap()
@@ -850,6 +933,7 @@ mod tests {
             &params,
             1024,
             Some(10),
+            false,
             Path::new("ogg.opus"),
         )
         .unwrap()
@@ -886,7 +970,15 @@ mod tests {
                 .with_sample_rate(OPUS_SAMPLE_RATE)
                 .with_extra_data(opus_head_v1(1, 0, gain_q78));
             let mut reader = VecFormatReader::new(packets);
-            decode_opus(&mut reader, 0, &params, 2048, max_secs, Path::new("t.opus"))
+            decode_opus(
+                &mut reader,
+                0,
+                &params,
+                2048,
+                max_secs,
+                false,
+                Path::new("t.opus"),
+            )
         };
 
         let unity = decode_with(0, Some(10), true).unwrap().unwrap();
@@ -959,6 +1051,7 @@ mod tests {
             &params,
             4096,
             Some(10),
+            false,
             Path::new("quad.opus"),
         )
         .unwrap()

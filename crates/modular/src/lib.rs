@@ -4,6 +4,7 @@ mod alloc_detector;
 mod asset_decode;
 mod asset_preload;
 mod audio;
+mod audio_container;
 mod commands;
 #[cfg(target_os = "macos")]
 mod coreaudio_devices;
@@ -2046,6 +2047,94 @@ mod wav_cache_tests {
         ));
         std::fs::create_dir_all(path.join("wavs")).expect("create workspace");
         path
+    }
+
+    /// The normalised correlation of `samples` with a 440 Hz sine that starts
+    /// at the first sample: 1 when they line up.
+    fn tone_match(samples: &[f32], sample_rate: u32) -> f32 {
+        let (mut dot, mut energy, mut reference) = (0.0f32, 0.0f32, 0.0f32);
+        for (i, &sample) in samples.iter().enumerate() {
+            let sine = (std::f32::consts::TAU * 440.0 * i as f32 / sample_rate as f32).sin();
+            dot += sample * sine;
+            energy += sample * sample;
+            reference += sine * sine;
+        }
+        dot / (energy * reference).sqrt()
+    }
+
+    #[test]
+    fn every_supported_format_loads_with_its_length_and_start_intact() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let workspace = temp_workspace("formats");
+        // Each fixture is the same half second of a 440 Hz sine.
+        for (extension, sample_rate, bit_depth) in [
+            ("aiff", 44_100, 16),
+            ("flac", 44_100, 16),
+            ("mp3", 44_100, 32),
+            ("ogg", 44_100, 32),
+            ("opus", 48_000, 32),
+        ] {
+            let name = format!("/wavs/tone_120bpm.{extension}");
+            std::fs::copy(
+                fixtures.join(format!("tone.{extension}")),
+                workspace.join(&name[1..]),
+            )
+            .expect("copy fixture");
+            let mut cache = WavCache::new(workspace.clone());
+            let info = load(&mut cache, &name).unwrap_or_else(|e| panic!("{extension}: {e}"));
+
+            assert_eq!(info.channels, 2, "{extension}");
+            assert_eq!(info.sample_rate, sample_rate, "{extension}");
+            assert_eq!(info.frame_count, sample_rate / 2, "{extension}");
+            assert_eq!(info.bit_depth, bit_depth, "{extension}");
+            assert_eq!(info.bpm, Some(120.0), "{extension}");
+            assert_eq!(info.bar_count, Some(0.25), "{extension}");
+            let data = &cache.entries[&name].data;
+            let matched = tone_match(data.channel(0), sample_rate);
+            assert!(matched > 0.98, "{extension}: tone match {matched}");
+        }
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// The length in frames of the fixture `name`, loaded as a sample.
+    fn loaded_frames(name: &str) -> u32 {
+        let workspace = temp_workspace("fixture");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+            workspace.join("wavs").join(name),
+        )
+        .expect("copy fixture");
+        let result = load(
+            &mut WavCache::new(workspace.clone()),
+            &format!("/wavs/{name}"),
+        );
+        let _ = std::fs::remove_dir_all(&workspace);
+        result.unwrap_or_else(|e| panic!("{name}: {e}")).frame_count
+    }
+
+    #[test]
+    fn a_chunk_after_an_aiffs_sound_is_not_played() {
+        // A tenth of a second, followed by an ID3 chunk.
+        assert_eq!(loaded_frames("tagged.aiff"), 4410);
+    }
+
+    #[test]
+    fn an_mp3_that_states_no_length_loads_whole() {
+        // Two seconds at a variable bitrate, largest in its first frames, with
+        // no Xing header.
+        let frames = loaded_frames("no-length.mp3");
+        assert!(frames >= 88_200, "frames = {frames}");
+    }
+
+    #[test]
+    fn an_ogg_cut_from_a_longer_one_keeps_its_end() {
+        // Both hold every packet of a four-second stream whose positions start
+        // half a second in, so the first page states less than it holds.
+        assert_eq!(loaded_frames("cut.opus"), 192_000);
+        let frames = loaded_frames("cut.ogg");
+        assert!((176_400..178_448).contains(&frames), "frames = {frames}");
     }
 
     #[test]

@@ -6,19 +6,20 @@ import {
 } from '../../../shared/dsl/trackOptions';
 import { declared, type LibText } from './libText';
 
-/** WAV metadata, tracks, and the options of the methods that end a chain. */
+/** Audio file metadata, tracks, and the options of the methods that end a chain. */
 export const TRACK_TYPES: readonly LibText[] = [
     declared(
         'WavMeta',
         `/**
- * What \`$wavMeta\` reads from a WAV file. Times are in seconds.
+ * What \`$wavMeta\` reads from an audio file. Times are in seconds.
  */
 type WavMeta = {
   readonly path: string;
-  readonly lanes: number;
+  readonly channels: number;
   readonly sampleRate: number;
   readonly frameCount: number;
   readonly duration: number;
+  /** Bits per sample; 32 for MP3, Vorbis and Opus, which store no fixed depth. */
   readonly bitDepth: number;
   /** Root note of the sample, in V/Oct. */
   readonly pitch?: number;
