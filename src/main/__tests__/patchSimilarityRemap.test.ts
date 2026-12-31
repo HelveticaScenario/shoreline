@@ -662,6 +662,55 @@ describe('the state of the modules of an updated patch', () => {
         expect(renamed['lead/$saw-1']).toBe('pad/$saw-1');
     });
 
+    const VOICE = '.plate().wet(2)';
+    const GATED = ".amp($adsr($cycle($('1 0 1 0'))))" + VOICE;
+
+    test.each(['a', 'x'])(
+        'follows a module past one of its type written before it, in a track %s',
+        (name) => {
+            const one = (track: string) =>
+                `${track}: $saw('c2').lpf(300)${VOICE}`;
+            const two = (track: string) =>
+                `${track}: $saw('c2').lpf(5).lpf(300)${VOICE}`;
+            expect(remapOf(one('a'), two(name))).toMatchObject({
+                'a/$lpf-1': `${name}/$lpf-2`,
+            });
+            expect(remapOf(two('a'), one(name))).toMatchObject({
+                'a/$lpf-2': `${name}/$lpf-1`,
+            });
+        },
+    );
+
+    test.each(['a', 'x'])(
+        'stays with the gate of a track %s that gets a pitch pattern',
+        (name) => {
+            expect(
+                remapOf(
+                    `a: $saw('c2')${GATED}`,
+                    `${name}: $saw($cycle($('c2 g2 e2')))${GATED}`,
+                ),
+            ).toMatchObject({ 'a/$cycle-1': `${name}/$cycle-2` });
+        },
+    );
+
+    test.each(['', "\nb: $saw('g4').hpf(900)"])(
+        'follows a one-module track renamed and retuned',
+        (others) => {
+            expect(
+                remapOf(`a: $sine('c2')${others}`, `x: $sine('d2')${others}`),
+            ).toMatchObject({ 'a/$sine-1': 'x/$sine-1' });
+        },
+    );
+
+    test('goes by count for modules of a renamed track that are all alike', () => {
+        const alike = (name: string) =>
+            `${name}: $mix([$noise('white'), $noise('white')]).lpf(300)${VOICE}`;
+        expect(remapOf(alike('a'), alike('x'))).toMatchObject({
+            'a/$noise-1': 'x/$noise-1',
+            'a/$noise-2': 'x/$noise-2',
+        });
+    });
+
     test('follows a module moved between a track and a new const', () => {
         const inline = 'pad: $lpf($saw("c2"), "500hz")';
         const extracted = 'const s = $saw("c2")\npad: $lpf(s, "500hz")';
