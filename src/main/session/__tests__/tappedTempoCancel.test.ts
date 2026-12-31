@@ -63,6 +63,19 @@ describe('a tempo tapped while an update waits for its bar', () => {
         expect(playback.cancellable).toBeNull();
     });
 
+    it('moves the patch that plays until another replaces it', () => {
+        plays(OTHER, at(100), 100, 'NextBar');
+        const before = bar();
+        tap(SONG, 60);
+        expect(clocks.at(-1)).toMatchObject({ nextTempo: 100, tempo: 60 });
+        expect(bar()).toBeCloseTo(before);
+        vi.setSystemTime(START + 200);
+        const later = bar();
+        expect(playback.cancelWaiting('ben')).toBe(true);
+        expect(playback.getClock().tempo).toBe(60);
+        expect(bar()).toBeCloseTo(later);
+    });
+
     it('waits with a patch that replaces another', () => {
         plays(OTHER, at(100), 100, 'NextBar');
         const before = bar();
@@ -71,5 +84,19 @@ describe('a tempo tapped while an update waits for its bar', () => {
         expect(playback.cancelWaiting('ben')).toBe(true);
         expect(playback.getClock().tempo).toBe(120);
         expect(bar()).toBeCloseTo(before);
+    });
+});
+
+describe('a tempo tapped while a run is prepared', () => {
+    it('gives way to one another run set since', () => {
+        const slow = playback.expectRun(SONG);
+        slow.plays(at(120, 'd2'));
+        tap(SONG, 90);
+        expect(slow.landingTransport.tempo).toBe(90);
+        plays(SONG, at(100), 100, 'Immediate');
+        slow.plays(at(100, 'd2'));
+        slow.transport = { denominator: 4, numerator: 4, tempo: 100 };
+        playback.finalizeRun(slow, 'Immediate', 'ana');
+        expect(playback.getClock().tempo).toBe(100);
     });
 });

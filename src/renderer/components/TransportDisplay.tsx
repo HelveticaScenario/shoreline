@@ -29,6 +29,12 @@ function TempoButton({ bpm }: { bpm: number | null }) {
                     tap(event.nativeEvent);
                 }
             }}
+            // Enter held down clicks over and over, but is one tap.
+            onKeyDown={(event) => {
+                if (event.key === 'Enter' && event.repeat) {
+                    event.preventDefault();
+                }
+            }}
             // Only a key's click has no pointer press before it.
             onClick={(event) => {
                 if (event.detail === 0) {

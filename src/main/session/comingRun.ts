@@ -3,7 +3,10 @@ import {
     withControlPlaying,
 } from '../../shared/playingControls';
 import { computeSemanticControlCommit } from '../../shared/controlCommit';
-import type { SemanticControlIntent } from '../../shared/sessionTypes';
+import type {
+    SemanticControlIntent,
+    TempoControl,
+} from '../../shared/sessionTypes';
 import type { PatchTransport } from './sessionTypesInternal';
 
 type Move = readonly [SemanticControlIntent, PlayingControlOptions];
@@ -17,7 +20,7 @@ export class ComingRun {
     transport: PatchTransport = { denominator: 4, numerator: 4, tempo: 120 };
     /** The tempo it was last moved to, which `transport`, read from what it
      *  plays at some point, can lack. */
-    private movedTempo: number | null = null;
+    private movedTempo: TempoControl | null = null;
     private code: string | null = null;
     /** The controls that moved since it was asked for. */
     private moves: readonly Move[] = [];
@@ -32,12 +35,14 @@ export class ComingRun {
         return this.code;
     }
 
-    /** `transport`, at the tempo its control was last left at. */
+    /** `transport`, at the tempo its control was last left at if its code still has that. */
     get landingTransport(): PatchTransport {
-        return {
-            ...this.transport,
-            tempo: this.movedTempo ?? this.transport.tempo,
-        };
+        const { movedTempo, source, transport } = this;
+        const isInCode =
+            movedTempo !== null &&
+            computeSemanticControlCommit(source, movedTempo).result.reason ===
+                'no-change';
+        return isInCode ? { ...transport, tempo: movedTempo.value } : transport;
     }
 
     /** Takes `source`, of the text as it was when the run was asked for, as what it plays. */
@@ -64,17 +69,12 @@ export class ComingRun {
     /** Writes a control that moved in what it plays. */
     move(...move: Move): void {
         this.moves = [...this.moves, move];
-        if (this.code === null) {
-            return;
-        }
         const [intent] = move;
-        if (
-            intent.kind === 'tempo' &&
-            computeSemanticControlCommit(this.code, intent).result.reason !==
-                'missing'
-        ) {
-            this.movedTempo = intent.value;
+        if (intent.kind === 'tempo') {
+            this.movedTempo = intent;
         }
-        this.code = afterMove(this.code, move);
+        if (this.code !== null) {
+            this.code = afterMove(this.code, move);
+        }
     }
 }

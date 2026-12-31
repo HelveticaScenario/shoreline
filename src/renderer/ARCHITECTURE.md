@@ -180,9 +180,12 @@ The mixers (`mixer/MixerController.ts`), the control panel
    records still have it.
 
 Tapping the tempo, with its key or in the header (`app/tapTempo.ts`,
-`app/tempoChange.ts`), is a control move too: the engine's clock takes the value, `$setTempo` is rewritten or added, and a
-run of taps is one undo step. While nothing plays, only the shown buffer's code
-changes. In a session the host writes the code and moves everyone's clock.
+`app/tempoChange.ts`), is a control move too: the engine's clock takes the value,
+and `$setTempo` is rewritten or added. A run of taps is one undo step, but the
+buffer's doc takes each tap at once, so text typed between them comes after them.
+While nothing plays, only the code of the patch the editor shows changes, and a run
+of it already sent takes the tempo once it plays. In a session the host writes the
+code, moves everyone's clock and tells every window.
 
 The mixers' faders and knobs share their gestures (`mixer/useControlGesture.ts`): a
 drag and a key held down each end in one commit. In a session, moving a control

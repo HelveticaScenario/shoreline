@@ -244,7 +244,7 @@ export function commitSessionControl(
     }
     return api.session.commitControl(intent).catch(() => ({
         applied: false,
-        reason: 'missing' as const,
+        reason: 'unreachable' as const,
     }));
 }
 

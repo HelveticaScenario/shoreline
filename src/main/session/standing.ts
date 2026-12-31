@@ -8,7 +8,7 @@ import type {
     SessionPlaybackCommand,
 } from '../../shared/sessionTypes';
 import { hostMsAtBar, settleClockAtHostMs } from './clockSync';
-import { retimeClock } from './hostRunClock';
+import { retimeActive, retimeClock } from './hostRunClock';
 import { matchesOrUnder, remapPath } from './sessionPathMaps';
 
 /** What plays, or will once the run that waits for its bar lands. */
@@ -65,7 +65,26 @@ export function withTempo(
     if (settled.tempo === tempo && (settled.nextTempo ?? tempo) === tempo) {
         return standing;
     }
-    const clock = retimeClock(settled, now, tempo);
+    return withClock(standing, retimeClock(settled, now, tempo), now);
+}
+
+/** `standing`, whose run waits to replace another patch, with that patch at `tempo`
+ *  from `now` until it does. */
+export function withTempoUntilLanding(
+    standing: Standing,
+    tempo: number,
+    now: number,
+): Standing {
+    return standing.clock.tempo === tempo
+        ? standing
+        : withClock(standing, retimeActive(standing.clock, now, tempo), now);
+}
+
+function withClock(
+    standing: Standing,
+    clock: SessionClockState,
+    now: number,
+): Standing {
     const { lastPlayback: last } = standing;
     // A run that waits for its bar lands by the clock it plays with.
     const isWaiting =

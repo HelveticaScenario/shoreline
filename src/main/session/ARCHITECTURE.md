@@ -205,6 +205,8 @@ Tapping the tempo changes it without an update. The host moves its clock from th
 same place in the bar, a change that waits for its bar included, and sends it to
 every guest as a `clock` message. What a cancel would go back to takes the tempo too.
 A patch that waits to replace another takes it when it lands.
+The host also tells everyone, whoever tapped included, the tempo it wrote in the
+code, so when several tap at once all end at the one in the text.
 
 Guests measure how far their computer's time is from the host's by exchanging
 pings, trusting the quickest replies most (`guestClockSync.ts`, `clockSync.ts`).

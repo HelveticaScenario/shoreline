@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { commitControl, sendLiveControl, setModuleParam } = vi.hoisted(() => ({
+const { commitControl, setModuleParam } = vi.hoisted(() => ({
     commitControl: vi.fn(),
-    sendLiveControl: vi.fn(async () => {}),
     setModuleParam: vi.fn(),
 }));
 vi.mock('../../electronAPI', () => ({
@@ -15,6 +14,7 @@ import * as sessionBridge from '../../session/sessionBridge';
 import {
     beginSlotRun,
     clearSlotRunState,
+    closeSlotRunBuffer,
     getSlotRunState,
     recordSlotRun,
 } from '../slotRunState';
@@ -29,7 +29,7 @@ const play = (source: string) =>
     recordSlotRun(beginSlotRun({ bufferId: SONG, source, sourceId: 'song' }));
 
 /** Tempo changes with `source` open as the song and shown. */
-function open(source: string | null) {
+function open(source: string | null, activeBufferId = SONG) {
     const document = source === null ? null : boundTextModel(source);
     const changes = new TempoChanges();
     const showError = vi.fn();
@@ -37,9 +37,10 @@ function open(source: string | null) {
     return {
         change: (bpm: number) =>
             changes.change(bpm, {
-                activeBufferId: SONG,
+                activeBufferId,
                 editor: null,
-                modelOf: (id) => (id === SONG && document?.model) || null,
+                modelOf: (id) =>
+                    (id === activeBufferId && document?.model) || null,
                 showError,
                 showTempo,
             }),
@@ -109,6 +110,67 @@ describe('a tapped tempo', () => {
         expect(song.showTempo).toHaveBeenCalledWith(90);
     });
 
+    it('comes before what is typed right after it', async () => {
+        const song = open(SOURCE);
+        play(SOURCE);
+        await song.change(80);
+        const { document } = song;
+        const { model } = document!;
+        const end = model.getFullModelRange().getEndPosition();
+        const typed = {
+            range: {
+                endColumn: end.column,
+                endLineNumber: end.lineNumber,
+                startColumn: end.column,
+                startLineNumber: end.lineNumber,
+            },
+            text: '// typed',
+        };
+        model.pushEditOperations(null, [typed], () => null);
+        document!.undo();
+        expect(model.getValue()).toBe(at(80));
+        document!.undo();
+        expect(model.getValue()).toBe(SOURCE);
+    });
+
+    it('leaves a file that is no patch alone', async () => {
+        const keys = open('[]\n', '/u/keybindings.json');
+        await keys.change(90);
+        expect(keys.document!.model.getValue()).toBe('[]\n');
+        expect(keys.showTempo).not.toHaveBeenCalled();
+    });
+
+    it('changes only what plays once its untitled buffer has closed', async () => {
+        const song = open(SOURCE);
+        recordSlotRun(
+            beginSlotRun({
+                bufferId: 'untitled-1',
+                source: SOURCE,
+                sourceId: 'song',
+            }),
+        );
+        closeSlotRunBuffer('untitled-1');
+        await song.change(90);
+        expect(setModuleParam.mock.calls).toEqual([TEMPO_90]);
+        expect(song.document!.model.getValue()).toBe(SOURCE);
+        expect(song.showTempo).not.toHaveBeenCalled();
+    });
+
+    it('reaches a first run that was sent before it', async () => {
+        const song = open(SOURCE);
+        const run = beginSlotRun({
+            bufferId: SONG,
+            source: SOURCE,
+            sourceId: 'song',
+        });
+        await song.change(80);
+        await song.change(90);
+        expect(setModuleParam).not.toHaveBeenCalled();
+        recordSlotRun(run);
+        expect(setModuleParam.mock.calls).toEqual([TEMPO_90]);
+        expect(getSlotRunState().source).toBe(at(90));
+    });
+
     it('changes what plays when its buffer is closed', async () => {
         const song = open(null);
         play(SOURCE);
@@ -134,27 +196,33 @@ describe('a tapped tempo in a session', () => {
             'song.sl',
         );
         vi.stubGlobal('window', {
-            electronAPI: { session: { commitControl, sendLiveControl } },
+            electronAPI: { session: { commitControl } },
         });
     });
 
-    it('goes to the host, and then to every peer', async () => {
+    it('goes to the host, which tells this window too', async () => {
         commitControl.mockResolvedValue({ applied: true });
         const song = open(SOURCE);
         play(SOURCE);
         await song.change(90);
         expect(commitControl.mock.calls).toEqual([[intent]]);
-        expect(sendLiveControl.mock.calls).toEqual([[intent]]);
         expect(setModuleParam).not.toHaveBeenCalled();
-        expect(getSlotRunState().source).toBe(at(90));
+        expect(getSlotRunState().source).toBe(SOURCE);
+        expect(song.showError).not.toHaveBeenCalled();
     });
 
-    it('reaches no peer when the host refuses it', async () => {
-        commitControl.mockResolvedValue({ applied: false, reason: 'missing' });
+    it('says whether the code or the connection is in the way', async () => {
         const song = open(SOURCE);
         play(SOURCE);
+        commitControl.mockResolvedValue({ applied: false, reason: 'missing' });
         await song.change(90);
-        expect(sendLiveControl).not.toHaveBeenCalled();
-        expect(song.showError).toHaveBeenCalledOnce();
+        expect(song.showError).toHaveBeenLastCalledWith(
+            expect.stringContaining('plain number'),
+        );
+        commitControl.mockRejectedValue(new Error('timeout'));
+        await song.change(90);
+        expect(song.showError).toHaveBeenLastCalledWith(
+            expect.stringContaining('reach the host'),
+        );
     });
 });

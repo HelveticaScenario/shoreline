@@ -73,6 +73,26 @@ export function landingToAwait(
 }
 
 /**
+ * `clock`, settled at `now`, with its active segment at `tempo` from then on, from
+ * the same place in the bar. A pending change keeps its bar and its tempo.
+ */
+export function retimeActive(
+    clock: SessionClockState,
+    now: number,
+    tempo: number,
+): SessionClockState {
+    // Playback still on its way starts at the time it was given.
+    const isUnderWay = clock.playing && now > clock.originHostMs;
+    return {
+        ...clock,
+        ...(isUnderWay
+            ? { originBar: barAtHostMs(clock, now), originHostMs: now }
+            : {}),
+        tempo,
+    };
+}
+
+/**
  * `clock`, settled at `now`, at `tempo` from then on. The bar carries on from
  * where it is, and a pending change keeps its bar and takes the tempo too. While
  * another patch plays until that change, only the change takes it.
@@ -85,15 +105,9 @@ export function retimeClock(
     if (clock.nextResetBar) {
         return { ...clock, nextTempo: tempo };
     }
-    // Playback still on its way starts at the time it was given.
-    const isUnderWay = clock.playing && now > clock.originHostMs;
     return {
-        ...clock,
-        ...(isUnderWay
-            ? { originBar: barAtHostMs(clock, now), originHostMs: now }
-            : {}),
+        ...retimeActive(clock, now, tempo),
         ...(clock.nextTempo === undefined ? {} : { nextTempo: tempo }),
-        tempo,
     };
 }
 

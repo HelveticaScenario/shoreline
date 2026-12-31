@@ -30,6 +30,7 @@ import {
     withPathDeleted,
     withPathRenamed,
     withTempo,
+    withTempoUntilLanding,
 } from './standing';
 
 /** A run that waits for its bar, and what cancelling it goes back to. */
@@ -225,7 +226,16 @@ export class HostPlaybackController {
     private retime(normalizedPath: string, tempo: number): void {
         const now = Date.now();
         const { clock } = this;
+        const waiting =
+            this.waiting && now < this.waiting.landsMs ? this.waiting : null;
+        const isReplaced =
+            waiting !== null &&
+            this.activeBufferPath !== normalizedPath &&
+            playingSourceIn(waiting.before, normalizedPath) !== null;
         this.change((each) => withTempo(each, normalizedPath, tempo, now));
+        if (isReplaced) {
+            this.standing = withTempoUntilLanding(this.standing, tempo, now);
+        }
         if (this.clock === clock) {
             return;
         }

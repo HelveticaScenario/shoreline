@@ -34,7 +34,7 @@ interface BufferGestureHook {
         edits: readonly SourceEdit[],
         write: () => void,
     ): void;
-    land(uri: BufferUri): void;
+    land(uri: BufferUri, joinsLast: boolean): void;
     formatInGesture(uri: BufferUri, fn: () => void): void;
     runHistory(bufferId: string, command: 'undo' | 'redo'): void;
     stopUndoCapturing(uri: BufferUri): void;
@@ -63,9 +63,10 @@ export function previewBufferGesture(
     }
 }
 
-/** Put the buffer's gesture previews in its doc, as one undo step. */
-export function landBufferGesture(uri: BufferUri): void {
-    bufferGestureHook?.land(uri);
+/** Put the buffer's gesture previews in its doc, as one undo step, or if it
+ *  `joinsLast`, in the step of the gesture that landed last. */
+export function landBufferGesture(uri: BufferUri, joinsLast = false): void {
+    bufferGestureHook?.land(uri, joinsLast);
 }
 
 /** Run `fn`, which formats what the last gesture wrote, in its undo step. */

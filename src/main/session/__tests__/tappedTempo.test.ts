@@ -41,6 +41,30 @@ describe('a tapped tempo', () => {
         });
     });
 
+    it('ends the same for everyone when two tap at once', async () => {
+        sim = await createHostSim({ [SONG]: at(120) });
+        await sim.run('ana', SONG);
+        const sent = vi.spyOn(sim.host.peerRegistry, 'broadcastControl');
+        await Promise.all([tap(90), tap(100, 'ben')]);
+        const told = sent.mock.calls.flatMap(([message, except]) =>
+            message.type === 'controlApply' && message.event.kind === 'tempo'
+                ? [[message.event.value, except]]
+                : [],
+        );
+        expect(told).toEqual([
+            [90, undefined],
+            [100, undefined],
+        ]);
+
+        sim.host.onControlApply(
+            { bufferPath: SONG, kind: 'tempo', value: 90 },
+            'ana',
+        );
+        expect(clock().tempo).toBe(100);
+        expect(sim.text(SONG)).toBe(at(100));
+        expect(sim.host['playback'].playingSource(SONG)).toBe(at(100));
+    });
+
     it('is added to a patch that sets none', async () => {
         sim = await createHostSim({ [SONG]: "bass: $saw('c2')\n" });
         await sim.run('ana', SONG);

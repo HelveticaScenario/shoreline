@@ -308,7 +308,9 @@ export interface ControlCommitResult {
         | 'syntax-guard'
         | 'no-change'
         | 'invalid'
-        | 'locked';
+        | 'locked'
+        /** The host did not answer. */
+        | 'unreachable';
 }
 
 /**

@@ -152,15 +152,16 @@ export class YjsDocPreviews {
 
     /**
      * Land this peer's previews (e.g. a finished slider drag) in `relPath`'s
-     * `Y.Doc` as one undo step. Returns true when a hydrated doc and its
-     * model agree on the result, false when there is no such pair.
+     * `Y.Doc` as one undo step, see `commitLocalPreview`. Returns true when a
+     * hydrated doc and its model agree on the result, false when there is no
+     * such pair.
      */
-    syncLocalPreviewToYjs(relPath: string): boolean {
+    syncLocalPreviewToYjs(relPath: string, joinsLast = false): boolean {
         const entry = this.hydrated(relPath);
         if (!entry || !this.modelOf(relPath)) {
             return false;
         }
-        if (commitLocalPreview(entry)) {
+        if (commitLocalPreview(entry, joinsLast)) {
             this.host.onDocChanged(entry.path);
         }
         return true;

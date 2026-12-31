@@ -26,6 +26,7 @@ import { HostControlCommitQueue } from './hostControlQueue';
 import { HostFileStore } from './hostFileStore';
 import { HeldGates } from './heldGates';
 import {
+    announceTempo,
     applyHostControlEvent,
     type HostControlDeps,
     moveControlsInRuns,
@@ -219,7 +220,12 @@ export class HostSession implements HostRpcTarget {
             getCodeStyle: () => this.bridge.getCodeStyle(),
             isDisposed: () => this.disposed,
             loadFile: (norm) => this.files.loadFile(norm),
-            playControl: (intent) => playControl(this.controlDeps, intent),
+            playControl: (intent, author) => {
+                playControl(this.controlDeps, intent);
+                if (intent.kind === 'tempo') {
+                    announceTempo(this.controlDeps, intent, author);
+                }
+            },
         });
         this.peerRegistry = new HostPeerRegistry(
             options.displayName,

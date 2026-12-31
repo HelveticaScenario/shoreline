@@ -72,6 +72,23 @@ describe('tapping the tempo', () => {
         expect(tapTempo).toHaveBeenCalledOnce();
     });
 
+    it('takes Enter held on the button once', () => {
+        const enter = (repeat: boolean) =>
+            new KeyboardEvent('keydown', {
+                bubbles: true,
+                cancelable: true,
+                key: 'Enter',
+                repeat,
+            });
+        const first = enter(false);
+        const held = enter(true);
+        send(first);
+        send(held);
+        // The browser clicks for each press that is not cancelled.
+        expect(first.defaultPrevented).toBe(false);
+        expect(held.defaultPrevented).toBe(true);
+    });
+
     it('takes its shortcut, once however long it is held', () => {
         const key = (repeat: boolean) =>
             new KeyboardEvent('keydown', {

@@ -14,8 +14,8 @@ export interface HostControlQueueDeps {
         normalizedPath: string,
     ) => Promise<{ content: string; savedContent: string; state: Uint8Array }>;
     getCodeStyle: () => CodeStyle;
-    /** Writes a control in what plays, before the text changes. */
-    playControl: (intent: SemanticControlIntent) => void;
+    /** Writes a control `authorPeerId` set in what plays, before the text changes. */
+    playControl: (intent: SemanticControlIntent, authorPeerId?: string) => void;
 }
 
 /**
@@ -82,7 +82,7 @@ export class HostControlCommitQueue {
             );
             // What plays can differ from a text that has the value already.
             if (result.applied || result.reason === 'no-change') {
-                this.deps.playControl(normalized);
+                this.deps.playControl(normalized, authorPeerId);
             }
             if (result.applied && edits && edits.length > 0) {
                 this.deps.docs.applyHostAtomicEdits(
