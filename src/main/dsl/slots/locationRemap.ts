@@ -6,7 +6,7 @@ import {
     type PatchLocation,
 } from '@shoreline/lang';
 import type { DSLExecutionResult } from '../executor';
-import { ARGUMENT_SPANS_KEY, type ArgumentSpans } from '../factories';
+import { ARGUMENT_SPANS_KEY, type ArgumentSpans } from '../argumentSpans';
 import { buildOffsetMapper } from './offsetMapper';
 
 export function editorTreeOf(source: string): PatchDocumentTree {
