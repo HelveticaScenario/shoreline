@@ -11,10 +11,8 @@ import type {
     SessionPlaybackCommand,
 } from '../../../shared/sessionTypes';
 import {
-    currentSessionKey,
     fromSessionBufferPath,
     getSessionBridgeState,
-    isGuestSession,
     isInMultiplayerSession,
     toSessionBufferPath,
 } from '../../session/sessionBridge';
@@ -55,7 +53,6 @@ import { neededEditsMessage } from '../neededEdits';
 import { remapPath } from '../remapPath';
 import { runActivity } from '../runActivity';
 import { type RunBuffer, saveRunBuffers } from '../runBuffers';
-import { SessionPlayhead } from '../sessionPlayhead';
 import type { PatchErrors } from './usePatchErrors';
 
 /** The buffer the running patch came from, or nulls while none runs. */
@@ -73,15 +70,6 @@ const withBufferMoved = (
     bufferId: running.bufferId && remapPath(running.bufferId, oldPath, newPath),
     sourceId: running.sourceId && remapPath(running.sourceId, oldPath, newPath),
 });
-
-/** The patch a session returns to when its queued update is cancelled. */
-type SessionPlaying = Extract<
-    SessionPlaybackCommand,
-    { kind: 'cancel' }
->['playing'];
-
-/** How often a session's cancel looks for what became of its update. */
-const CANCEL_POLL_MS = 50;
 
 /** The active editor, when it shows buffer `bufferId`. */
 export function editorShowing(
@@ -158,20 +146,11 @@ export function usePatchRunner({
         clickMark: number;
         previousRunning: RunningBuffer;
         slotRun: PendingSlotRun;
-        sessionSeq: number | undefined;
     } | null>(null);
     const buffersRef = useRef(buffers);
     useEffect(() => {
         buffersRef.current = buffers;
     }, [buffers]);
-    /** What a session cancelled its queued update back to, while the audio
-     *  thread may still apply that update first. */
-    const cancelledToRef = useRef<SessionPlaying | null>(null);
-    const playheadRef = useRef(new SessionPlayhead());
-    /** Synced runs compiling, which a cancelled update may be among. */
-    const compilingRef = useRef(0);
-    /** Runs of this window's own compiling for the next bar or beat. */
-    const compilingOwnRef = useRef(0);
     const lastResultRef = useRef<DSLExecuteResult | null>(null);
     /** Bumped by each show and stop, so what the engine answers for an
      *  earlier show is ignored. */
@@ -357,13 +336,10 @@ export function usePatchRunner({
         result: DSLExecuteResult,
         {
             clickMark,
-            sessionSeq,
             slotRun,
             wasPlaying = false,
         }: {
             clickMark: number;
-            /** The `seq` of a run the session's host sent. */
-            sessionSeq?: number;
             slotRun: PendingSlotRun;
             /** Whether it played before this window loaded. */
             wasPlaying?: boolean;
@@ -396,10 +372,6 @@ export function usePatchRunner({
             bufferId,
             sourceId,
         );
-        // A run of this window's own replaces what the session plays here.
-        if (sessionSeq === undefined) {
-            cancelledToRef.current = null;
-        }
         // A queued update that was never applied gives way to this one.
         if (pendingRef.current) {
             disposePatchUi(pendingRef.current.ui);
@@ -411,14 +383,12 @@ export function usePatchRunner({
             pendingRef.current = {
                 clickMark,
                 previousRunning,
-                sessionSeq,
                 slotRun,
                 ui,
                 updateId: result.updateId,
             };
         } else {
             pendingRef.current = null;
-            playheadRef.current.applied(sessionSeq);
             errors.clear();
             recordSlotRun(slotRun, wasPlaying);
             show(ui, clickMark);
@@ -434,9 +404,8 @@ export function usePatchRunner({
         editorSource?: string;
         trigger?: QueuedTrigger;
         atBar?: number;
+        fromSession?: boolean;
         senderId?: string;
-        /** The `seq` of a run the session's host sent. */
-        sessionSeq?: number;
     }) => {
         const {
             atBar,
@@ -444,14 +413,14 @@ export function usePatchRunner({
             code,
             editorSource,
             filePath,
+            fromSession,
             senderId,
-            sessionSeq,
             sourceId,
             trigger,
         } = params;
         // Incoming synced session runs discard interrupted local panel drags
         // instead of broadcasting stale old-patch drag state onto the new run.
-        if (sessionSeq !== undefined) {
+        if (fromSession) {
             eqController.discardPending();
             keyframesController.discardPending();
             mixer.edits.flush();
@@ -464,10 +433,6 @@ export function usePatchRunner({
             reportClosing(model);
         }
         const slotRun = beginSlotRun({ bufferId, source: code, sourceId });
-        const isOwnQueued =
-            sessionSeq === undefined &&
-            (trigger === 'NextBar' || trigger === 'NextBeat');
-        compilingOwnRef.current += isOwnQueued ? 1 : 0;
         const executed = electronAPI.executeDSL({
             atBar,
             ...(editorSource !== undefined ? { editorSource } : {}),
@@ -479,14 +444,10 @@ export function usePatchRunner({
             uri: model?.uri.toString() ?? bufferId ?? undefined,
             version: model?.getVersionId(),
         });
-        const result = await executed
-            .catch((err: unknown) => {
-                dropSlotRun(slotRun);
-                throw err;
-            })
-            .finally(() => {
-                compilingOwnRef.current -= isOwnQueued ? 1 : 0;
-            });
+        const result = await executed.catch((err: unknown) => {
+            dropSlotRun(slotRun);
+            throw err;
+        });
         if (result.cancelled) {
             dropSlotRun(slotRun);
             return;
@@ -504,7 +465,7 @@ export function usePatchRunner({
         slotRun.source = result.source ?? slotRun.source;
         const queued =
             result.queued ?? (trigger === 'NextBar' || trigger === 'NextBeat');
-        present({ ...result, queued }, { clickMark, sessionSeq, slotRun });
+        present({ ...result, queued }, { clickMark, slotRun });
     };
 
     /**
@@ -624,57 +585,10 @@ export function usePatchRunner({
 
     /** Apply a synced Play / Update / Stop command broadcast by the session Host. */
     const applySessionPlayback = (command: SessionPlaybackCommand) => {
-        cancelledToRef.current = null;
         if (command.kind === 'stop') {
             void stopLocal();
-        } else if (command.kind === 'run') {
-            runFromSession(command);
-        } else if (pendingRef.current || compilingRef.current > 0) {
-            void cancelBackTo(command.playing);
-        } else {
-            returnTo(command.playing, runningRef.current);
+            return;
         }
-    };
-
-    /**
-     * Cancels the queued update and sees it settle, on a timer because a
-     * hidden window draws no frames.
-     */
-    const cancelBackTo = async (playing: SessionPlaying) => {
-        const { synthesizer } = electronAPI;
-        cancelledToRef.current = playing;
-        await synthesizer.cancelQueuedUpdate();
-        while (cancelledToRef.current === playing) {
-            settleQueuedUpdate(await synthesizer.getTransportState());
-            await new Promise((resolve) => {
-                setTimeout(resolve, CANCEL_POLL_MS);
-            });
-        }
-    };
-
-    /**
-     * Plays what the session does after a cancelled update, unless this window
-     * still does: `current` is what it has running.
-     */
-    const returnTo = (playing: SessionPlaying, current: RunningBuffer) => {
-        cancelledToRef.current = null;
-        if (
-            current.bufferId === null ||
-            !playheadRef.current.isAt(playing.seq, !isGuestSession())
-        ) {
-            runFromSession({ ...playing, trigger: 'Immediate' });
-        }
-    };
-
-    const runFromSession = (command: {
-        atBar?: number;
-        bufferPath: string;
-        senderId: string;
-        seq: number;
-        source: string;
-        trigger: QueuedTrigger;
-    }) => {
-        playheadRef.current.received(currentSessionKey(), command.seq);
         const absPath =
             fromSessionBufferPath(command.bufferPath) ?? command.bufferPath;
         const matching = buffers.find((b) => getBufferId(b) === absPath);
@@ -682,7 +596,6 @@ export function usePatchRunner({
         const liveEditorSource =
             absPath === activeBufferId ? getCode() : matching?.content;
         const token = runActivity.begin();
-        compilingRef.current += 1;
         void executeLocal({
             atBar: command.atBar,
             bufferId: absPath,
@@ -694,48 +607,15 @@ export function usePatchRunner({
             liveEditorSource !== command.source
                 ? { editorSource: liveEditorSource }
                 : {}),
+            fromSession: true,
             senderId: command.senderId,
-            sessionSeq: command.seq,
             sourceId,
             trigger: command.trigger,
         })
             .catch((err) => {
                 errors.fail(getErrorMessage(err, 'Unknown error'));
             })
-            .finally(() => {
-                compilingRef.current -= 1;
-                runActivity.end(token);
-                const cancelledTo = cancelledToRef.current;
-                if (
-                    cancelledTo &&
-                    compilingRef.current === 0 &&
-                    !pendingRef.current
-                ) {
-                    returnTo(cancelledTo, runningRef.current);
-                }
-            });
-    };
-
-    /**
-     * Cancel the queued update; in a session, only this user's own. Resolves
-     * to what to tell the user when it stays queued.
-     */
-    const cancelQueuedUpdate = async (): Promise<string | null> => {
-        const pending = pendingRef.current;
-        const isOwn = pending
-            ? !toSessionBufferPath(pending.ui.bufferId)
-            : compilingOwnRef.current > 0;
-        if (!isInMultiplayerSession() || isOwn) {
-            await electronAPI.synthesizer.cancelQueuedUpdate();
-            return null;
-        }
-        const outcome = await electronAPI.session.cancelQueuedRun();
-        if (outcome === 'late') {
-            return 'Too late to cancel: the update is about to play';
-        }
-        return outcome === 'none' && pendingRef.current
-            ? 'You can only cancel your own updates'
-            : null;
+            .finally(() => runActivity.end(token));
     };
 
     /** Show or drop the queued update's UI once `transport` reports the
@@ -745,31 +625,21 @@ export function usePatchRunner({
         if (!pending) {
             return;
         }
-        const cancelledTo = cancelledToRef.current;
         if (transport.lastAppliedUpdateId >= pending.updateId) {
             pendingRef.current = null;
-            playheadRef.current.applied(pending.sessionSeq);
             errors.clear();
             recordSlotRun(pending.slotRun);
             show(pending.ui, pending.clickMark);
-            if (cancelledTo) {
-                returnTo(cancelledTo, runningRef.current);
-            }
         } else if (transport.lastCancelledUpdateId === pending.updateId) {
             pendingRef.current = null;
             disposePatchUi(pending.ui);
             dropSlotRun(pending.slotRun);
             setRunning(pending.previousRunning);
-            if (cancelledTo) {
-                returnTo(cancelledTo, pending.previousRunning);
-            }
         }
     };
 
     const stopLocal = async () => {
         settledRef.current = true;
-        cancelledToRef.current = null;
-        playheadRef.current.reset();
         syncGenRef.current++;
         clearSlotRunState();
         if (pendingRef.current) {
@@ -852,7 +722,6 @@ export function usePatchRunner({
 
     return {
         applySessionPlayback,
-        cancelQueuedUpdate,
         getLastResult: () => lastResultRef.current,
         isClockRunning,
         leaveGuestSession,

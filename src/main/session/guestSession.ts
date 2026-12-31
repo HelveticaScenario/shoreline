@@ -8,7 +8,6 @@ import type {
     RemoteCursorState,
     SemanticControlIntent,
     SessionAssetSyncState,
-    SessionCancelRunResult,
     SessionClockState,
     SessionControlApplyEvent,
     SessionControlLocks,
@@ -412,25 +411,15 @@ export class GuestSession implements GuestMessageContext {
         ) as Promise<SessionPlaybackCommand>;
     }
 
-    cancelQueuedRun(): Promise<SessionCancelRunResult> {
-        return this.transport.sendRpc(
-            'playbackCancel',
-            {},
-        ) as Promise<SessionCancelRunResult>;
-    }
-
     async cancelAssetSync(): Promise<boolean> {
         const res = (await this.transport.sendRpc('cancelAssetSync', {})) as {
             ok?: boolean;
         } | null;
-        return Boolean(res?.ok);
+        const localCancelled = this.localAssets.cancelLocal();
+        return Boolean(res?.ok) || localCancelled;
     }
 
-    /** Downloads what `source` lacks here, until `ended` aborts. */
-    async ensureAssetsForSource(
-        source: string,
-        ended?: AbortSignal,
-    ): Promise<void> {
+    async ensureAssetsForSource(source: string): Promise<void> {
         if (!this.manifestReady) {
             await this.waitForManifestReady();
         }
@@ -438,7 +427,7 @@ export class GuestSession implements GuestMessageContext {
         if (needed.length === 0) {
             return;
         }
-        await this.localAssets.ensureEntriesWithLocalBanner(needed, ended);
+        await this.localAssets.ensureEntriesWithLocalBanner(needed);
     }
 
     async ensureAssetPath(relativePath: string): Promise<string | null> {

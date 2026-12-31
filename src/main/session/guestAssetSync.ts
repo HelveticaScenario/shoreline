@@ -62,7 +62,6 @@ export class GuestAssetSync {
             assetCount,
             bytesDone,
             bytesTotal,
-            isOwnDownload: true,
             peers: [{ bytesDone, bytesTotal, done: false, name, peerId }],
             syncId,
         };
@@ -98,13 +97,22 @@ export class GuestAssetSync {
         superseded?.ac.abort();
     }
 
-    /**
-     * Downloads `assets`, showing a banner while any are missing, until
-     * `ended` aborts.
-     */
+    /** Cancels this guest's own download; returns whether one was running. */
+    cancelLocal(): boolean {
+        if (!this.localEnsureAc) {
+            return false;
+        }
+        this.localEnsureAc.abort();
+        this.localEnsureAc = null;
+        if (this.ownDownload) {
+            this.setOwnDownload(null);
+        }
+        return true;
+    }
+
+    /** Downloads `assets`, showing a banner while any are missing. */
     async ensureEntriesWithLocalBanner(
         assets: readonly AssetManifestEntry[],
-        ended?: AbortSignal,
     ): Promise<void> {
         const { assetCache, isDisposed, streamBlob } = this.deps;
         const entries = partitionCached(assetCache, assets);
@@ -114,13 +122,12 @@ export class GuestAssetSync {
             return;
         }
 
-        const syncId = randomUUID();
+        const syncId = `local:${randomUUID()}`;
         const ac = new AbortController();
         this.localEnsureAc = ac;
-        const signal = ended ? AbortSignal.any([ac.signal, ended]) : ac.signal;
         const throttle = createProgressThrottle(
             (p: { bytesDone: number; bytesTotal: number }) => {
-                if (isDisposed() || signal.aborted) {
+                if (isDisposed() || ac.signal.aborted) {
                     return;
                 }
                 this.setOwnDownload(
@@ -145,13 +152,13 @@ export class GuestAssetSync {
                 entries,
                 streamBlob,
                 (bytesDone, bytesTotal) => {
-                    if (!signal.aborted) {
+                    if (!ac.signal.aborted) {
                         throttle.push({ bytesDone, bytesTotal });
                     }
                 },
-                signal,
+                ac.signal,
             );
-            if (signal.aborted) {
+            if (ac.signal.aborted) {
                 throw new Error('Asset sync cancelled');
             }
             if (error) {

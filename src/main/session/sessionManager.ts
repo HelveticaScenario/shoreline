@@ -6,7 +6,6 @@ import type {
     JoinSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
-    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionNeededEdit,
     SessionPlaybackCommand,
@@ -459,24 +458,15 @@ export class SessionManager {
         );
     }
 
-    cancelQueuedRun(): Promise<SessionCancelRunResult> {
-        return Promise.resolve().then(() =>
-            this.requireActive().cancelQueuedRun(),
-        );
-    }
-
     cancelAssetSync(): Promise<boolean> {
         return Promise.resolve().then(() =>
             this.active ? this.active.cancelAssetSync() : false,
         );
     }
 
-    async ensureAssetsForSource(
-        source: string,
-        ended?: AbortSignal,
-    ): Promise<void> {
+    async ensureAssetsForSource(source: string): Promise<void> {
         if (this.active instanceof GuestSession) {
-            await this.active.ensureAssetsForSource(source, ended);
+            await this.active.ensureAssetsForSource(source);
         }
     }
 

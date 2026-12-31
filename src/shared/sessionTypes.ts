@@ -128,36 +128,10 @@ export type SessionPlaybackCommand =
           clock: SessionClockState;
           senderId: string;
           seq: number;
-      }
-    | {
-          /** Takes back the update waiting for its bar. */
-          kind: 'cancel';
-          clock: SessionClockState;
-          senderId: string;
-          seq: number;
-          /**
-           * What goes on playing, and the `seq` of the run that started it,
-           * for a peer that plays something else.
-           */
-          playing: {
-              bufferPath: string;
-              senderId: string;
-              seq: number;
-              source: string;
-          };
       };
 
-/**
- * What cancelling one's own queued update came to: `late` when it lands too
- * soon for every peer to hear of it, `none` when nothing of theirs waits.
- */
-export type SessionCancelRunResult = 'cancelled' | 'late' | 'none';
-
 /** Something the host tells one peer, to show in passing. */
-export type SessionNotice =
-    | { kind: 'closeDeclined'; path: string }
-    /** The peer's queued update will not play since `by` cancelled. */
-    | { kind: 'updateDropped'; by: string };
+export type SessionNotice = { kind: 'closeDeclined'; path: string };
 
 /** A tab with unsaved edits that guests asked the host to close. */
 export interface SessionCloseRequest {

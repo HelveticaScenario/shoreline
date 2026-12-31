@@ -4,7 +4,6 @@ import type {
     ControlCommitResult,
     RemoteCursorState,
     SemanticControlIntent,
-    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionNeededEdit,
     SessionPlaybackCommand,
@@ -79,9 +78,8 @@ export interface HostRpcTarget {
         accepted: readonly SessionNeededEdit[],
         senderId: string,
     ) => Promise<SessionPlaybackRunResult>;
-    cancelQueuedRun: (senderId: string) => SessionCancelRunResult;
     requestPlaybackStop: (senderId: string) => SessionPlaybackCommand;
-    cancelAssetSync: (senderId: string) => boolean;
+    cancelAssetSync: () => boolean;
     waitAssetManifest: () => Promise<AssetManifestEntry[]>;
     onAssetSyncProgress: (peerId: string, update: AssetProgressUpdate) => void;
     onControlApply: (event: SessionControlApplyEvent, senderId: string) => void;
@@ -212,13 +210,9 @@ export function registerHostRpcResponders(
         );
     });
 
-    rpc.respond('playbackCancel', () => target.cancelQueuedRun(peerId));
-
     rpc.respond('playbackStop', () => target.requestPlaybackStop(peerId));
 
-    rpc.respond('cancelAssetSync', () => ({
-        ok: target.cancelAssetSync(peerId),
-    }));
+    rpc.respond('cancelAssetSync', () => ({ ok: target.cancelAssetSync() }));
 
     rpc.respond('waitManifest', async () => {
         const manifest = await target.waitAssetManifest();

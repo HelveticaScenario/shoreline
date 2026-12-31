@@ -64,12 +64,9 @@ export function SessionAssetSyncBanner({
             role="status"
             aria-live="polite"
             actions={
-                // Without it, this guest alone would not hear what everyone plays.
-                !sync.isOwnDownload && (
-                    <Button size="sm" onClick={onCancel}>
-                        Cancel
-                    </Button>
-                )
+                <Button size="sm" onClick={onCancel}>
+                    Cancel
+                </Button>
             }
         >
             <div className="session-asset-sync-main">

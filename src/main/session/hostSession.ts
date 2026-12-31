@@ -8,7 +8,6 @@ import type {
     HostSessionOptions,
     RemoteCursorState,
     SemanticControlIntent,
-    SessionCancelRunResult,
     SessionControlApplyEvent,
     SessionNeededEdit,
     SessionNotice,
@@ -172,7 +171,7 @@ export class HostSession implements HostRpcTarget {
                 this.slotClaims.handleOverwrite(normalized, authorPeerId);
             },
             onPathRenamed: (oldNorm, newNorm) => {
-                this.runner.cancelRunOn(oldNorm, true);
+                this.runner.cancelRunOn(oldNorm);
                 this.peerRegistry.remapPaths(oldNorm, newNorm);
                 this.playback.remapPath(oldNorm, newNorm);
                 this.slotClaims.remapFacets(oldNorm, newNorm);
@@ -252,11 +251,6 @@ export class HostSession implements HostRpcTarget {
             files: this.files,
             isDisposed: () => this.disposed,
             peerRegistry: this.peerRegistry,
-            onRunDropped: ({ cancelledBy, senderId }) =>
-                this.notify(senderId, {
-                    by: this.peerRegistry.nameOf(cancelledBy),
-                    kind: 'updateDropped',
-                }),
             playback: this.playback,
             slotClaims: this.slotClaims,
         });
@@ -349,7 +343,7 @@ export class HostSession implements HostRpcTarget {
             throw new Error('Session cancelled');
         }
         this.status = 'connected';
-        this.playback.publishClock();
+        this.playback.publishInitialClock();
         this.emitState(true);
         return this.getSnapshot();
     }
@@ -674,14 +668,8 @@ export class HostSession implements HostRpcTarget {
         return this.runner.run(bufferPath, trigger, senderId, accepted);
     }
 
-    cancelQueuedRun(
-        senderId = this.peerRegistry.selfId,
-    ): SessionCancelRunResult {
-        return this.runner.cancelQueued(senderId);
-    }
-
-    cancelAssetSync(senderId = this.peerRegistry.selfId): boolean {
-        return this.runner.cancelAssetSync(senderId);
+    cancelAssetSync(): boolean {
+        return this.runner.cancelAssetSync();
     }
 
     requestPlaybackStop(

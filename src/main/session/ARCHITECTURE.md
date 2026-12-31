@@ -37,12 +37,12 @@ color and its pending edits back, and no host can recognise it in another room.
 
 Each connection carries four channels (`protocol.ts`):
 
-| Channel   | Carries                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                                 |
-| `yjs`     | Edits to the shared text                                                                                                  |
-| `assets`  | Samples, images and video, in pieces                                                                                      |
-| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update or cancel one, read or star a history |
+| Channel   | Carries                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `control` | JSON messages: peers, tabs, edit owners, control moves, runs, clock pings                                   |
+| `yjs`     | Edits to the shared text                                                                                    |
+| `assets`  | Samples, images and video, in pieces                                                                        |
+| `rpc`     | A guest's requests to the host: open or close a tab, write a control change, update, read or star a history |
 
 A `control` message too big to send whole goes compressed and in pieces
 (`controlChunks.ts`).
@@ -150,30 +150,16 @@ Whoever presses Update, the host does the work (`hostPlaybackRunner.ts`):
    and only the sender sees it.
 3. **Prepare.** Every computer fetches the samples it lacks, compiles the text
    and builds its modules (`hostAssetBarrier.ts`, `guestPrepareAssets.ts`,
-   `src/main/sessionPatchStaging.ts`). The host (`hostRunPrepare.ts`) waits for
-   all of them, but goes on without a guest that cannot build the patch or has
-   stopped answering. A guest that cannot get a sample stops the update.
+   `src/main/sessionPatchStaging.ts`). The host waits for all of them, but goes
+   on without a guest that cannot build the patch or has stopped answering. A
+   guest that cannot get a sample stops the update.
 4. **Commit.** The host picks where in the bar count the update lands: the next
    bar, the next beat, or a moment from now (`hostRunClock.ts`). It sends
    everyone the text and that position. Each engine already holds the finished
    patch and swaps it in when the position comes.
 
 Updates from different people land one after another. A newer update by the same
-person, or a stop, takes the place of theirs. When what plays changes under an
-update still on its way, as a cancel does, it starts over with the edits its
-sender had when they pressed it (`runRequest.ts`).
-
-Cancelling takes back only the canceller's own updates. An update waiting for its
-bar can hold several people's, so from the first of them on the host keeps two
-copies of what plays and of whose each edit is (`playingState.ts`,
-`playingBuffers.ts`): one with the update and one without. Every edit and control
-move goes into both until the bar comes. On a cancel the copy without the update
-takes over, every engine drops the update, and the others' are asked for again, as
-they were pressed, ahead of anything still on its way. They may land on a later
-bar. One that needs an edit of the canceller's cannot play, and whoever sent it is
-told. A computer that is not playing what the session returns to, such as one that
-joined while the update waited, starts it (`src/renderer/app/sessionPlayhead.ts`).
-A cancel too close to the bar for every peer to hear of it is refused.
+person, or a stop, takes the place of theirs.
 
 ## One clock
 
@@ -233,11 +219,6 @@ The host lists its workspace's samples, images and video by the hash of their
 contents (`hostAssetStore.ts`). A guest downloads what a patch uses, checks it
 against its hash and keeps it for later sessions (`guestAssetCache.ts`). It sees
 them in a folder laid out like the host's, so patches need no changes.
-
-Anyone can cancel the download an update waits for, which cancels the update for
-everyone. A guest cannot cancel one it makes to catch up with what already plays,
-as it alone would then hear something else. That one ends with the update or the
-playback it is for.
 
 ## Rules
 

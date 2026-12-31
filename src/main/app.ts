@@ -1179,7 +1179,10 @@ registerIPCHandler('DSL_EXECUTE', async (request) => {
             isQueued(trigger),
             async (signal) => {
                 if (isGuest()) {
-                    await sessionManager.ensureAssetsForSource(source, signal);
+                    await sessionManager.ensureAssetsForSource(source);
+                    if (signal.aborted) {
+                        throw new Error('Cancelled');
+                    }
                 }
                 return prepareSlotRun(started, signal);
             },

@@ -10,11 +10,5 @@ export const sessionTabName = (path: string): string =>
         ? (fromUntitledSessionPath(path) ?? path)
         : (path.split('/').at(-1) ?? path);
 
-export function noticeMessage(notice: SessionNotice): string {
-    switch (notice.kind) {
-        case 'closeDeclined':
-            return `The host kept ${sessionTabName(notice.path)} open`;
-        case 'updateDropped':
-            return `Your update was dropped when ${notice.by} cancelled`;
-    }
-}
+export const noticeMessage = ({ path }: SessionNotice): string =>
+    `The host kept ${sessionTabName(path)} open`;

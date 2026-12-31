@@ -37,9 +37,8 @@ The `DSL_EXECUTE` handler in `src/main/app.ts` starts a run, and
    again, starting from the parameters and the mixer the engine holds for it, so
    the moves and clicks it took stay (`src/main/patchUpdateRetry.ts`).
 
-`patchRuns.ts` lets one run wait at a time. A newer run, a stop, a cancel of a
-queued run or a change of workspace ends the waiting one. All but the last do so at
-once, which also stops a session guest's download of samples that nothing else needs.
+`patchRuns.ts` lets one run wait at a time. A newer run, a stop or a change of
+workspace ends the waiting one.
 
 An error or a refusal in any of these leaves what plays as it is: a patch is updated
 as a whole or not at all.

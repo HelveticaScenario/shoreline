@@ -8,7 +8,7 @@ type RegisterIPCHandler = <T extends keyof typeof IPC_CHANNELS>(
 
 /**
  * The session channels for shared and untitled editors, control locks, and
- * cancelling an update or an asset sync.
+ * cancelling an asset sync.
  */
 export function registerSessionEditingHandlers(
     registerIPCHandler: RegisterIPCHandler,
@@ -29,9 +29,6 @@ export function registerSessionEditingHandlers(
     registerIPCHandler('SESSION_DECLINE_CLOSE', (relativePath) => {
         sessionManager.declineClose(relativePath);
     });
-    registerIPCHandler('SESSION_CANCEL_QUEUED_RUN', () =>
-        sessionManager.cancelQueuedRun(),
-    );
     registerIPCHandler(
         'SESSION_PROMOTE_UNTITLED',
         (untitledPath, filePath, content) =>

@@ -126,33 +126,12 @@ const SessionPlaybackCommandSchema: z.ZodType<SessionPlaybackCommand> =
             senderId: z.string(),
             seq: z.number().int().nonnegative(),
         }),
-        z.object({
-            clock: SessionClockStateSchema,
-            kind: z.literal('cancel'),
-            playing: z.object({
-                bufferPath: z.string(),
-                senderId: z.string(),
-                seq: z.number().int().nonnegative(),
-                source: z.string(),
-            }),
-            senderId: z.string(),
-            seq: z.number().int().nonnegative(),
-        }),
     ]);
 
-const SessionNoticeSchema: z.ZodType<SessionNotice> = z.discriminatedUnion(
-    'kind',
-    [
-        z.object({
-            kind: z.literal('closeDeclined'),
-            path: z.string().min(1).max(1024),
-        }),
-        z.object({
-            by: z.string().max(64),
-            kind: z.literal('updateDropped'),
-        }),
-    ],
-);
+const SessionNoticeSchema: z.ZodType<SessionNotice> = z.object({
+    kind: z.literal('closeDeclined'),
+    path: z.string().min(1).max(1024),
+});
 
 export const ControlMessageSchema = z.discriminatedUnion('type', [
     z.object({

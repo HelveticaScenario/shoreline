@@ -400,16 +400,6 @@ function App() {
         [],
     );
 
-    const cancelQueuedUpdate = async () => {
-        try {
-            const refusal = await patch.cancelQueuedUpdate();
-            if (refusal) {
-                showNotice(refusal);
-            }
-        } catch {
-            errors.show('Failed to cancel the update');
-        }
-    };
     /** Runs `settle` on the buffer open on a session path. */
     const onSessionBuffer =
         (settle: (bufferId: string) => unknown) => (path: string) => {
@@ -426,7 +416,6 @@ function App() {
                 void files.closeBuffer(activeBufferId);
             }
         },
-        cancelQueuedUpdate: () => void cancelQueuedUpdate(),
         newFile: files.createUntitledFile,
         openEngineHealth: () => setIsEngineHealthOpen(true),
         openKeybindings: () => void fileActions.openKeybindings(),

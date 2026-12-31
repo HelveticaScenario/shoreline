@@ -66,7 +66,6 @@ export async function waitFor(
 type SessionEditingApi = Pick<
     ElectronAPI['session'],
     | 'cancelAssetSync'
-    | 'cancelQueuedRun'
     | 'closeSharedEditor'
     | 'createUntitled'
     | 'declineClose'

@@ -190,7 +190,6 @@ const INVOKE_METHODS = {
         promoteUntitled: 'SESSION_PROMOTE_UNTITLED',
         setControlLock: 'SESSION_SET_CONTROL_LOCK',
         cancelAssetSync: 'SESSION_CANCEL_ASSET_SYNC',
-        cancelQueuedRun: 'SESSION_CANCEL_QUEUED_RUN',
     },
 } as const satisfies InvokeTable;
 
