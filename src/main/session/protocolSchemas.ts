@@ -220,6 +220,10 @@ export const ControlMessageSchema = z.discriminatedUnion('type', [
         type: z.literal('playback'),
     }),
     z.object({
+        clock: SessionClockStateSchema,
+        type: z.literal('clock'),
+    }),
+    z.object({
         cursor: RemoteCursorStateSchema.nullable(),
         peerId: z.string().max(128),
         type: z.literal('cursor'),

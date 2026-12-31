@@ -22,6 +22,16 @@ export const KeyChips: React.FC<{ binding: string }> = ({ binding }) => (
     </span>
 );
 
+/** A command's current shortcut as plain text, or null when it has none. */
+export function useCommandKeysText(command: string): string | null {
+    const binding = useCommandBinding(command);
+    return binding
+        ? toKeyChipGroups(binding, PLATFORM)
+              .map((group) => group.join(PLATFORM === 'darwin' ? '' : '+'))
+              .join(' ')
+        : null;
+}
+
 /** A command's current shortcut as key chips. */
 export const CommandKeyChips: React.FC<{ command: string }> = ({ command }) => {
     const binding = useCommandBinding(command);

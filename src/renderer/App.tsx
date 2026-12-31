@@ -21,6 +21,7 @@ import { usePatchPickup } from './app/hooks/usePatchPickup';
 import { usePatchRunner } from './app/hooks/usePatchRunner';
 import { usePerformanceWindow } from './app/hooks/usePerformanceWindow';
 import { useRecording } from './app/hooks/useRecording';
+import { useTapTempo } from './app/hooks/useTapTempo';
 import { useTestApi } from './app/hooks/useTestApi';
 import { useWorkspace } from './app/hooks/useWorkspace';
 import type { RunBuffer } from './app/runBuffers';
@@ -330,6 +331,11 @@ function App() {
         previewBlocks.setPreviews(patchUi.videoPreviews);
     }, [previewBlocks, patchUi.videoPreviews]);
     const recording = useRecording();
+    const tapTempo = useTapTempo({
+        activeBufferId,
+        editorInstance,
+        showError: errors.show,
+    });
 
     const controls = useControlViews(activeSourceId, patchCode, patchUi);
     const revealInPerformance = usePerformanceWindow({
@@ -447,6 +453,7 @@ function App() {
         },
         stop: () => void patch.stop(),
         submit: (trigger) => void patch.submit(trigger),
+        tapTempo,
         toggleRecording: recording.toggle,
     });
     // Before the keymap, so the keys it plays never reach a binding.

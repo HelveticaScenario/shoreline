@@ -7,6 +7,7 @@ import {
     getLinkEnabledSnapshot,
     getTransportSnapshot,
     setTransport,
+    showTappedTempo,
     subscribeTransport,
     updateTransport,
 } from '../transportStore';
@@ -133,5 +134,29 @@ describe('transportStore', () => {
         expect(a).toHaveBeenCalledTimes(1); // no further calls
         expect(b).toHaveBeenCalledTimes(2);
         unsubB();
+    });
+});
+
+describe('a tempo tapped while nothing plays', () => {
+    const shown = () => getTransportSnapshot()?.bpm;
+
+    it('stays shown while the engine keeps its own', () => {
+        setTransport(makeSnapshot());
+        showTappedTempo(80);
+        showTappedTempo(90);
+        setTransport(makeSnapshot({ linkPhase: 0.5 }));
+        expect(shown()).toBe(90);
+    });
+
+    it.each([
+        ['an update plays', { lastAppliedUpdateId: 1 }, 120],
+        ["the engine's tempo changes", { bpm: 100 }, 100],
+    ])('gives way once %s', (_, change, bpm) => {
+        setTransport(makeSnapshot());
+        showTappedTempo(90);
+        setTransport(makeSnapshot(change));
+        expect(shown()).toBe(bpm);
+        setTransport(makeSnapshot());
+        expect(shown()).toBe(120);
     });
 });

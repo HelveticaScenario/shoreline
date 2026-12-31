@@ -101,6 +101,9 @@ export class EditGesture {
     private reshaped: ModelRanges | null = null;
     /** The model's version after the gesture's last write. */
     private version: number | null = null;
+    /** The model's version when the doc last took the gesture's writes, moved on
+     *  by each later write of it. */
+    private landedVersion: number | null = null;
 
     /**
      * The user's selections follow the text, or stay at their positions in
@@ -184,6 +187,20 @@ export class EditGesture {
         }
     }
 
+    /**
+     * Puts the writes so far in the doc, for a gesture whose end is far off, so
+     * that what is typed meanwhile comes after them. Later ones join their undo
+     * step until something else edits the model.
+     */
+    land(): void {
+        const { landedVersion, model, version } = this;
+        if (model.isDisposed()) {
+            return;
+        }
+        landBufferGesture(model.uri, landedVersion === version);
+        this.landedVersion = version;
+    }
+
     /** Whether literal `key` is still as the gesture last wrote or found it. */
     holds(key: string): boolean {
         return this.rangeOf(key) !== null;
@@ -244,6 +261,9 @@ export class EditGesture {
         );
         model.pushStackElement();
         this.version = model.getVersionId();
+        if (isContinuation && this.landedVersion !== null) {
+            this.landedVersion = this.version;
+        }
         return written;
     }
 

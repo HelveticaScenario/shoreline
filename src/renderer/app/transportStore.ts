@@ -7,6 +7,8 @@ import { useSyncExternalStore } from 'react';
 import type { TransportSnapshot } from '../../shared/ipcTypes';
 
 let snapshot: TransportSnapshot | null = null;
+/** A tempo tapped while nothing plays, and what the engine said then. */
+let tapped: { bpm: number; engineBpm: number; updateId: number } | null = null;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -34,10 +36,29 @@ export function getLinkEnabledSnapshot(): boolean {
 /**
  * Replace the current transport snapshot and notify subscribers. Called from
  * App's per-frame poll loop; re-renders only the subscribers (the transport
- * display), not the App tree.
+ * display), not the App tree. A tapped tempo stays shown until an update plays
+ * or the engine's own tempo changes.
  */
 export function setTransport(next: TransportSnapshot | null): void {
-    snapshot = next;
+    if (
+        next?.bpm !== tapped?.engineBpm ||
+        next?.lastAppliedUpdateId !== tapped?.updateId
+    ) {
+        tapped = null;
+    }
+    snapshot = next && tapped ? { ...next, bpm: tapped.bpm } : next;
+    emit();
+}
+
+/** Shows `bpm`, tapped while no patch plays to take it. */
+export function showTappedTempo(bpm: number): void {
+    if (snapshot === null) return;
+    tapped = {
+        bpm,
+        engineBpm: tapped?.engineBpm ?? snapshot.bpm,
+        updateId: snapshot.lastAppliedUpdateId,
+    };
+    snapshot = { ...snapshot, bpm };
     emit();
 }
 

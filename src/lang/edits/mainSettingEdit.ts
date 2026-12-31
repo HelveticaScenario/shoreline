@@ -1,6 +1,7 @@
 /**
- * Source edits behind the Main faders of the two mixers: the level in
- * `$setMainGain(...)`, and the opacity in `$v.setMainOpacity(...)`.
+ * Source edits behind the controls of the whole patch: the Main faders of the
+ * two mixers, which set the level in `$setMainGain(...)` and the opacity in
+ * `$v.setMainOpacity(...)`, and tap tempo, which sets `$setTempo(...)`.
  */
 import { isNode, type ShorelineNode } from '../ast';
 import { callArguments } from '../astLiterals';
@@ -12,8 +13,8 @@ import type { SourceEdit } from '../textEdit';
 import { walkAst } from '../walk';
 import { formatControlValue, isNumber } from './trackSourceEdit';
 
-/** A function that sets one level of the whole patch, each call anew. */
-type MainSetting = '$setMainGain' | '$v.setMainOpacity';
+/** A function that sets one number of the whole patch, each call anew. */
+type MainSetting = '$setMainGain' | '$setTempo' | '$v.setMainOpacity';
 
 /** The function that `callee` is, written from a global: `$f` or `$v.f`. */
 function globalFunction(
@@ -65,7 +66,7 @@ function lastCall(
  * any function, or appends a new call at the end of the source. A call inside a
  * function is never the one edited: whether and when it runs is the function's
  * caller's business. Null when that call's argument is not a number
- * (signal-driven: the fader is locked), when the call is not a statement of its
+ * (something else drives it, so its control is locked), when the call is not a statement of its
  * own at the top of the patch, so whether it runs depends on a branch or loop,
  * when its statement does not parse, or when the patch gives the function's name
  * to something else.
@@ -114,6 +115,14 @@ export function computeSetMainGainEdit(
     value: number,
 ): SourceEdit | null {
     return computeMainSettingEdit(source, '$setMainGain', value);
+}
+
+/** The edit that sets the tempo, in `$setTempo(...)`. */
+export function computeSetTempoEdit(
+    source: string,
+    bpm: number,
+): SourceEdit | null {
+    return computeMainSettingEdit(source, '$setTempo', bpm);
 }
 
 /** The edit that sets the opacity of the whole picture, in

@@ -82,6 +82,8 @@ export interface PendingSlotRun {
     /** Writes each control moved since in a source, as the engine moves it in
      *  the run's patch too. */
     readonly moves: ((source: string) => string)[];
+    /** Called once it plays. */
+    onPlays?: () => void;
 }
 
 const pendingRuns = new Set<PendingSlotRun>();
@@ -103,6 +105,17 @@ export function beginSlotRun(
 /** Ends a run whose patch never plays. */
 export function dropSlotRun(run: PendingSlotRun): void {
     pendingRuns.delete(run);
+}
+
+/** Calls `onPlays`, in place of an earlier one, once the last run sent of
+ *  `bufferId` plays, if one is on its way. */
+export function whenSentRunPlays(bufferId: string, onPlays: () => void): void {
+    const run = [...pendingRuns].findLast(
+        (each) => each.bufferId === bufferId && !each.isClosed,
+    );
+    if (run) {
+        run.onPlays = onPlays;
+    }
 }
 
 /**
@@ -137,6 +150,7 @@ export function recordSlotRun(run: PendingSlotRun, wasPlaying = false): void {
             sourceId,
         };
         notify();
+        run.onPlays?.();
         return;
     }
     currentState = {
@@ -151,6 +165,7 @@ export function recordSlotRun(run: PendingSlotRun, wasPlaying = false): void {
         sourceId,
     };
     notify();
+    run.onPlays?.();
 }
 
 /** The slots the last recorded run changed, where they are in `source`. */

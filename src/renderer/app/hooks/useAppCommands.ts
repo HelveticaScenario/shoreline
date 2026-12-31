@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent } from 'react';
 import type { QueuedTrigger } from '@modular/core';
 import electronAPI from '../../electronAPI';
 import {
+    type CommandHandler,
     type CommandMetadata,
     executeCommand,
     registerCommand,
@@ -15,6 +16,8 @@ import { performanceOutput } from '../../video/PerformanceOutput';
 export interface AppCommandHandlers {
     submit: (trigger: QueuedTrigger) => void;
     stop: () => void;
+    /** A tap on the beat at `atMs`, in the time of `performance.now()`. */
+    tapTempo: (atMs: number) => void;
     cancelQueuedUpdate: () => void;
     newFile: () => void;
     closeActiveBuffer: () => void;
@@ -81,7 +84,7 @@ export function useAppCommands(
     );
 
     useEffect(() => {
-        const commands: [string, () => void, CommandMetadata][] = [
+        const commands: [string, CommandHandler, CommandMetadata][] = [
             [
                 'shoreline.updatePatch',
                 () => run('submit', 'NextBar'),
@@ -109,6 +112,21 @@ export function useAppCommands(
                     label: 'Cancel Queued Update',
                     ...patchMenu(4),
                 },
+            ],
+            [
+                'shoreline.tapTempo',
+                (_args, event) => {
+                    // A key held down is one tap.
+                    if (!(event instanceof KeyboardEvent && event.repeat)) {
+                        run(
+                            'tapTempo',
+                            event instanceof Event
+                                ? event.timeStamp
+                                : performance.now(),
+                        );
+                    }
+                },
+                { category: 'Patch', label: 'Tap Tempo' },
             ],
             [
                 'shoreline.newFile',
