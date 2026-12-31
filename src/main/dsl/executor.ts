@@ -5,7 +5,6 @@ import {
     PatchPositions,
     type CompiledPatch,
     type PatchLocation,
-    type ResolvedInterpolation,
 } from '@shoreline/lang';
 import {
     DSLContext,
@@ -44,7 +43,8 @@ import type { ChainFunction } from './chainModules';
 import type { GrooveTemplate } from '../../shared/dsl/grooveTiming';
 import { $g1, $g2, $g3 } from './signalGroups';
 import { createTrackTap, type TrackTap } from './trackTap';
-import type { SourceLocationInfo } from '../../shared/ipcTypes';
+import type { SourceLocationInfo, StepLocations } from '../../shared/ipcTypes';
+import { ARGUMENT_SPANS_KEY, type ArgumentSpans } from './argumentSpans';
 import type { SliderDefinition } from '../../shared/dsl/sliderTypes';
 import type { ButtonDefinition } from '../../shared/dsl/buttonTypes';
 import type { EqPanelDef } from '../../shared/dsl/eqPanelTypes';
@@ -86,6 +86,17 @@ declare global {
     }
 }
 
+/** The literals each module of `patch` was given, by its id. */
+const literalsOf = ({ modules }: PatchGraph): StepLocations['literals'] =>
+    Object.fromEntries(
+        modules.flatMap(({ id, params }) => {
+            const spans = (
+                params as { [ARGUMENT_SPANS_KEY]?: ArgumentSpans } | undefined
+            )?.[ARGUMENT_SPANS_KEY];
+            return spans ? [[id, spans]] : [];
+        }),
+    );
+
 /**
  * Result of executing a DSL script.
  */
@@ -94,8 +105,8 @@ export interface DSLExecutionResult {
     patch: PatchGraph;
     /** Map from module ID to source location in DSL code */
     sourceLocationMap: Map<string, SourceLocationInfo>;
-    /** The named values of each template, by the template's `start:end` */
-    interpolationResolutions: Record<string, ResolvedInterpolation[]>;
+    /** Where the literals its patterns come from are in the text that ran */
+    stepLocations: StepLocations;
     /** Slider definitions created by $slider() DSL function calls */
     sliders: SliderDefinition[];
     /** Button definitions created by $btn()/$toggleBtn() DSL function calls */
@@ -1189,18 +1200,22 @@ ${jsCode}
             ),
             eqPanels: resultBuilder.getEqPanels(),
             keyframesPanels: resultBuilder.getKeyframesPanels(),
-            interpolationResolutions: Object.fromEntries(
-                runTable.interpolations.map(({ parts, span }) => [
-                    `${span.start}:${span.end}`,
-                    parts,
-                ]),
-            ),
             moduleChannels: resultBuilder.moduleChannelRecords,
             outputResolutions: resultBuilder.outputResolver.records,
             patch,
             pianorolls,
             sliders: controls.sliders,
             sourceLocationMap,
+            stepLocations: {
+                interpolations: Object.fromEntries(
+                    runTable.interpolations.map(({ parts, span }) => [
+                        `${span.start}:${span.end}`,
+                        parts,
+                    ]),
+                ),
+                literals: literalsOf(patch),
+                source: compiled.source,
+            },
             video: videoGraph === null ? null : compileVideoGraph(videoGraph),
             videoPreviews: videoBuilder.getPreviewSites(),
             videoStrips: videoBuilder.stripDefs(),
@@ -1251,8 +1266,7 @@ ${jsCode}
         }
         throw error;
     } finally {
-        // The spans are baked into module state via ARGUMENT_SPANS_KEY, and
-        // patterns play only while the script runs.
+        // Patterns play only while the script runs.
         setRunningPatch(null);
         setActiveCycleFactory(null);
     }

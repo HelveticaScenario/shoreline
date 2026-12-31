@@ -11,7 +11,7 @@ import type {
     SessionControlApplyEvent,
 } from '../../shared/sessionTypes';
 import type { DocTextMutation } from './docTextMutation';
-import type { HostHeldGates } from './hostHeldGates';
+import type { HeldGates } from './heldGates';
 import type { HostPeerRegistry } from './hostPeers';
 import type { HostPlaybackController } from './hostPlayback';
 import type { HostSlotClaims } from './hostSlotClaims';
@@ -21,7 +21,7 @@ import type { WorkspaceDocStore } from './workspaceDoc';
 export interface HostControlDeps {
     bridge: SessionHostBridge;
     docs: WorkspaceDocStore;
-    heldGates: HostHeldGates;
+    heldGates: HeldGates;
     playback: HostPlaybackController;
     peerRegistry: HostPeerRegistry;
     slotClaims: HostSlotClaims;

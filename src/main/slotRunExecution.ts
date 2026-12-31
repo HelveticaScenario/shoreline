@@ -8,7 +8,10 @@ import {
 } from './dsl/patchExecution';
 import { patchRefusal } from './dsl/patchRefusal';
 import { mapConcurrent } from './session/assetHelpers';
-import { extractPreloadAssetTargets } from './session/preloadAssetTargets';
+import {
+    extractPreloadAssetTargets,
+    type PreloadAssetTarget,
+} from './session/preloadAssetTargets';
 import { reportRunActivity } from './runActivity';
 import type { SlotRunExecutionOptions, SlotRunHost } from './slotRunHost';
 
@@ -90,6 +93,48 @@ export function createSlotRunExecution({
         };
     }
 
+    /** The loads under way, by what each loads. */
+    const loading = new Map<string, Promise<unknown>>();
+
+    function startPreload(
+        target: PreloadAssetTarget,
+        root: string | null,
+    ): Promise<unknown> {
+        switch (target.kind) {
+            case 'wav':
+                return synth.preloadWav(target.path);
+            case 'drawing':
+                return synth.preloadDrawing(target.path, target.blend);
+            case 'mediaAudio':
+                return root
+                    ? synth.preloadMediaAudio(target.path)
+                    : Promise.resolve();
+        }
+    }
+
+    /**
+     * Loads `target` in the workspace at `root`. A run that replaces one still
+     * loading the same file waits for that load, which cannot be stopped, so
+     * updating again during a slow load does not start it over. Loading it then
+     * takes no time, unless the file changed meanwhile.
+     */
+    async function preload(
+        target: PreloadAssetTarget,
+        root: string | null,
+    ): Promise<unknown> {
+        const key = JSON.stringify([root, target]);
+        const running = loading.get(key);
+        if (running) {
+            await running.catch(() => {});
+            return preload(target, root);
+        }
+        const load = startPreload(target, root).finally(() =>
+            loading.delete(key),
+        );
+        loading.set(key, load);
+        return load;
+    }
+
     /**
      * Pre-decode the audio files, video sound and SVGs `source` names, and those of
      * `accessed`, off the main thread via libuv's worker pool before `node:vm`
@@ -118,13 +163,7 @@ export function createSlotRunExecution({
                 return;
             }
             try {
-                if (target.kind === 'wav') {
-                    await synth.preloadWav(target.path);
-                } else if (target.kind === 'drawing') {
-                    await synth.preloadDrawing(target.path, target.blend);
-                } else if (target.kind === 'mediaAudio' && root) {
-                    await synth.preloadMediaAudio(target.path);
-                }
+                await preload(target, root);
             } catch {
                 // Best-effort preload; missing/corrupt files surface with full
                 // source locations during DSL execution.

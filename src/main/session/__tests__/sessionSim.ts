@@ -1,6 +1,7 @@
 import type { ModuleSchema, QueuedTrigger } from '@modular/core';
 import type { SessionNeededEdit } from '../../../shared/sessionTypes';
 import type { HostAssetBarrier } from '../hostAssetBarrier';
+import { HostAssetFetches } from '../hostAssetFetches';
 import type { HostAssetStore } from '../hostAssetStore';
 import type { HostControlCommitQueue } from '../hostControlQueue';
 import type { HostFileStore } from '../hostFileStore';
@@ -70,6 +71,7 @@ export function createSessionSim(options: {
             cancel: () => false,
             isActive: () => false,
         } as unknown as HostAssetBarrier,
+        assetFetches: new HostAssetFetches(() => {}),
         assetStore: {} as HostAssetStore,
         bridge,
         controlQueue: {
@@ -117,7 +119,9 @@ export function createSessionSim(options: {
 
     return {
         ask,
+        cancelQueued: (senderId: string) => runner.cancelQueued(senderId),
         claimOwners,
+        clock: () => playback.getClock(),
         committedSource,
         dispose: peerDocs.dispose,
         disconnect: (peerId: string) => {

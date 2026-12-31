@@ -11,6 +11,9 @@ import {
     toSessionBufferPath,
 } from '../../session/sessionBridge';
 
+/** Monaco's `EndOfLineSequence.LF`. */
+const EOL_LF = 0;
+
 interface BufferModelsParams {
     editor: editor.IStandaloneCodeEditor | null;
     monaco: Monaco | null;
@@ -144,7 +147,14 @@ export function useBufferModels({
             return;
         }
         const apply = () => {
-            editor.getModel()?.updateOptions({ insertSpaces: true, tabSize });
+            const model = editor.getModel();
+            model?.updateOptions({ insertSpaces: true, tabSize });
+            // Monaco gives a text of one line the line endings of the system.
+            if (model && model.getEOL() !== '\n') {
+                writingValueRef.current = true;
+                model.setEOL(EOL_LF);
+                writingValueRef.current = false;
+            }
         };
         apply();
         const disposable = editor.onDidChangeModel(apply);

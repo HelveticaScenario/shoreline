@@ -113,28 +113,6 @@ describe('what a patch shows in the editor', () => {
     const offsetOf = (placed: object | undefined) =>
         (placed as Placed | undefined)?.sourceLocation?.offset;
 
-    /** The text in `editor` where the pattern of track `track` plays. */
-    function patternIn(
-        { execution }: ExecutedPatch,
-        track: string,
-        editor: string,
-    ): string | null {
-        const { params } = execution.patch.modules.find(
-            ({ id, moduleType }) =>
-                id.startsWith(`${track}/`) && moduleType === '$cycle',
-        )!;
-        const spans = (
-            params as {
-                __argument_spans?: Record<
-                    string,
-                    { start: number; end: number }
-                >;
-            }
-        ).__argument_spans;
-        const [span] = Object.values(spans ?? {});
-        return span ? editor.slice(span.start, span.end) : null;
-    }
-
     const KICK =
         'kick: $tr808.kick($`x ~ x x`, { tone: 0.5 }).lpf($slider("cutoff", 1200, 100, 5000)).scope()';
 
@@ -147,16 +125,18 @@ describe('what a patch shows in the editor', () => {
         expect(offsetOf(graph.scopes[0])).toBe(
             offsetOf((await executed(editorSource)).execution.patch.scopes[0]),
         );
-        expect(patternIn(patch, 'kick', editorSource)).toContain('x ~ x x');
     });
 
-    it('is hidden where its own code has changed', async () => {
-        const editorSource = KICK.replace('x ~ x x', 'x x x x');
-        const patch = await executed(KICK, { editorSource });
-        expect(patternIn(patch, 'kick', editorSource)).toBeNull();
-        expect(offsetOf(patch.execution.sliders[0])).toBe(
-            editorSource.indexOf('$slider'),
+    it('leaves the steps of its patterns in the text that ran', async () => {
+        const { execution } = await executed(KICK, {
+            editorSource: `// one\n${KICK.replace('x ~ x x', 'x x x x')}`,
+        });
+        const { literals, source } = execution.stepLocations;
+        const [span] = Object.entries(literals).flatMap(([id, spans]) =>
+            id.includes('$cycle') ? Object.values(spans) : [],
         );
+        expect(source).toBe(KICK);
+        expect(source.slice(span.start, span.end)).toBe('`x ~ x x`');
     });
 
     it('stays on its code below a track that is broken or gone', async () => {
@@ -166,7 +146,6 @@ describe('what a patch shows in the editor', () => {
             editorSource,
         });
         const { patch: graph, sourceLocationMap } = patch.execution;
-        expect(patternIn(patch, 'lead', editorSource)).toContain('c4 e4 b4');
         expect(sourceLocationMap.get('lead/$saw-1')?.line).toBe(3);
         expect(sourceLocationMap.get('bass/$saw-1')).toBeUndefined();
         expect(validatePatchGraph(graph)).toEqual([]);
@@ -201,7 +180,6 @@ describe('what a patch shows in the editor', () => {
                 calls: [execution.callEndLines, execution.moduleChannels],
                 modules: execution.sourceLocationMap,
                 patch: execution.patch,
-                patterns: execution.interpolationResolutions,
                 shown: execution.sliders,
                 tracks: execution.outputResolutions,
             });

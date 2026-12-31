@@ -8,6 +8,7 @@ import {
     PATCH_EXTENSION,
     patchExtension,
 } from '../../shared/patchFiles';
+import { normalizeLf } from '../../shared/sessionPaths';
 import { lastSeparatorIndex } from './remapPath';
 
 const UNSAVED_STORAGE_KEY = 'modular_unsaved_buffers';
@@ -26,12 +27,14 @@ export const readUnsavedBuffers = (): EditorBuffer[] => {
         const parsed = JSON.parse(raw) as UnsavedBufferSnapshot[];
         return parsed.map((snapshot): EditorBuffer => {
             if (snapshot.kind === 'file') {
-                const savedContent = snapshot.savedContent ?? null;
+                const content = normalizeLf(snapshot.content);
+                const savedContent =
+                    snapshot.savedContent === undefined
+                        ? null
+                        : normalizeLf(snapshot.savedContent);
                 return {
-                    content: snapshot.content,
-                    dirty:
-                        savedContent === null ||
-                        snapshot.content !== savedContent,
+                    content,
+                    dirty: savedContent === null || content !== savedContent,
                     filePath: snapshot.filePath,
                     id: snapshot.id,
                     kind: 'file',
@@ -39,7 +42,7 @@ export const readUnsavedBuffers = (): EditorBuffer[] => {
                 };
             }
             return {
-                content: snapshot.content,
+                content: normalizeLf(snapshot.content),
                 dirty: true,
                 id: snapshot.id,
                 kind: 'untitled',

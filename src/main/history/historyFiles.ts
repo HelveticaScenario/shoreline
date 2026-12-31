@@ -3,6 +3,7 @@ import {
     patchIdOf,
     stripPatchVersionStamp,
 } from '../../shared/patchVersionStamp';
+import { normalizeLf } from '../../shared/sessionPaths';
 import { parseLines, type HistoryRecord } from './historyRecords';
 
 const { O_APPEND, O_CREAT, O_RDONLY, O_RDWR } = fs.constants;
@@ -37,7 +38,7 @@ export interface FileAppend {
 /** The patch file at `absPath`, or null when unreadable. */
 export function readPatchFile(absPath: string): PatchFile | null {
     try {
-        const content = fs.readFileSync(absPath, 'utf8');
+        const content = normalizeLf(fs.readFileSync(absPath, 'utf8'));
         return {
             id: patchIdOf(content),
             text: stripPatchVersionStamp(content),
