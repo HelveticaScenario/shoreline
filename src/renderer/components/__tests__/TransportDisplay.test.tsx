@@ -7,6 +7,7 @@ import { mount } from '../../__tests__/mount';
 vi.mock('../../electronAPI', () => {
     const subscribe = () => () => {};
     const api = {
+        menu: { setSaveEnabled: () => {} },
         platform: 'linux',
         syphon: { isSupported: async () => false },
     };
@@ -36,7 +37,7 @@ let button: HTMLElement;
 let keymap: { dispose: () => void };
 
 function Header() {
-    useAppCommands({ tapTempo } as unknown as AppCommandHandlers);
+    useAppCommands(true, { tapTempo } as unknown as AppCommandHandlers);
     return createElement(TransportDisplay);
 }
 

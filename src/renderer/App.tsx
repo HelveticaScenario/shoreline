@@ -49,9 +49,11 @@ import { MonacoPatchEditor as PatchEditor } from './components/MonacoPatchEditor
 import { PerformancePanel } from './components/PerformancePanel';
 import { SaveConflicts } from './components/SaveConflicts';
 import { SessionAssetSyncBanner } from './components/SessionAssetSyncBanner';
+import { SessionCloseRequests } from './components/SessionCloseRequests';
 import { SessionReconnectBanner } from './components/SessionReconnectBanner';
 import { SessionControls } from './components/SessionControls';
 import { Sidebar } from './components/Sidebar';
+import { StatusNotice, type Notice } from './components/StatusNotice';
 import { TransportDisplay } from './components/TransportDisplay';
 import { HistoryPanel } from './history/HistoryPanel';
 import { HistoryPreview } from './history/HistoryPreview';
@@ -81,9 +83,12 @@ import {
 } from './app/playingModuleParam';
 import { useMixerJump } from './mixer/useMixerJump';
 import {
+    fromSessionBufferPath,
     isInMultiplayerSession,
+    isManagedByHost,
     toSessionBufferPath,
 } from './session/sessionBridge';
+import { noticeMessage } from './session/sessionNotices';
 import { useSession } from './session/useSession';
 import { changeConfig, useConfig } from './queries/config';
 import { useSettings } from './settings/useSettings';
@@ -153,13 +158,16 @@ function App() {
     const isMixerVisible = bottomPanel.tab === 'mixer';
 
     const errors = usePatchErrors();
+    const [statusNotice, setStatusNotice] = useState<Notice | null>(null);
+    const showNotice = (message: string) => setStatusNotice({ message });
     const workspace = useWorkspace();
     const keybindingsFile = useKeybindingsFile();
     const files = useEditorBuffers({
         onFileSaved: keybindingsFile.onFileSaved,
         quotes: prettierOptions.quotes,
-        refreshFileTree: workspace.refreshFileTree,
         showError: errors.show,
+        showNotice,
+        refreshFileTree: workspace.refreshFileTree,
         workspaceRoot: workspace.root,
     });
     const { buffers, activeBufferId, patchCode } = files;
@@ -189,6 +197,7 @@ function App() {
         files,
         onPathRenamed: patch.renameRunningBuffer,
         showError: errors.show,
+        showNotice: (message) => setStatusNotice({ message }),
     });
     const playbackGenRef = useRef(0);
     const applyRemotePlaybackLatest = useEffectEvent(
@@ -210,15 +219,14 @@ function App() {
             files.leaveGuestSession();
             void patch.leaveGuestSession();
         },
+        onNotice: (notice) => showNotice(noticeMessage(notice)),
         onRemoteBufferClosed: (bufferId) => {
             files.closeRemoteBuffer(bufferId);
         },
         onRemoteFileOpened: (absPath, content, savedContent, activate) => {
             files.openRemoteFile(absPath, content, savedContent, activate);
         },
-        onRemoteUntitledOpened: (id, content, activate) => {
-            files.openRemoteUntitled(id, content, activate);
-        },
+        onRemoteUntitledOpened: files.openRemoteUntitled,
         onRemoteControlApply: (event) =>
             applyRemoteControl(event, {
                 codeStyle,
@@ -249,7 +257,7 @@ function App() {
                     toSessionBufferPath(activeBufferId) === null;
                 if (needsOpen) {
                     const openPromise = session
-                        .openSessionPath(command.bufferPath, true)
+                        .openSessionPath(command.bufferPath)
                         .catch(() => {});
                     void openPromise.finally(() => {
                         if (
@@ -269,7 +277,7 @@ function App() {
     const openRunBuffer = async ({ bufferId, sourceId }: RunBuffer) => {
         const sessionPath = toSessionBufferPath(bufferId);
         if (isInMultiplayerSession() && sessionPath) {
-            await session.openSessionPath(sessionPath, true);
+            await session.openSessionPath(sessionPath);
         } else if (findBuffer(buffers, bufferId)) {
             files.setActiveBufferId(bufferId);
         } else if (!isUntitledId(bufferId)) {
@@ -414,7 +422,17 @@ function App() {
         [],
     );
 
-    useAppCommands({
+    /** Runs `settle` on the buffer open on a session path. */
+    const onSessionBuffer =
+        (settle: (bufferId: string) => unknown) => (path: string) => {
+            const bufferId = fromSessionBufferPath(path);
+            if (bufferId) {
+                void settle(bufferId);
+            }
+        };
+
+    const canSave = !isManagedByHost(activeBufferId, session.snapshot);
+    useAppCommands(canSave, {
         cancelQueuedUpdate: () => void patch.cancelQueued(),
         closeActiveBuffer: () => {
             if (activeBufferId) {
@@ -503,6 +521,10 @@ function App() {
             <AudioPanicDialog />
             <AudioDeviceBanner playing={isClockRunning} />
             <LanguageStatusPill />
+            <StatusNotice
+                notice={statusNotice}
+                onExpire={() => setStatusNotice(null)}
+            />
             <CommandPalette
                 open={isPaletteOpen}
                 onOpenChange={setIsPaletteOpen}
@@ -611,6 +633,7 @@ function App() {
                             onRenameCancel={files.cancelRename}
                             onKeepBuffer={files.keepBuffer}
                             onMoveEntry={fileActions.move}
+                            canMove={!isGuest}
                         />
                     }
                     historyContent={
@@ -643,7 +666,17 @@ function App() {
                 onToggle={bottomPanel.toggle}
                 docsLocation={bottomPanel.docs.location}
             />
-            <SaveConflicts files={files} showError={errors.show} />
+            <div className="ui-toast-stack">
+                <SaveConflicts files={files} showError={errors.show} />
+                <SessionCloseRequests
+                    requests={session.snapshot.closeRequests ?? []}
+                    onSave={onSessionBuffer(files.saveAndClose)}
+                    onDiscard={onSessionBuffer(files.discardAndClose)}
+                    onDecline={(path) =>
+                        void electronAPI.session.declineClose(path)
+                    }
+                />
+            </div>
             <AppUpdates />
             {/* Keyed by the workspace: a switch closes the dialog, whose save
                 path is relative to the workspace. */}

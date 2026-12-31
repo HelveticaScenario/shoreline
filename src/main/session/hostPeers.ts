@@ -82,6 +82,8 @@ export class HostPeerRegistry {
         string,
         { id: string; color: string; connectionKey: string | null }
     >();
+    /** What each of those guests goes by, or went by when they left, by peer id. */
+    private readonly guestNames = new Map<string, string>();
 
     constructor(
         initialName: string,
@@ -102,6 +104,11 @@ export class HostPeerRegistry {
 
     getPeersSnapshot(): SessionPeer[] {
         return this.peers.map((p) => ({ ...p }));
+    }
+
+    /** The last name of anyone who is or was in the session. */
+    nameOf(peerId: string): string {
+        return this.guestNames.get(peerId) ?? this.selfName;
     }
 
     getPendingJoinRequests(): PendingJoinRequest[] {
@@ -132,6 +139,7 @@ export class HostPeerRegistry {
             return;
         }
         guest.peer = { ...guest.peer, name: clean };
+        this.guestNames.set(peerId, clean);
         this.peers = this.peers.map((p) =>
             p.id === peerId ? { ...p, name: clean } : p,
         );
@@ -238,6 +246,7 @@ export class HostPeerRegistry {
             peer,
         };
         this.guests.set(peer.id, guest);
+        this.guestNames.set(peer.id, peer.name);
         this.callbacks.onGuestAdmitted(peer.id, guest);
         this.peers = [...this.peers, peer];
         const welcome = this.callbacks.getWelcomeState();

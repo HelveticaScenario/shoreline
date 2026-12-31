@@ -20,9 +20,15 @@ export function registerSessionEditingHandlers(
     registerIPCHandler('SESSION_CREATE_UNTITLED', (content) =>
         sessionManager.createUntitledBuffer(content),
     );
-    registerIPCHandler('SESSION_CLOSE_SHARED_EDITOR', (relativePath) =>
-        sessionManager.closeSharedEditor(relativePath),
+    registerIPCHandler('SESSION_CLOSE_SHARED_EDITOR', (relativePath, discard) =>
+        sessionManager.closeSharedEditor(relativePath, discard),
     );
+    registerIPCHandler('SESSION_REQUEST_EDITOR_CLOSE', (relativePath) =>
+        sessionManager.requestEditorClose(relativePath),
+    );
+    registerIPCHandler('SESSION_DECLINE_CLOSE', (relativePath) => {
+        sessionManager.declineClose(relativePath);
+    });
     registerIPCHandler(
         'SESSION_PROMOTE_UNTITLED',
         (untitledPath, filePath, content) =>

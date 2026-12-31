@@ -63,12 +63,13 @@ export function useWorkspace() {
     }, []);
 
     /** Ask the user for a folder and open it; cancelling keeps the current
-     *  one. */
+     *  one. Returns whether a folder was chosen. */
     const choose = async () => {
         const workspace = await electronAPI.filesystem.selectWorkspace();
         // Selecting a workspace announces a tree change, which refreshes the
         // tree.
         if (workspace) setRoot(workspace.path);
+        return Boolean(workspace);
     };
 
     return { choose, fileTree, isLoaded, refreshFileTree, root };

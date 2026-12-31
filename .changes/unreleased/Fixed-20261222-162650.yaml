@@ -1,0 +1,3 @@
+kind: Fixed
+body: In a session, choosing Don't Save as you close a tab drops its unsaved edits. Before, they came back when the file was opened again.
+time: 2026-12-22T16:26:50.298664-05:00

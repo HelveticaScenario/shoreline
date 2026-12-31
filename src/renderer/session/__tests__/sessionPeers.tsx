@@ -13,15 +13,19 @@ import { vi } from 'vitest';
 import { URI } from '@codingame/monaco-vscode-api/vscode/vs/base/common/uri';
 import type {
     SessionControlApplyEvent,
+    SessionNotice,
     SessionPathDeletedEvent,
     SessionPathRenamedEvent,
     SessionPlaybackCommand,
     SessionSnapshot,
     EditKind,
 } from '../../../shared/sessionTypes';
+import { registerSessionEditingHandlers } from '../../../main/sessionEditingIpcHandlers';
 import { SessionManager } from '../../../main/session/sessionManager';
 import { makeBridge } from '../../../main/session/__tests__/sessionPeerDocs';
 import { readWorkspaceTree } from '../../../main/workspaceTree';
+import type { ElectronAPI } from '../../../preload/preload';
+import { SESSION_EDITING_CHANNELS } from '../../../shared/sessionEditingIpc';
 import { EditorSurface, fileUri, type TextModel } from './editorSurface';
 import { MessageQueue, RendererEvent } from './inMemoryIpc';
 import {
@@ -61,6 +65,18 @@ export async function waitFor(
     }
 }
 
+type SessionEditingApi = Pick<
+    ElectronAPI['session'],
+    | 'cancelAssetSync'
+    | 'closeSharedEditor'
+    | 'createUntitled'
+    | 'declineClose'
+    | 'openSharedEditor'
+    | 'promoteUntitled'
+    | 'requestEditorClose'
+    | 'setControlLock'
+>;
+
 /** One app window: its renderer modules, editor, IPC and main-process `SessionManager`. */
 export class Peer {
     readonly surface = new EditorSurface();
@@ -68,6 +84,8 @@ export class Peer {
     readonly playbacks: SessionPlaybackCommand[] = [];
     /** The patch this peer runs and its engine. */
     readonly engine = new RunningPatchStub();
+    /** What this peer's user was told, failures included. */
+    readonly notices: string[] = [];
     /** The session path of every Yjs update main sent this renderer. */
     readonly yjsUpdates: string[] = [];
     manager!: SessionManager;
@@ -76,10 +94,13 @@ export class Peer {
     private root: Root | null = null;
     private readonly toMain = new MessageQueue();
     private readonly toRenderer = new MessageQueue();
+    /** Main's handlers of the session's editing channels, by channel. */
+    private readonly editing = new Map<string, (...args: never[]) => unknown>();
     private readonly events = {
         controlApply: new RendererEvent<SessionControlApplyEvent>(),
         cursor: new RendererEvent<never>(),
         fileSaved: new RendererEvent<never>(),
+        notice: new RendererEvent<SessionNotice>(),
         pathDeleted: new RendererEvent<SessionPathDeletedEvent>(),
         pathRenamed: new RendererEvent<SessionPathRenamedEvent>(),
         playback: new RendererEvent<SessionPlaybackCommand>(),
@@ -124,6 +145,21 @@ export class Peer {
         });
     }
 
+    /** The session's editing methods: `openSharedEditor` invokes
+     *  `SESSION_OPEN_SHARED_EDITOR`. */
+    private editingApi(): SessionEditingApi {
+        return Object.fromEntries(
+            Object.keys(SESSION_EDITING_CHANNELS).map((channel) => [
+                channel
+                    .slice('SESSION_'.length)
+                    .toLowerCase()
+                    .replace(/_(.)/g, (_match, letter) => letter.toUpperCase()),
+                (...args: never[]) =>
+                    this.invoke(() => this.editing.get(channel)!(...args)),
+            ]),
+        ) as unknown as SessionEditingApi;
+    }
+
     readonly api = {
         filesystem: {
             deleteFile: async () => {},
@@ -131,9 +167,19 @@ export class Peer {
             readFile: (absPath: string) =>
                 this.invoke(() => fsp.readFile(absPath, 'utf8')),
             renameFile: async () => {},
-            showSaveDialog: async () => null,
+            showSaveDialog: async (): Promise<string | null> => null,
             watchOpenFiles: async () => {},
-            writeFile: async () => {},
+            writeFile: (absPath: string, content: string) =>
+                this.invoke(async () => {
+                    if (this.manager.getSnapshot().role === null) {
+                        await fsp.writeFile(absPath, content, 'utf8');
+                    } else {
+                        await this.manager.saveFile(
+                            path.relative(this.hostWorkspace!, absPath),
+                        );
+                    }
+                    return { success: true };
+                }),
         },
         history: {
             buffersReopened: async () => {},
@@ -141,6 +187,7 @@ export class Peer {
         },
         languageServer: { patchClosed: async () => {} },
         session: {
+            ...this.editingApi(),
             applyYjsUpdate: (rel: string, update: Uint8Array, kind: EditKind) =>
                 this.invoke(() =>
                     this.manager.applyLocalYjsUpdate(rel, update, kind),
@@ -149,8 +196,6 @@ export class Peer {
                 this.invoke(() => this.manager.approveJoinRequest(id)),
             closeFile: (rel: string) =>
                 this.invoke(() => this.manager.closeFile(rel)),
-            closeSharedEditor: (rel: string) =>
-                this.invoke(() => this.manager.closeSharedEditor(rel)),
             commitControl: (intent: never) =>
                 this.invoke(() => this.manager.commitControlIntent(intent)),
             getDocState: (rel: string) =>
@@ -164,6 +209,7 @@ export class Peer {
             onControlApply: this.events.controlApply.subscribe,
             onCursor: this.events.cursor.subscribe,
             onFileSaved: this.events.fileSaved.subscribe,
+            onNotice: this.events.notice.subscribe,
             onPathDeleted: this.events.pathDeleted.subscribe,
             onPathRenamed: this.events.pathRenamed.subscribe,
             onPlayback: this.events.playback.subscribe,
@@ -171,8 +217,6 @@ export class Peer {
             onYjsUpdate: this.events.yjsUpdate.subscribe,
             openFile: (rel: string) =>
                 this.invoke(() => this.manager.openFile(rel)),
-            openSharedEditor: (rel: string) =>
-                this.invoke(() => this.manager.openSharedEditor(rel)),
             playbackRun: (rel: string, trigger: never) =>
                 this.invoke(() =>
                     this.manager.requestPlaybackRun(rel, trigger),
@@ -181,8 +225,6 @@ export class Peer {
                 this.invoke(() => this.manager.requestPlaybackStop()),
             sendLiveControl: (event: never) =>
                 this.invoke(() => this.manager.sendLiveControl(event)),
-            setControlLock: (rel: string, id: string, locked: boolean) =>
-                this.invoke(() => this.manager.setControlLock(rel, id, locked)),
             updateCursor: (cursor: never) =>
                 this.invoke(() => this.manager.updateLocalCursor(cursor)),
         },
@@ -214,6 +256,7 @@ export class Peer {
             onClockConfig: () => {},
             onControlApply: (e) => this.send(this.events.controlApply, e),
             onFileSaved: () => {},
+            onNotice: (notice) => this.send(this.events.notice, notice),
             onPathDeleted: (e) => this.send(this.events.pathDeleted, e),
             onPathRenamed: (e) => this.send(this.events.pathRenamed, e),
             onPlaybackCommand: (cmd) => this.send(this.events.playback, cmd),
@@ -226,6 +269,10 @@ export class Peer {
             writeFileFromEditor: (absPath, content) =>
                 fsp.writeFile(absPath, content, 'utf8'),
         });
+        registerSessionEditingHandlers(
+            (channel, handler) => this.editing.set(channel, handler as never),
+            this.manager,
+        );
         vi.resetModules();
         vi.doMock('../../electronAPI', () => ({ default: this.api }));
         this.modules = await this.run(loadRendererModules);

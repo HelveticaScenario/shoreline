@@ -21,6 +21,8 @@ interface FileExplorerProps {
     renaming: RenamingEntry | null;
     /** An entry shown under its new name before the lists have it. */
     renamed: RenamedEntry | null;
+    /** Whether entries can be moved; a session's guest leaves that to the host. */
+    canMove: boolean;
     formatLabel: (buffer: EditorBuffer) => string;
     onSelectBuffer: (bufferId: string) => void;
     onOpenFile: (relPath: string, options?: { preview?: boolean }) => void;
@@ -73,6 +75,7 @@ export function FileExplorer({
     runningBufferId,
     renaming,
     renamed,
+    canMove,
     formatLabel,
     onSelectBuffer,
     onOpenFile,
@@ -197,6 +200,7 @@ export function FileExplorer({
                                     renaming?.inTree ? renaming.path : null
                                 }
                                 renamed={renamed}
+                                canMove={canMove}
                                 onOpenFile={onOpenFile}
                                 onContextMenu={handleTreeContextMenu}
                                 onRenameCommit={onRenameCommit}

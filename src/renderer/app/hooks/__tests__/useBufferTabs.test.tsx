@@ -55,6 +55,7 @@ function renderTabs() {
             showError: (message) => {
                 calls.push(`error ${message}`);
             },
+            showNotice: () => {},
             workspaceRoot: '/ws',
         });
         return null;

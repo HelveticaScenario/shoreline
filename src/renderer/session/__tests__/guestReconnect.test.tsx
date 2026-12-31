@@ -190,14 +190,57 @@ describe('a guest that loses the connection', () => {
         await host.manager.deletePath('other.sl');
         await host.manager.writeFileContent('other.sl', made);
         await host.manager.openSharedEditor('other.sl');
-        await host.manager.closeSharedEditor('untitled:1');
+        await host.manager.closeSharedEditor('untitled:1', true);
         await host.manager.createUntitledBuffer('// second\n');
         await comeBack(peers);
         await waitFor(() => tab('other.sl') === made, 'the new file');
         await waitFor(
-            () => tab('untitled-1') === '// second\n',
+            () => tab('untitled-2') === '// second\n',
             'the new untitled buffer',
         );
+        await waitFor(() => tab('untitled-1') === undefined, 'the old one');
+    });
+
+    it('is told that it can close no tab until it is back', async () => {
+        const peers = await inSession();
+        const { guest, host } = peers;
+        await loseConnection(peers);
+        const { closeBuffer, buffers } = guest.ui.files;
+        await guest.run(() => closeBuffer(getBufferId(buffers[0])));
+        expect(guest.notices).toEqual([
+            expect.stringMatching(/^Failed to close main\.sl: .*Not connected/),
+        ]);
+        expect(guest.ui.files.buffers).toHaveLength(1);
+
+        await comeBack(peers);
+        await guest.run(() => closeBuffer(getBufferId(buffers[0])));
+        await waitFor(
+            () => host.snapshot().openEditors?.length === 0,
+            'the close',
+        );
+    });
+
+    it('closes the last tab, which the host closed meanwhile', async () => {
+        const peers = await inSession();
+        const { guest, host } = peers;
+        await loseConnection(peers);
+        await host.manager.closeSharedEditor('main.sl', true);
+        await comeBack(peers);
+        await waitFor(() => guest.ui.files.buffers.length === 0, 'no tabs');
+    });
+
+    it('keeps edits the host dropped meanwhile out of the file', async () => {
+        const peers = await inSession();
+        const { guest, host } = peers;
+        replace(guest, "'c2'", "'d2'");
+        await waitFor(() => host.text('main.sl')!.includes("'d2'"), 'the edit');
+        await loseConnection(peers);
+        replace(guest, "'e4'", "'g4'");
+        await host.manager.closeSharedEditor('main.sl', true);
+        await comeBack(peers);
+        await host.manager.openSharedEditor('main.sl');
+        await waitFor(() => guest.text('main.sl') === MAIN, 'the saved text');
+        expect(host.manager.getDocContent('main.sl')).toBe(MAIN);
     });
 
     it('opens a file that the host opened meanwhile', async () => {
