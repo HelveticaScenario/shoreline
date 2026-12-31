@@ -224,7 +224,7 @@ export class DSLContext {
     private resolveWav: (module: string, path: unknown) => unknown = (
         module,
     ) => {
-        throw new Error(`${module}: WAV loading is not available`);
+        throw new Error(`${module}: audio file loading is not available`);
     };
     private resolveDrawing: (
         module: string,

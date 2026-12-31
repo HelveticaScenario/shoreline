@@ -91,6 +91,10 @@ export function formatGain(db: number): string {
     return `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
 }
 
+export function formatQ(q: number): string {
+    return `Q ${q.toFixed(2)}`;
+}
+
 /** The Q a section's filter runs at (mirror of the engine's `effective_q`). */
 export function effectiveQ(
     type: EqSectionType,

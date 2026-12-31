@@ -223,7 +223,10 @@ code.
   (`hostLiveControl.ts`) and shows in every editor as a preview that is not yet
   in the shared text (`src/renderer/session/yjsPreview.ts`). These messages may
   be dropped, as the next one replaces them. Sound and picture glide between them
-  (`src/renderer/app/remoteControlPreview.ts`).
+  (`src/renderer/app/remoteControlPreview.ts`). Reading a large patch takes too
+  long for each frame, so an editor reads it once to find what the control writes,
+  and again only when other text has changed
+  (`src/renderer/session/shownLiterals.ts`).
 - **While someone holds a control**, it is locked for everyone else
   (`hostControlLocks.ts`). A lock runs out by itself if its holder goes quiet. Each
   level of a video track has a lock of its own; a mute, a solo and a blend are one

@@ -91,9 +91,9 @@ describe('asset paths', () => {
         const { accept, items } = await complete("f('/wa|', 5)");
         expect(items.map(({ label }) => label)).toEqual(EVERY_PATH);
         expect(items.slice(0, 5).map(({ detail }) => detail)).toEqual([
-            'WAV file',
-            'WAV file',
-            'WAV file',
+            'Audio file',
+            'Audio file',
+            'Audio file',
             'Image',
             'Video',
         ]);
@@ -156,7 +156,7 @@ describe('asset paths', () => {
         }
         const { accept, items } = await complete("$wavetable('c3', `b|`)");
         expect(items[0]).toMatchObject({
-            detail: 'WAV file',
+            detail: 'Audio file',
             filterText: `\`${BUILTIN_WAVS[0]}`,
         });
         expect(accept(BUILTIN_WAVS[0])).toBe(

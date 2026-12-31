@@ -253,5 +253,13 @@ export function layoutEditor(source: string, path = '/song.sl') {
             const above = shown.model.getValue().slice(0, at) + text;
             edit([{ at, end, text }], above.split('\n').length);
         },
+        /** Runs `change`, which edits the model itself, as a control does. */
+        write: (change: () => void) => {
+            const listener = shown.model.onDidChangeContent(
+                contentChanged.fire,
+            );
+            change();
+            listener.dispose();
+        },
     };
 }

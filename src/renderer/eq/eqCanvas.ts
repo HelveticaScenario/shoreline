@@ -9,7 +9,7 @@ import type { EqSectionView } from './eqPanelModel';
 import { sectionIsModulated } from './eqPanelModel';
 import {
     type EqGeometry,
-    SECTION_COLORS,
+    sectionColor,
     gainToY,
     knownValues,
     nodePosition,
@@ -118,11 +118,7 @@ function sumResponse(
     }
 }
 
-/**
- * Draw the whole graph. A signal-driven section is drawn at its live
- * values with a dashed node; until the first live values arrive it has no
- * response or node.
- */
+/** Draw the whole graph on a canvas of its own. */
 export function drawEq(
     canvas: HTMLCanvasElement,
     g: EqGeometry,
@@ -136,9 +132,20 @@ export function drawEq(
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.width, g.height);
-    ctx.fillStyle = tokens.color.bg.primary;
-    ctx.fillRect(0, 0, g.width, g.height);
+    paintEq(ctx, g, scratch, state);
+}
 
+/**
+ * Paint the graph over whatever its area holds. A signal-driven section is
+ * drawn at its live values with a dashed node; until the first live values
+ * arrive it has no response or node.
+ */
+export function paintEq(
+    ctx: CanvasRenderingContext2D,
+    g: EqGeometry,
+    scratch: EqScratch,
+    state: EqDrawState,
+): void {
     drawGrid(ctx, g);
 
     ctx.save();
@@ -167,7 +174,7 @@ export function drawEq(
         }
         if (i === state.selected || i === state.hovered) {
             fillToZero(ctx, g, scratch.section);
-            ctx.fillStyle = SECTION_COLORS[i % SECTION_COLORS.length];
+            ctx.fillStyle = sectionColor(i);
             ctx.globalAlpha = i === state.selected ? 0.2 : 0.12;
             ctx.fill();
             ctx.globalAlpha = 1;
@@ -218,7 +225,7 @@ export function drawEq(
             ctx.moveTo(lp.x, lp.y);
             ctx.lineTo(gp.x, gp.y);
             ctx.setLineDash([2, 3]);
-            ctx.strokeStyle = SECTION_COLORS[i % SECTION_COLORS.length];
+            ctx.strokeStyle = sectionColor(i);
             ctx.globalAlpha = 0.5;
             ctx.lineWidth = 1;
             ctx.stroke();
@@ -237,7 +244,7 @@ export function drawEq(
         state.selected !== null ? state.sections[state.selected]?.view : null;
     const handles = sel && !sel.driven.q ? qHandles(g, sel) : null;
     if (sel && handles) {
-        const color = SECTION_COLORS[state.selected! % SECTION_COLORS.length];
+        const color = sectionColor(state.selected!);
         ctx.strokeStyle = color;
         ctx.globalAlpha = 0.45;
         ctx.lineWidth = 1;
@@ -258,8 +265,7 @@ export function drawEq(
     const ghostHandles =
         selGhost && !selGhost.driven.q ? qHandles(g, selGhost) : null;
     if (ghostHandles) {
-        ctx.strokeStyle =
-            SECTION_COLORS[state.selected! % SECTION_COLORS.length];
+        ctx.strokeStyle = sectionColor(state.selected!);
         ctx.setLineDash([2, 2]);
         ctx.globalAlpha = 0.8;
         ctx.lineWidth = 1;

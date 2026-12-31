@@ -71,6 +71,11 @@ Besides `.cycle`, there are two kinds of method:
   `.velocity`, `.lanes`) leave the notes alone. They travel with the handle and
   become params of its `$cycle`, unless the `$cycle` call names them itself.
 
+`.pianoroll` and `.scope` do neither: they draw the handle's `$cycle`, and pattern
+methods still apply after them. `.pianoroll` returns the same handle. A scope draws
+the output its own result is used as, so `.scope` returns a new handle, played by
+the same `$cycle`. A result never used draws the pitch, or a kit's triggers.
+
 ## Pattern as a question
 
 In Rust, a `Pattern<T>` (`src/lib.rs`) stores no list of notes. It answers a

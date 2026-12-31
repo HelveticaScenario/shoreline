@@ -152,7 +152,7 @@ describe('script execution environment', () => {
                     return loadWav(path);
                 },
             }),
-        ).toThrow(/loading WAV files — loaded files stay cached/);
+        ).toThrow(/loading audio files — loaded files stay cached/);
     }, 15_000);
 
     test('a timeout spent mostly loading drawings blames SVG loading, not a loop', () => {

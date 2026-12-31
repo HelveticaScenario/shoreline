@@ -33,7 +33,7 @@ const MAX_FADE_MS: f64 = 1000.0;
 #[serde(rename_all = "camelCase")]
 #[deserr(rename_all = camelCase, deny_unknown_fields, validate = sampler_validate_params -> ModuleParamErrors)]
 struct SamplerParams {
-    #[input("the WAV file to play")]
+    #[input("the audio file to play")]
     wav: Wav,
     #[input(
         "starts the selected slice playing; `mode` sets what the gate does after that",
@@ -152,19 +152,29 @@ struct SamplerState {
 
 const SAMPLER_DOCS: ModuleDocs = ModuleDocs {
     summary: "Gate-triggered sample player",
-    description: "Plays a WAV file, or one slice of it, each time the gate rises: one-shots, \
+    description: "Plays an audio file, or one slice of it, each time the gate rises: one-shots, \
                   held notes or loops depending on `mode`. Change `speed` to pitch it up, down \
                   or into reverse, and step `slice` through a pattern to chop a break.",
     categories: &[ReferenceCategory::Sampler],
-    sections: &[DocSection {
-        title: "Slicing",
-        body: "Give `slice` a signal and the whole file is one slice. Give it `[points, signal]` \
+    sections: &[
+        DocSection {
+            title: "File formats",
+            body: "Every parameter that takes a sample reads WAV, AIFF, FLAC, MP3, Ogg Vorbis and \
+               Opus files. WAV, AIFF and FLAC keep the sound exactly; MP3, Vorbis and Opus make \
+               much smaller files.",
+            table: None,
+            examples: &[],
+        },
+        DocSection {
+            title: "Slicing",
+            body: "Give `slice` a signal and the whole file is one slice. Give it `[points, signal]` \
                to cut the file, each point a slice start as a fraction of the file from 0 to 1. \
                Either way the signal's whole part picks the slice, wrapping past the last, and \
                its fraction starts playback partway into it.",
-        table: None,
-        examples: &[],
-    }],
+            table: None,
+            examples: &[],
+        },
+    ],
     examples: &[
         DocExample {
             title: "Chopped Amen break",

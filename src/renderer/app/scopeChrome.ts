@@ -4,7 +4,11 @@ import type { ScopeConfigPatch } from '@shoreline/lang';
 import { createElement } from 'react';
 import type { ScopeTimebase } from '../../shared/dsl/scopeConstants';
 import { type ScopeControlHandlers, setData, setText } from './scopeChromeDom';
-import { ScopeControlState, type ScopeTriggerRole } from './scopeControlState';
+import {
+    ScopeControlState,
+    type ScopeTriggerRole,
+    showsTriggerLevel,
+} from './scopeControlState';
 import { mountScopeControls } from './scopeControlsRoot';
 import { ScopePaneControls } from './ScopeControlsView';
 import type { ScopeGroupBar } from './scopeGroupBar';
@@ -196,9 +200,7 @@ export class ScopeChrome {
 
     private updateTriggerHandle(): void {
         const { mode, triggerRole } = this.state.getSnapshot();
-        this.triggerHandle.render(
-            mode !== 'roll' && triggerRole !== 'follower',
-        );
+        this.triggerHandle.render(showsTriggerLevel(mode, triggerRole));
     }
 
     setTimebase(timebase: ScopeTimebase): void {

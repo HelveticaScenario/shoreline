@@ -15,7 +15,7 @@ import {
     beginSlotRun,
     clearSlotRunState,
     closeSlotRunBuffer,
-    getSlotRunState,
+    playingSource,
     recordSlotRun,
 } from '../slotRunState';
 import { TAP_GAP_MS } from '../tapTempo';
@@ -75,7 +75,7 @@ describe('a tapped tempo', () => {
         await song.change(90);
         expect(setModuleParam.mock.calls).toEqual([TEMPO_90]);
         expect(song.document!.model.getValue()).toBe(at(90));
-        expect(getSlotRunState().source).toBe(at(90));
+        expect(playingSource()).toBe(at(90));
     });
 
     it('is one undo step for a run of taps', async () => {
@@ -168,7 +168,7 @@ describe('a tapped tempo', () => {
         expect(setModuleParam).not.toHaveBeenCalled();
         recordSlotRun(run);
         expect(setModuleParam.mock.calls).toEqual([TEMPO_90]);
-        expect(getSlotRunState().source).toBe(at(90));
+        expect(playingSource()).toBe(at(90));
     });
 
     it('changes what plays when its buffer is closed', async () => {
@@ -207,7 +207,7 @@ describe('a tapped tempo in a session', () => {
         await song.change(90);
         expect(commitControl.mock.calls).toEqual([[intent]]);
         expect(setModuleParam).not.toHaveBeenCalled();
-        expect(getSlotRunState().source).toBe(SOURCE);
+        expect(playingSource()).toBe(SOURCE);
         expect(song.showError).not.toHaveBeenCalled();
     });
 

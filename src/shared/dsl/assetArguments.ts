@@ -1,5 +1,5 @@
 /**
- * Which kind of file each DSL call takes where: `$sampler('/…')` takes a WAV
+ * Which kind of file each DSL call takes where: `$sampler('/…')` takes an audio
  * file, `$mi.sixOp`'s voice a DX7 voice, `$v.image` an image.
  */
 

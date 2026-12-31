@@ -232,13 +232,7 @@
 
     /* Editor & Visualization */
     --editor-active-seq-step: rgba(78, 201, 176, 0.25);
-    --bg-overlay: color-mix(in srgb, var(--bg-primary) 68%, transparent);
     --bg-overlay-strong: color-mix(in srgb, var(--bg-primary) 86%, transparent);
-    --bg-overlay-bar: color-mix(
-        in srgb,
-        var(--bg-secondary) 76%,
-        var(--bg-primary)
-    );
     --border-overlay: color-mix(in srgb, var(--border-subtle) 75%, transparent);
     --viz-scope-trigger: #e5b567;
     --viz-scope-lane-r: #f0a45d;

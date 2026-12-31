@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 
-import { formatGain, formatHz } from './eqMath';
+import { formatGain, formatHz, formatQ } from './eqMath';
 import type { ChangePhase } from '../inlinePanel/gestures';
 import { FINE_SCALE, isCodeOnly } from './eqGestures';
 
@@ -56,7 +56,7 @@ export const GAIN_FIELD: ReadoutField = {
 
 export const Q_FIELD: ReadoutField = {
     editText: (v) => v.toFixed(2),
-    format: (v) => `Q ${v.toFixed(2)}`,
+    format: formatQ,
     parse: (text) => {
         const v = parseFloat(text);
         return Number.isFinite(v) && v > 0 ? v : null;

@@ -90,8 +90,8 @@
 }
 
 /* While a picture shows behind the code, each line of code gets a backing that
- * ends where its text ends. It is a decoration stacked beneath the selection
- * and every other highlight; the shadow extends it to the right. */
+ * ends where its text ends. The line's backing is a decoration stacked beneath
+ * the selection and every other highlight; the shadow extends it to the right. */
 .editor-panel.has-video-backdrop {
     --code-backing: color-mix(
         in srgb,
@@ -104,6 +104,12 @@
     z-index: -1;
     background: var(--code-backing);
     box-shadow: var(--space-2) 0 0 0 var(--code-backing);
+}
+
+/* The scopes, piano rolls and panels between the lines each stand on one such
+ * backing, as they do in the performance window. */
+.editor-panel.has-video-backdrop :is(.scope-view-zone-layout, .inline-panel) {
+    background: var(--code-backing) content-box;
 }
 
 /* Only the digits are backed, from the top of the line to the bottom, not the

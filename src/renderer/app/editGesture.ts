@@ -11,6 +11,7 @@ import {
     type SourceEdit,
     type SourceSpan,
 } from '@shoreline/lang';
+import { writeFromControl } from './controlWrites';
 import {
     createModelRanges,
     type ModelRanges,
@@ -200,6 +201,11 @@ export class EditGesture {
         this.landedVersion = version;
     }
 
+    /** Whether literal `key` is still as the gesture last wrote or found it. */
+    holds(key: string): boolean {
+        return this.rangeOf(key) !== null;
+    }
+
     /** The gesture is over: format what it reshaped, in the same undo step. */
     end(): void {
         const { model, reshaped } = this;
@@ -245,12 +251,14 @@ export class EditGesture {
                 return { end: start + length, start, text };
             })
             .sort((a, b) => b.start - a.start);
-        previewBufferGesture(model.uri, isContinuation, offsets, () => {
-            model.pushEditOperations(selections, edits, (inverse) => {
-                written = inverse.map((edit) => edit.range);
-                return selections;
-            });
-        });
+        writeFromControl(() =>
+            previewBufferGesture(model.uri, isContinuation, offsets, () => {
+                model.pushEditOperations(selections, edits, (inverse) => {
+                    written = inverse.map((edit) => edit.range);
+                    return selections;
+                });
+            }),
+        );
         model.pushStackElement();
         this.version = model.getVersionId();
         if (isContinuation && this.landedVersion !== null) {

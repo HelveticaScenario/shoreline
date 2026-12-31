@@ -10,6 +10,7 @@ import {
     SONG,
     songEditor,
     wait,
+    waitForControls,
 } from './__tests__/songEditor';
 
 describe('a statement that does not parse', () => {
@@ -167,7 +168,7 @@ describe('a statement that does not parse', () => {
         song.type(song.text().length, '.');
         wait();
         moveSlider(2);
-        wait();
+        waitForControls();
         expect(song.shown()).toBe("s: $sine([3 ← $slider('x', 2, 0, 5)]).");
     });
 

@@ -45,6 +45,12 @@ export function formatTimebase(ms: number): string {
     return `${Math.round(ms)} ms`;
 }
 
+/** Format a trigger level with its sign (`+1.20v`, `-0.50v`, `0.00v`). */
+export function formatTriggerLevel(volts: number): string {
+    const level = Math.abs(volts) < 0.005 ? 0 : volts;
+    return `${level > 0 ? '+' : ''}${level.toFixed(2)}v`;
+}
+
 /** Format a legend voltage tick compactly (`5.0v`, `0.5v`, `0.25v`, `0v`). */
 export function formatVoltageTick(v: number): string {
     if (Math.abs(v) < 1e-6) {
