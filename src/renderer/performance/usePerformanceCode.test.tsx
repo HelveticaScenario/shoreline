@@ -44,7 +44,13 @@ const fakes = vi.hoisted(() => {
             setCode(code: FakeCode | null) {
                 shared.output.code = code;
             },
+            isOpen: true,
             setCodeOpacity() {},
+            changed: () => {},
+            subscribe(listener: () => void) {
+                shared.output.changed = listener;
+                return () => {};
+            },
         },
     };
     return shared;
@@ -68,10 +74,22 @@ const SETTINGS = {
 } as PerformanceViewSettings;
 
 const CONTROLS: never[] = [];
+const source = {
+    blocksIn: () => [],
+    onBlocksChange: () => () => {},
+    setWatched: vi.fn(),
+};
+const SOURCES = [source];
 const hook = { reveal: (_offset: number): void => {} };
 
 function Probe({ bufferPath }: { bufferPath: string | null }) {
-    const reveal = usePerformanceCode(EDITOR, bufferPath, SETTINGS, CONTROLS);
+    const reveal = usePerformanceCode(
+        EDITOR,
+        bufferPath,
+        SETTINGS,
+        CONTROLS,
+        SOURCES,
+    );
     useEffect(() => {
         hook.reveal = reveal;
     });
@@ -86,6 +104,7 @@ const render = (bufferPath: string | null) =>
 beforeEach(() => {
     fakes.created.length = 0;
     fakes.output.code = null;
+    fakes.output.isOpen = true;
 });
 
 test('the instance in use under StrictMode is live and holds the arguments', () => {
@@ -104,6 +123,12 @@ test('the instance in use under StrictMode is live and holds the arguments', () 
     render('b.mjs');
     expect(fakes.output.code).toBe(code);
     expect(code!.bufferPath).toBe('b.mjs');
+
+    expect(source.setWatched).toHaveBeenLastCalledWith(true);
+
+    fakes.output.isOpen = false;
+    fakes.output.changed();
+    expect(source.setWatched).toHaveBeenLastCalledWith(false);
 
     hook.reveal(7);
     expect(code!.revealed).toEqual([7]);

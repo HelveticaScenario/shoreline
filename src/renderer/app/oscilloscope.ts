@@ -1,5 +1,6 @@
 import type { ScopeStats } from '@modular/core';
 import { tokens } from '../design';
+import type { PlotArea } from '../inlinePanel/canvas';
 
 const EXTRA_LANE_COLORS = tokens.color.viz.scopeLanes;
 
@@ -44,26 +45,28 @@ export const drawOscilloscope = (
     options: ScopeDrawOptions,
 ) => {
     const ctx = canvas.getContext('2d');
-    if (!ctx) {
+    const { height, width } = canvas;
+    if (!ctx || width <= 0 || height <= 0) {
         return;
     }
 
-    const { range = [-5, 5], triggerLevel } = options;
+    ctx.clearRect(0, 0, width, height);
+    paintOscilloscope(
+        ctx,
+        { height, pixelRatio: window.devicePixelRatio || 1, width },
+        lanes,
+        options,
+    );
+};
+
+/** Paint `lanes` and the voltage lines over whatever `area` holds. */
+export function paintOscilloscope(
+    ctx: CanvasRenderingContext2D,
+    { height: h, pixelRatio: dpr, width: w }: PlotArea,
+    lanes: ReadonlyArray<ScopeTraceLane>,
+    { range, triggerLevel }: ScopeDrawOptions,
+): void {
     const [minVoltage, maxVoltage] = range;
-    const w = canvas.width;
-    const h = canvas.height;
-    if (w <= 0 || h <= 0) {
-        return;
-    }
-
-    // Semi-transparent fill so the video backdrop reads through.
-    ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = tokens.color.bg.primary;
-    ctx.globalAlpha = 0.65;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalAlpha = 1;
-
-    const dpr = window.devicePixelRatio || 1;
     const padY = SCOPE_PLOT_PAD_Y_CSS * dpr;
     const plotTop = padY;
     const plotBottom = h - padY;
@@ -257,4 +260,4 @@ export const drawOscilloscope = (
     }
 
     ctx.restore();
-};
+}

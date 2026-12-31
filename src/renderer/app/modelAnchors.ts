@@ -23,6 +23,16 @@ export interface ModelRanges {
     clear: () => void;
 }
 
+/** The last line of entry `index`, or null when it has no range or its text
+ *  is gone. */
+export function endLineOf(
+    ranges: ModelRanges | null | undefined,
+    index: number | null,
+): number | null {
+    const range = index === null ? null : ranges?.getRange(index);
+    return range && !range.isEmpty() ? range.endLineNumber : null;
+}
+
 interface CarriedRanges extends ModelRanges {
     /** Puts the ranges where they are now in `model`, which holds the same
      *  text, and tracks them there. */

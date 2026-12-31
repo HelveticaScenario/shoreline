@@ -41,7 +41,7 @@ export const AppConfigSchema = z.object({
     skippedUpdateVersion: z.string().optional(),
     /** Whether the editor shows the code that still plays beside each edit yet to be applied. Default true. */
     showPlayingCode: z.boolean().optional(),
-    /** Opacity of the dark backing behind each line of code while video shows behind the code. Default 0.6. */
+    /** Opacity of the dark backing behind each line of code, scope and panel while video shows behind the code. Default 0.6. */
     codeBackdropOpacity: z.number().min(0).max(1).optional(),
     /** Shape of the performance window: a fixed aspect ratio, or free. Default 'free'. */
     performanceAspect: z
@@ -53,7 +53,7 @@ export const AppConfigSchema = z.object({
     performanceCodeVisible: z.boolean().optional(),
     /** Opacity of the code in the performance window while it shows. Default 1. */
     performanceCodeOpacity: z.number().min(0).max(1).optional(),
-    /** Opacity of the backing behind each line of code in the performance window. Default 0.6. */
+    /** Opacity of the backing behind each line of code, scope and panel in the performance window. Default 0.6. */
     performanceCodeBacking: z.number().min(0).max(1).optional(),
     /** Monospace font of the code in the performance window. Default 'Fira Code'. */
     performanceFont: MonospaceFontSchema.optional(),

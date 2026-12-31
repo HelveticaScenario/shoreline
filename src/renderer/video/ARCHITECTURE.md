@@ -346,6 +346,18 @@ is copied across, and the code is drawn over it by
 `src/renderer/performance/PerformanceCode.ts`. While it is open, main keeps the
 editor window drawing at full rate in the background.
 
+The scopes, piano rolls, `$v.preview` pictures, EQ panels and keyframe editors show
+between the lines there too, as pictures without their controls. Each comes from an
+`InlineBlockSource` (`src/renderer/performance/inlineBlocks.ts`):
+`src/renderer/performance/scopeBlocks.ts` for the scopes and rolls,
+`src/renderer/performance/previewBlocks.ts` for the previews, and the panels' own
+controllers. A picture shares its drawing with the editor's canvas and writes out
+what the editor's controls show, such as a scope's timebase or an EQ section's gain,
+so a new control needs its value added there. The window follows the buffer that
+plays, which the editor may not be showing, so while it shows code it asks its
+sources to keep reading the engine. `src/renderer/performance/codeRows.ts` places
+the lines and the pictures.
+
 ## Syphon
 
 On macOS, Syphon shares live pictures between apps. `src/main/syphon/SyphonBridge.ts`

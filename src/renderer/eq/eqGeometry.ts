@@ -15,8 +15,11 @@ import type { EqSectionView } from './eqPanelModel';
 export const NODE_RADIUS = 8;
 const HIT_RADIUS = 12;
 
-/** Per-section node colors, by section index. */
-export const SECTION_COLORS = tokens.color.viz.eqBands;
+/** The color of section `index`'s node. */
+export function sectionColor(index: number): string {
+    const { eqBands } = tokens.color.viz;
+    return eqBands[index % eqBands.length];
+}
 
 export interface EqGeometry {
     width: number;

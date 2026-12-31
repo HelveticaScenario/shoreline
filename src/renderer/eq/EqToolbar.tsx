@@ -8,20 +8,12 @@ import {
     MAX_EQ_SECTIONS,
     typeHasGain,
 } from './eqMath';
-import { SECTION_COLORS } from './eqGeometry';
+import { sectionColor } from './eqGeometry';
+import { laneLabel, TYPE_LABELS } from './eqLabels';
 import { isCodeOnly } from './eqGestures';
 import { FREQ_FIELD, GAIN_FIELD, Q_FIELD, Readout } from './EqReadout';
 import type { EqPanelProps } from './EqPanel';
 import { classNames } from '../components/ui/classNames';
-
-const TYPE_LABELS: Record<EqSectionType, string> = {
-    highShelf: 'High shelf',
-    highpass: 'Highpass',
-    lowShelf: 'Low shelf',
-    lowpass: 'Lowpass',
-    notch: 'Notch',
-    peak: 'Peak',
-};
 
 const TYPE_GLYPHS: Record<EqSectionType, string> = {
     highShelf: 'M1 10 H6 C9 10 10 4 13 4 H19',
@@ -31,14 +23,6 @@ const TYPE_GLYPHS: Record<EqSectionType, string> = {
     notch: 'M1 5 H7 L10 12 L13 5 H19',
     peak: 'M1 10 C6 10 7 3 10 3 C13 3 14 10 19 10',
 };
-
-/** L/R for a stereo pair of lists, lane numbers otherwise. */
-function laneLabel(index: number, count: number): string {
-    if (count === 2) {
-        return index === 0 ? 'L' : 'R';
-    }
-    return String(index + 1);
-}
 
 type EqToolbarProps = Pick<
     EqPanelProps,
@@ -152,10 +136,7 @@ export function EqToolbar({
                             }
                             style={
                                 {
-                                    '--chip-color':
-                                        SECTION_COLORS[
-                                            i % SECTION_COLORS.length
-                                        ],
+                                    '--chip-color': sectionColor(i),
                                 } as React.CSSProperties
                             }
                             title={`Section ${i + 1}: ${TYPE_LABELS[s.type]}`}

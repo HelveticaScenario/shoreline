@@ -212,6 +212,17 @@ export function viewLane(
     });
 }
 
+/** Every lane's keyframes. */
+export function viewLanes(
+    params: RawKeyframesParams,
+    live: KeyframesLive | null,
+): KeyframeView[][] {
+    return Array.from(
+        { length: laneCount(decodeKeyframes(params), live) },
+        (_, lane) => viewLane(params, lane, live),
+    );
+}
+
 export function quantizeVolts(v: number): number {
     return (
         Math.round(Math.min(MAX_VOLTS, Math.max(MIN_VOLTS, v)) * 1000) / 1000
