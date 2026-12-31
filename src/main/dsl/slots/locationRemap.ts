@@ -6,7 +6,6 @@ import {
     type PatchLocation,
 } from '@shoreline/lang';
 import type { DSLExecutionResult } from '../executor';
-import { ARGUMENT_SPANS_KEY, type ArgumentSpans } from '../argumentSpans';
 import { buildOffsetMapper } from './offsetMapper';
 
 export function editorTreeOf(source: string): PatchDocumentTree {
@@ -17,14 +16,11 @@ interface Placed {
     sourceLocation?: PatchLocation;
 }
 
-interface SpannedParams {
-    [ARGUMENT_SPANS_KEY]?: ArgumentSpans;
-}
-
 /**
  * Moves the locations in `execution`, a run of `ran`, onto the text an editor
  * holds. Locations in slots the text lacks, or in changed text that cannot be
- * aligned, are left out until a text that has them comes.
+ * aligned, are left out until a text that has them comes. Its `stepLocations`
+ * name the text they are in and stay as they are.
  */
 export function locationRemap(
     execution: DSLExecutionResult,
@@ -45,11 +41,6 @@ export function locationRemap(
     ]
         .flat<Placed[][]>()
         .map((item) => ({ item, location: item.sourceLocation }));
-    const spanned = patch.modules.flatMap((module) => {
-        const params = module.params as SpannedParams | undefined;
-        const spans = params?.[ARGUMENT_SPANS_KEY];
-        return params && spans ? [{ params, spans }] : [];
-    });
     const ranLines = new LineIndex(ran.source);
     let placedIn = ran.source;
 
@@ -104,7 +95,7 @@ export function locationRemap(
                 anchor,
                 ranLines.offsetAt(endLine - 1, Infinity),
             );
-            const call = mapSpan(anchor, anchor + text.trimEnd().length, false);
+            const call = mapSpan(anchor, anchor + text.trimEnd().length);
             return call
                 ? lineOf(call.end)
                 : endLine + lineOf(now) - ranLines.positionAt(anchor).line - 1;
@@ -118,26 +109,5 @@ export function locationRemap(
                     : [[now, endLineOf(anchor, now, endLine)]];
             }),
         );
-        execution.interpolationResolutions = Object.fromEntries(
-            Object.entries(asRun.interpolationResolutions).flatMap(
-                ([key, parts]) => {
-                    const [start, end] = key.split(':').map(Number);
-                    const now = mapSpan(start, end);
-                    return now ? [[`${now.start}:${now.end}`, parts]] : [];
-                },
-            ),
-        );
-
-        for (const { params, spans } of spanned) {
-            const now = Object.entries(spans).flatMap(([name, span]) => {
-                const at = mapSpan(span.start, span.end);
-                return at ? [[name, at] as const] : [];
-            });
-            if (now.length > 0) {
-                params[ARGUMENT_SPANS_KEY] = Object.fromEntries(now);
-            } else {
-                delete params[ARGUMENT_SPANS_KEY];
-            }
-        }
     };
 }
