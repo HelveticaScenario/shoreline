@@ -1,0 +1,3 @@
+kind: New
+body: Press Ctrl+Shift+F to make the Performance Window fullscreen on the display it is on, and again to leave fullscreen. If the window is closed, it opens fullscreen, on a second display when one is connected.
+time: 2027-01-01T12:00:00.000000Z

@@ -340,7 +340,9 @@ delays and any previews. While the engine is stopped the picture holds still.
 ## The Performance Window
 
 The editor opens this window itself (`PerformanceOutput.ts`), and main handles
-its shape and fullscreen (`src/main/performanceWindow.ts`). The picture is drawn
+its shape and fullscreen (`src/main/performanceWindow.ts`). The editor's keymap does
+not hear keys pressed in this window, so it listens for the fullscreen shortcut
+itself. The picture is drawn
 once, in the editor window, at the performance window's resolution. Each frame
 is copied across, and the code is drawn over it by
 `src/renderer/performance/PerformanceCode.ts`. While it is open, main keeps the

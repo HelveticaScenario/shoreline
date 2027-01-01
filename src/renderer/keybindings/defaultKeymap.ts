@@ -66,6 +66,10 @@ export const DEFAULT_KEYMAP: readonly DefaultKeybinding[] = [
         mac: 'Control+Shift+v',
         command: 'shoreline.togglePerformanceWindow',
     },
+    {
+        key: 'Control+Shift+f',
+        command: 'shoreline.togglePerformanceFullscreen',
+    },
     { key: 'Control+Shift+h', command: 'shoreline.togglePerformanceCode' },
     // Undo and redo, as Monaco binds them. The Control Panel runs them too,
     // since its controls write to the code.

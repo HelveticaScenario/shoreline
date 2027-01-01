@@ -11,7 +11,10 @@ import {
 import { contextKeys } from '../../keybindings/contextKey';
 import { queryClient } from '../../queries/client';
 import { changeConfig, configQuery } from '../../queries/config';
-import { performanceOutput } from '../../video/PerformanceOutput';
+import {
+    PERFORMANCE_FULLSCREEN_COMMAND,
+    performanceOutput,
+} from '../../video/PerformanceOutput';
 
 export interface AppCommandHandlers {
     submit: (trigger: QueuedTrigger) => void;
@@ -178,6 +181,19 @@ export function useAppCommands(
                 'shoreline.togglePerformanceWindow',
                 () => performanceOutput.toggle(),
                 { category: 'View', label: 'Toggle Performance Window' },
+            ],
+            [
+                PERFORMANCE_FULLSCREEN_COMMAND,
+                (_args, event) => {
+                    // A key held down toggles once.
+                    if (!(event instanceof KeyboardEvent && event.repeat)) {
+                        void electronAPI.performanceWindow.toggleFullscreen();
+                    }
+                },
+                {
+                    category: 'View',
+                    label: 'Toggle Performance Window Fullscreen',
+                },
             ],
             [
                 'shoreline.togglePerformanceCode',

@@ -118,6 +118,7 @@ import {
     getPerformanceWindow,
     performanceFullscreenMenu,
     setPerformanceAspect,
+    togglePerformanceFullscreen,
     togglePerformanceWindow,
     trackPerformanceWindow,
 } from './performanceWindow';
@@ -1269,6 +1270,10 @@ registerIPCHandler('VIDEO_SET_OUTPUT_OPEN', (open) => {
     performanceOutputOpen = open;
     applySyphonRenderTuning();
 });
+
+registerIPCHandler('PERFORMANCE_TOGGLE_FULLSCREEN', () =>
+    togglePerformanceFullscreen(sendPerformanceWindowToggle),
+);
 
 registerIPCHandler('SYNTH_GET_SAMPLE_RATE', () => synth.sampleRate());
 
@@ -2843,6 +2848,10 @@ const createMenu = (): void => {
                     label: 'Performance Window Fullscreen',
                     submenu: performanceFullscreenMenu(
                         sendPerformanceWindowToggle,
+                        menuShortcut(
+                            'shoreline.togglePerformanceFullscreen',
+                            'Ctrl+Shift+F',
+                        ),
                     ),
                 },
                 {

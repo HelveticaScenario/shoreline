@@ -329,6 +329,21 @@ export function getCommandBinding(commandId: string): string | undefined {
 }
 
 /**
+ * Whether `event` is a command's whole binding; a chord never matches. It
+ * takes events of any window, where `tinykeys` ignores those of other windows.
+ */
+export function isCommandKey(event: KeyboardEvent, commandId: string): boolean {
+    const binding = commandBindings[commandId];
+    if (!binding) return false;
+    const [press, ...rest] = parseKeybinding(binding);
+    return (
+        press !== undefined &&
+        rest.length === 0 &&
+        matchKeyBindingPress(event, press)
+    );
+}
+
+/**
  * Electron accelerator for a command's binding, if it is a single combo
  * (Electron accelerators cannot express chord sequences) — used by the
  * application menu.
