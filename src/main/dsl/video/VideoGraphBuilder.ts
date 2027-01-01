@@ -124,6 +124,8 @@ export class VideoGraphBuilder implements VideoCore {
     private playheads: VideoPlayhead[] = [];
     /** The playhead signal already made for each video source index. */
     private playheadSignals = new Map<number, Collection>();
+    /** The sounds read from playlists, by the playlist's index in `sources`. */
+    private playlistSounds: { source: number; sound: Collection }[] = [];
     private scopes: VideoScope[] = [];
     /** Each frame delay written, by key, in call order. */
     private delays = new Map<string, StoredDelay>();
@@ -474,8 +476,16 @@ export class VideoGraphBuilder implements VideoCore {
         return this.host.mediaExists?.(path) ?? true;
     }
 
-    mediaAudio(path: string, playback: VideoAudioPlayback): Collection {
-        return this.host.mediaAudio(path, playback);
+    mediaAudio(
+        fn: string,
+        paths: readonly string[],
+        playback: VideoAudioPlayback,
+    ): Collection {
+        return this.host.mediaAudio(fn, paths, playback);
+    }
+
+    notePlaylistSound(source: number, sound: Collection): void {
+        this.playlistSounds.push({ source, sound });
     }
 
     callKey(kind: 'delay' | 'scope'): string {
@@ -890,6 +900,14 @@ export class VideoGraphBuilder implements VideoCore {
                 id: p.id,
                 source: sources.indexOf(p.source),
             })),
+            // A playlist that nothing draws has no picture to follow, so its
+            // sound plays by itself.
+            sounds: this.playlistSounds
+                .filter(({ source }) => sources.includes(source))
+                .map(({ source, sound }) => ({
+                    id: this.host.followPicture(sound),
+                    source: sources.indexOf(source),
+                })),
             scopes: scopes.map((k) => ({
                 ...this.scopes[k],
                 intensity: moveValue(this.scopes[k].intensity),

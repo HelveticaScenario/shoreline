@@ -37,6 +37,8 @@ const gpu = vi.hoisted(() => ({
     sourceEvents: [] as string[],
     /** Playback time each source reports, by source index. */
     sourceTimes: new Map<number, number>(),
+    /** Where the playlist's picture is, or null before it has one. */
+    playlist: null as { file: number; seconds: number; speed: number } | null,
 }));
 
 vi.mock('./VideoProgram', () => ({
@@ -53,6 +55,9 @@ vi.mock('./SourceTextures', () => ({
             gpu.sourceEvents.push('sync');
         }
         update() {}
+        playlistPosition() {
+            return gpu.playlist;
+        }
         currentTime(index: number) {
             return gpu.sourceTimes.get(index) ?? null;
         }
@@ -187,6 +192,7 @@ function fakeProgram(
         picturesUsed: new Set([0]),
         pipelines: [],
         playheads: [] as { id: string; source: number }[],
+        sounds: [] as { id: string; source: number }[],
         previews,
         sampledSourceCount: 0,
         scopes: [],
@@ -263,6 +269,7 @@ describe('VideoRenderer', () => {
         gpu.trailClears = 0;
         gpu.sourceEvents = [];
         gpu.sourceTimes = new Map();
+        gpu.playlist = null;
         nextFrame = null;
         engine = { applied: 0, cancelled: 0, running: true, taps: [] };
         gpuDevice = fakeDevice();
@@ -590,6 +597,41 @@ describe('VideoRenderer', () => {
                 1,
             );
         });
+    });
+
+    it('tells a playlist its picture when the file changes, it goes back, or time passes', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+        const renderer = await makeRenderer();
+        const cv = vi.fn();
+        renderer.setCvSink(cv);
+        const live = fakeProgram();
+        live.sounds = [{ id: 'sound', source: 0 }];
+        await goLive(renderer, live, 1);
+        await frame();
+        expect(cv).not.toHaveBeenCalled();
+
+        const reports = async (at: number, file: number, seconds: number) => {
+            now.mockReturnValue(at);
+            gpu.playlist = { file, seconds, speed: 1 };
+            cv.mockClear();
+            await frame();
+            return cv.mock.calls.flatMap(([values]) => values);
+        };
+        expect(await reports(1000, 0, 1)).toEqual([
+            {
+                at: 1000,
+                file: 0,
+                id: 'sound',
+                kind: 'sound',
+                seconds: 1,
+                speed: 1,
+            },
+        ]);
+        expect(await reports(1100, 0, 1.1)).toEqual([]);
+        expect(await reports(1250, 0, 1.25)).toHaveLength(1);
+        expect(await reports(1300, 1, 1.3)).toHaveLength(1);
+        expect(await reports(1350, 1, 0)).toHaveLength(1);
+        now.mockRestore();
     });
 
     it('skips GPU draw passes for a playhead-only program while still publishing playheads', async () => {

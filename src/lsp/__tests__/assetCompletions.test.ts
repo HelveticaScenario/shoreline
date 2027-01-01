@@ -217,6 +217,8 @@ describe('the kind of file a call takes', () => {
         ["$wavMeta('/|')", WAVS],
         ["$v.image('/|')", ['/pictures/photo.png']],
         ["$v.video('/|')", ['/clips/loop.mp4']],
+        ["$v.videoPlaylist(['/|'])", ['/clips/loop.mp4']],
+        ["$v.videoPlaylist(['/a.mp4', '/|'])", ['/clips/loop.mp4']],
         ["$v.image('builtin/|')", []],
         ["$sampler('/wa|", WAVS],
         ["x: $sampler(`/wa|\ny: $saw('c2')", WAVS],
@@ -228,6 +230,8 @@ describe('the kind of file a call takes', () => {
         "$sampler($saw('c3'), '/|')",
         "const path = '/|'",
         "$sampler(['/|'], 5)",
+        "$v.videoPlaylist('/|')",
+        "$v.videoPlaylist([['/|']])",
         "$saw('/|')",
         "f('/|')",
         "$sampler['bind']('/|')",
@@ -239,6 +243,7 @@ describe('the kind of file a call takes', () => {
         "$wavMeta('/wavs/kick.wav')",
         "$v.image('/pictures/photo.png')",
         "$v.video('/clips/loop.mp4')",
+        "$v.videoPlaylist(['/clips/loop.mp4'])",
     ])('%s takes the path it is offered', async (patch) => {
         const uri = 'file:///asset-call.sl';
         client.open(uri, patch);

@@ -38,15 +38,16 @@ interface VideoSignal {
         declared(
             'VideoFile',
             `/**
- * A video file's picture from \`$v.video\`: a {@link VideoSignal} that also
- * has the file's sound as \`audio\` and its playback position in seconds as
+ * The picture of video files from \`$v.video\` or \`$v.videoPlaylist\`: a
+ * {@link VideoSignal} that also has the files' sound as \`audio\` and the
+ * playback position in seconds within the file that is playing as
  * \`_playhead\`, both as audio signals. Chaining from it, such as \`.hsv()\`,
  * gives a plain {@link VideoSignal}; \`preview\` returns the file itself.
  */
 interface VideoFile extends VideoSignal {
-    /** The sound of the file, playing at its speed between its loop points. */
+    /** The sound of the files, playing at the video's speed between its loop points. */
     readonly audio: Collection;
-    /** The video's playback position, in seconds. */
+    /** The playback position in the file that is playing, in seconds. */
     readonly _playhead: Collection;
 }`,
         ),

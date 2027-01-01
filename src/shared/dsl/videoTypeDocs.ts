@@ -38,7 +38,7 @@ export const VIDEO_TYPE_DOCS: Record<VideoTypeName, CheckedTypeDocumentation> =
             definition:
                 'VideoSignal & { audio: Collection; _playhead: Collection }',
             description:
-                "A video file's picture from `$v.video()`: a `VideoSignal` that also has the file's sound as `audio` and its playback position in seconds as `_playhead`. Chaining from it gives a plain `VideoSignal`; `preview` returns the file itself.",
+                "The picture of video files from `$v.video()` or `$v.videoPlaylist()`: a `VideoSignal` that also has the files' sound as `audio` and the playback position in seconds as `_playhead`. Chaining from it gives a plain `VideoSignal`; `preview` returns the file itself.",
             examples: [
                 "soundtrack: $v.video('/clips/loop.mp4').audio",
                 "const clip = $v.video('/clips/loop.mp4')\npicture: clip\nclip._playhead.scope()",

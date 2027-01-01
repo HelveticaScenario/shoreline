@@ -840,17 +840,28 @@ export function executePatchScript(
                     () => _videoPlayhead(initialValue, { id }) as Collection,
                 ),
             ),
-        mediaAudio: (path, playback) => {
-            if (!options.loadMediaAudio) {
+        mediaAudio: (fn, paths, playback) => {
+            const { loadMediaAudio } = options;
+            if (!loadMediaAudio) {
                 throw new Error(
-                    '$v.video(...).audio: media audio loading is not available',
+                    `${fn}(...).audio: media audio loading is not available`,
                 );
             }
-            const info = wavTimer.run(() => options.loadMediaAudio!(path));
-            if (info === null) {
-                throw new Error(`$v.video(...).audio: "/${path}" has no audio`);
-            }
-            return _mediaAudio(wavRef(info), playback) as Collection;
+            const files = paths.map((path) => {
+                const info = wavTimer.run(() => loadMediaAudio(path));
+                if (info === null) {
+                    throw new Error(
+                        `${fn}(...).audio: "/${path}" has no audio`,
+                    );
+                }
+                return wavRef(info);
+            });
+            return _mediaAudio(files, playback) as Collection;
+        },
+        followPicture: (sound) => {
+            const { moduleId } = sound.items[0];
+            builder.setParam(moduleId, 'followsPicture', true);
+            return moduleId;
         },
         bindingName: () => builder.currentBinding,
         withBinding: (binding, fn) => builder.withBinding(binding, fn),

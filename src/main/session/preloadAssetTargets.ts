@@ -83,15 +83,14 @@ function blendedDrawings(source: string): (drawing: string) => boolean {
         (anyBlend && (heldElsewhere.has(drawing) || !blendByPath.has(drawing)));
 }
 
-/** Whether `node` is `$v.video(...)`. */
-function isVideoCall(node: ShorelineNode): boolean {
-    return (
-        node.type === 'CallExpression' &&
+/** Which `$v` function `node` calls, or null when it calls none. */
+function videoFunction(node: ShorelineNode): string | null {
+    return node.type === 'CallExpression' &&
         node.callee.type === 'MemberExpression' &&
-        memberName(node.callee) === 'video' &&
         isIdentifier(node.callee.object) &&
         node.callee.object.name === '$v'
-    );
+        ? memberName(node.callee)
+        : null;
 }
 
 /**
@@ -121,19 +120,30 @@ function videosHeard(source: string): (video: string) => boolean {
         }
         return null;
     };
+    /** The files `value` plays, with null for any that the code does not tell. */
+    const filesOf = (value: ShorelineNode | null): (string | null)[] => {
+        if (value?.type !== 'CallExpression' || !value.arguments[0]) {
+            return [null];
+        }
+        const fn = videoFunction(value);
+        const files = valueOf(value.arguments[0]);
+        if (fn === 'video') {
+            return [stringLiteral(files)];
+        }
+        return fn === 'videoPlaylist' && files?.type === 'ArrayExpression'
+            ? files.elements.map((file) => file && stringLiteral(valueOf(file)))
+            : [null];
+    };
     const noteAudioOf = (owner: ShorelineNode) => {
         if (isIdentifier(owner) && scopes.resolve(owner) === null) {
             return;
         }
-        const value = valueOf(owner);
-        const file =
-            value?.type === 'CallExpression' && isVideoCall(value)
-                ? stringLiteral(valueOf(value.arguments[0]))
-                : null;
-        if (file === null) {
-            anyHeard = true;
-        } else {
-            heard.add(file);
+        for (const file of filesOf(valueOf(owner))) {
+            if (file === null) {
+                anyHeard = true;
+            } else {
+                heard.add(file);
+            }
         }
     };
 

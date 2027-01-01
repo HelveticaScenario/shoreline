@@ -69,10 +69,17 @@ export interface VideoGraphHost {
      */
     playheadSignal(id: string, initialValue: number): Collection;
     /**
-     * The decoded audio track of a workspace media file, played in a loop at
-     * `playback.speed` between the loop points in seconds, as an audio signal.
+     * The decoded audio tracks of workspace media files, played one after
+     * another in a loop at `playback.speed`, each between the loop points in
+     * seconds, as an audio signal. Errors name `fn`, the `$v` function.
      */
-    mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
+    mediaAudio(
+        fn: string,
+        paths: readonly string[],
+        playback: VideoAudioPlayback,
+    ): Collection;
+    /** Makes a sound from `mediaAudio` follow its picture, and gives its module's id. */
+    followPicture(sound: Collection): string;
     /** Where the patch script is calling from, as V8 reports it. */
     sourceLocation(): PatchLocation | undefined;
     /** The top-level binding running now, or null between bindings. */
@@ -255,8 +262,14 @@ export interface VideoCore {
     notePictureRead(picture: number): void;
     /** Whether a workspace file exists. */
     mediaExists(path: string): boolean;
-    /** The audio of a workspace video, as an audio signal. */
-    mediaAudio(path: string, playback: VideoAudioPlayback): Collection;
+    /** The audio of workspace videos, one after another, as an audio signal. */
+    mediaAudio(
+        fn: string,
+        paths: readonly string[],
+        playback: VideoAudioPlayback,
+    ): Collection;
+    /** Notes that `sound` is the sound of the playlist `source`, to follow it if it plays. */
+    notePlaylistSound(source: number, sound: Collection): void;
     /** Captures the active top-level binding for lazy video properties. */
     captureBinding(): <T>(fn: () => T) => T;
     /** The playback position of video source `source` in seconds, as an audio signal. */
@@ -290,4 +303,9 @@ export interface VideoVideoConfig extends VideoMediaConfig {
     speed?: number;
     /** Seconds the loop plays between, `[start, end]`; `end` defaults to the end of the file. */
     loop?: [start: number, end?: number];
+}
+
+export interface VideoPlaylistConfig extends VideoMediaConfig {
+    /** Playback rate of every video: 1 is normal speed, 0 holds the current frame (default 1). */
+    speed?: number;
 }

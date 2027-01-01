@@ -88,6 +88,7 @@ function moduleGraph(kind: string, params: Record<string, string>): VideoGraph {
         previews: [],
         histories: [{ samples: 512, tap: 0, trigger: true }],
         playheads: [],
+        sounds: [],
         sampledSourceCount: 1,
         sources: [{ kind: 'image', path: 'picture.png' }],
         scopes: [

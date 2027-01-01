@@ -197,11 +197,22 @@ describe('$v media sources', () => {
                 `out: $v.video('/clips/loop.mp4').audio;`,
             );
             expect(modules).toHaveLength(1);
-            expect(modules[0].params.wav).toMatchObject({
-                channels: 2,
-                path: 'media:clips/loop.mp4',
-                type: 'wav_ref',
-            });
+            expect(modules[0].params.files).toMatchObject([
+                {
+                    channels: 2,
+                    path: 'media:clips/loop.mp4',
+                    type: 'wav_ref',
+                },
+            ]);
+        });
+
+        it.each([
+            "$v.video('/clips/loop.mp4')",
+            "$v.videoPlaylist(['/clips/loop.mp4', '/clips/mono.mp4'])",
+        ])('knows the sound of %s is stereo', (call) => {
+            const { video } = exec(`v: $v.scopeXY(${call}.audio);`);
+            const [trace] = video!.scopes[0].traces;
+            expect(trace.x).not.toBe(trace.y);
         });
 
         it('keeps the audio on what preview returns', () => {
@@ -408,6 +419,118 @@ describe('$v media sources', () => {
                 v: clip;
             `);
             expect(video).not.toBeNull();
+        });
+    });
+
+    describe('video playlist', () => {
+        const playlist = `$v.videoPlaylist(['/a.mp4', '/b.webm', '/a.mp4'], { speed: 0.5 })`;
+
+        it('draws its files as one source, in order', () => {
+            const { video } = exec(`v: ${playlist};`);
+            expect(video!.sources).toEqual([
+                {
+                    kind: 'playlist',
+                    path: '',
+                    paths: ['a.mp4', 'b.webm', 'a.mp4'],
+                    speed: 0.5,
+                },
+            ]);
+            expect(video!.sampledSourceCount).toBe(1);
+        });
+
+        it('shares a source between uses of the same files in the same order', () => {
+            const sources = (a: string, b: string) =>
+                exec(
+                    `v: $v.mix($v.videoPlaylist(${a}), $v.videoPlaylist(${b}), 0.5);`,
+                ).video!.sources;
+            expect(
+                sources(`['/a.mp4', '/b.mp4']`, `['/a.mp4', '/b.mp4']`),
+            ).toHaveLength(1);
+            expect(
+                sources(`['/a.mp4', '/b.mp4']`, `['/b.mp4', '/a.mp4']`),
+            ).toHaveLength(2);
+        });
+
+        it('plays the sound of every file through one player', () => {
+            const { patch } = exec(`out: ${playlist}.audio;`);
+            const players = patch.modules.filter(
+                (m) => m.moduleType === '_mediaAudio',
+            );
+            expect(players).toHaveLength(1);
+            expect(players[0].params).toMatchObject({
+                files: [
+                    { path: 'media:a.mp4', type: 'wav_ref' },
+                    { path: 'media:b.webm', type: 'wav_ref' },
+                    { path: 'media:a.mp4', type: 'wav_ref' },
+                ],
+                loopStart: 0,
+                speed: 0.5,
+            });
+        });
+
+        it('makes its sound follow the picture only when the picture plays', () => {
+            const sound = (source: string) => {
+                const { patch, video } = exec(source);
+                const { id, params } = patch.modules.find(
+                    (m) => m.moduleType === '_mediaAudio',
+                )!;
+                return { id, params, sounds: video?.sounds };
+            };
+            const drawn = sound(`const p = ${playlist}; v: p; out: p.audio;`);
+            expect(drawn.sounds).toEqual([{ id: drawn.id, source: 0 }]);
+            expect(drawn.params.followsPicture).toBe(true);
+
+            const alone = sound(`out: ${playlist}.audio;`);
+            expect(alone.sounds).toBeUndefined();
+            expect(alone.params).not.toHaveProperty('followsPicture');
+
+            const single = sound(
+                `const p = $v.video('/a.mp4'); v: p; out: p.audio;`,
+            );
+            expect(single.sounds).toEqual([]);
+            expect(single.params).not.toHaveProperty('followsPicture');
+        });
+
+        it('gives its playhead, kept by preview', () => {
+            const { video } = exec(
+                `const p = ${playlist}.preview()._playhead.scope();`,
+            );
+            expect(video!.playheads).toEqual([
+                { id: '__videoPlayhead_0', source: 0 },
+            ]);
+        });
+
+        it.each([
+            [`'/a.mp4'`, /paths must be a list of one or more files.*got \/a/],
+            ['[]', /paths must be a list.*got an empty list/],
+            ['[3]', /a file is a path starting with "\/"/],
+            ['[,]', /a file is a path starting with "\/"/],
+            [`['/a.mp4', '/b.png']`, /"\/b\.png" must be one of \.mp4/],
+            [
+                `['/a.mp4'], { speed: 17 }`,
+                /speed must be a number from 0 to 16/,
+            ],
+            [`['/a.mp4'], { fit: 'zoom' }`, /fit must be one of/],
+            [`['/a.mp4'], { loop: [1] }`, /loop applies only to \$v\.video/],
+        ])('rejects %s', (args, message) => {
+            const run = () => exec(`const v = $v.videoPlaylist(${args});`);
+            expect(run).toThrow(message);
+            expect(run).toThrow(/\$v\.videoPlaylist: /);
+        });
+
+        it('names the file that is missing or has no sound', () => {
+            expect(() =>
+                runPatch(`const v = $v.videoPlaylist(['/a.mp4', '/b.mp4']);`, {
+                    mediaExists: (path) => path !== 'b.mp4',
+                }),
+            ).toThrow(
+                /\$v\.videoPlaylist: no file "\/b\.mp4" in the workspace folder/,
+            );
+            expect(() =>
+                exec(`out: $v.videoPlaylist(['/a.mp4', '/silent.mp4']).audio;`),
+            ).toThrow(
+                /\$v\.videoPlaylist\(\.\.\.\)\.audio: "\/silent\.mp4" has no audio/,
+            );
         });
     });
 

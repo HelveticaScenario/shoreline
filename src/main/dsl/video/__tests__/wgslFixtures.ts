@@ -37,6 +37,7 @@ export const showing = (
     previews: [],
     histories: [],
     playheads: [],
+    sounds: [],
     sampledSourceCount: 0,
     scopes: [],
     sources: [],

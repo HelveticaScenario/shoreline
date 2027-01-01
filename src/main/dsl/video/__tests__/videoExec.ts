@@ -1,7 +1,10 @@
 import type { DSLExecutionOptions } from '../../executor';
 import { runPatch } from '../../__tests__/runPatch';
 
-/** Media audio the tests stand in for: every file has stereo sound but `silent.mp4`. */
+/**
+ * Media audio the tests stand in for: every file has stereo sound but
+ * `mono.mp4`, whose sound is mono, and `silent.mp4`, which has none.
+ */
 export const mediaAudioLoads: string[] = [];
 export const loadMediaAudio = (path: string) => {
     mediaAudioLoads.push(path);
@@ -10,7 +13,7 @@ export const loadMediaAudio = (path: string) => {
         : {
               barCount: null,
               bitDepth: 32,
-              channels: 2,
+              channels: path.endsWith('mono.mp4') ? 1 : 2,
               cuePoints: [],
               duration: 1,
               frameCount: 48_000,

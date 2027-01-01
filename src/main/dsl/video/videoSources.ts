@@ -5,6 +5,7 @@ import {
     fitOf,
     type VideoCameraConfig,
     type VideoCore,
+    type VideoPlaylistConfig,
     type VideoScreenConfig,
     type VideoVideoConfig,
 } from './videoBuilderTypes';
@@ -32,15 +33,16 @@ function mediaPath(
     return relative;
 }
 
-/** The `speed` and `loop` options of `$v.video` as the fields of a source definition. */
+/** The `speed` and `loop` options of `fn` as the fields of a source definition. */
 function playback(
-    config: VideoVideoConfig | undefined,
+    fn: string,
+    config: Pick<VideoVideoConfig, 'speed' | 'loop'> | undefined,
 ): Pick<VideoSourceDef, 'speed' | 'loopStart' | 'loopEnd'> {
     const out: Pick<VideoSourceDef, 'speed' | 'loopStart' | 'loopEnd'> = {};
     const speed = config?.speed ?? 1;
     if (typeof speed !== 'number' || !(speed >= 0 && speed <= MAX_SPEED)) {
         throw new Error(
-            `$v.video: speed must be a number from 0 to ${MAX_SPEED} (video cannot play backwards), got ${describe(speed)}`,
+            `${fn}: speed must be a number from 0 to ${MAX_SPEED} (video cannot play backwards), got ${describe(speed)}`,
         );
     }
     if (speed !== 1) out.speed = speed;
@@ -60,7 +62,7 @@ function playback(
                     end > start));
         if (!valid) {
             throw new Error(
-                `$v.video: loop must be [start] or [start, end] in seconds with 0 <= start < end, got ${describe(loop)}`,
+                `${fn}: loop must be [start] or [start, end] in seconds with 0 <= start < end, got ${describe(loop)}`,
             );
         }
         if (start > 0) out.loopStart = start;
@@ -70,16 +72,19 @@ function playback(
 }
 
 /**
- * Gives a video's color its `.audio` and `._playhead` properties: the audio
- * track and the playback position in seconds, both as audio signals. Each is
- * made on first read and reused thereafter.
+ * Gives the color of a video or a playlist its `.audio` and `._playhead`
+ * properties: the sound of the files at `paths` and the playback position in
+ * seconds, both as audio signals. Each is made on first read and reused
+ * thereafter.
  */
 function withVideoFile(
     core: VideoCore,
+    fn: string,
     output: VideoOutput,
-    path: string,
+    paths: readonly string[],
     timing: Pick<VideoSourceDef, 'speed' | 'loopStart' | 'loopEnd'>,
     sourceIndex: number,
+    kind: 'video' | 'playlist',
 ): VideoOutput {
     const runInBinding = core.captureBinding();
     let audio: Collection | undefined;
@@ -88,15 +93,19 @@ function withVideoFile(
         audio: {
             enumerable: true,
             get: () =>
-                (audio ??= runInBinding(() =>
-                    core.mediaAudio(path, {
+                (audio ??= runInBinding(() => {
+                    const sound = core.mediaAudio(fn, paths, {
                         speed: timing.speed ?? 1,
                         loopStart: timing.loopStart ?? 0,
                         ...(timing.loopEnd !== undefined && {
                             loopEnd: timing.loopEnd,
                         }),
-                    }),
-                )),
+                    });
+                    if (kind === 'playlist') {
+                        core.notePlaylistSound(sourceIndex, sound);
+                    }
+                    return sound;
+                })),
         },
         _playhead: {
             enumerable: true,
@@ -132,7 +141,7 @@ export function sourceMethods(core: VideoCore) {
                 throw new Error(`${fn}: speed and loop apply only to video`);
             }
             const normalized = mediaPath(core, fn, path, kind);
-            const timing = kind === 'video' ? playback(config) : {};
+            const timing = kind === 'video' ? playback(fn, config) : {};
             const sourceIndex = core.sourceIndex({
                 kind,
                 path: normalized,
@@ -147,7 +156,15 @@ export function sourceMethods(core: VideoCore) {
                 },
             );
             return kind === 'video'
-                ? withVideoFile(core, output, normalized, timing, sourceIndex)
+                ? withVideoFile(
+                      core,
+                      fn,
+                      output,
+                      [normalized],
+                      timing,
+                      sourceIndex,
+                      kind,
+                  )
                 : output;
         };
     return {
@@ -162,6 +179,48 @@ export function sourceMethods(core: VideoCore) {
          * `speed` and between the `loop` points.
          */
         video: make('$v.video', 'video'),
+
+        /**
+         * Recordings from the workspace folder, played one after another,
+         * muted, at `speed`, starting over after the last.
+         */
+        videoPlaylist: (
+            paths: readonly string[],
+            config?: VideoPlaylistConfig & Pick<VideoVideoConfig, 'loop'>,
+        ): VideoOutput => {
+            const fn = '$v.videoPlaylist';
+            if (!Array.isArray(paths) || paths.length === 0) {
+                throw new Error(
+                    `${fn}: paths must be a list of one or more files, like ['/clips/a.mp4', '/clips/b.mp4'], got ${Array.isArray(paths) ? 'an empty list' : describe(paths)}`,
+                );
+            }
+            const fit = fitOf(fn, config?.fit);
+            if (config?.loop !== undefined) {
+                throw new Error(
+                    `${fn}: loop applies only to $v.video; a playlist plays each file whole`,
+                );
+            }
+            // Array.from visits the holes of a sparse list, which map skips.
+            const files = Array.from(paths, (path) =>
+                mediaPath(core, fn, path, 'video'),
+            );
+            const timing = playback(fn, config);
+            const def: VideoSourceDef = {
+                kind: 'playlist',
+                path: '',
+                paths: files,
+                ...timing,
+            };
+            return withVideoFile(
+                core,
+                fn,
+                source(def, fit),
+                files,
+                timing,
+                core.sourceIndex(def),
+                'playlist',
+            );
+        },
 
         /** The live picture of a camera, as a color. */
         camera: (config?: VideoCameraConfig): VideoOutput => {

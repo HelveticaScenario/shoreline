@@ -20,6 +20,26 @@ const shaderReadingTap = (tap: number) =>
 
 const window = () => ({ isDestroyed: () => false, send: vi.fn() });
 
+describe('pictureReport', () => {
+    it('moves the position on by the time the report took, at the speed', async () => {
+        const { pictureReport } = await freshBridge();
+        const report = {
+            at: 1000,
+            file: 2,
+            id: 'm',
+            kind: 'sound' as const,
+            seconds: 3,
+            speed: 0.5,
+        };
+        expect(pictureReport(report, 1100)).toEqual([
+            { op: 'set', path: ['pictureReport'], value: 1000 },
+            { op: 'set', path: ['pictureFile'], value: 2 },
+            { op: 'set', path: ['pictureSeconds'], value: 3.05 },
+        ]);
+        expect(pictureReport(report, 900)[2]).toMatchObject({ value: 3 });
+    });
+});
+
 describe('isLiveVideoUpdate', () => {
     it('accepts CV updates only for the shader currently live on the engine', async () => {
         const bridge = await freshBridge();

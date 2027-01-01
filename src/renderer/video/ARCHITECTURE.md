@@ -314,8 +314,18 @@ Videos play in muted media elements. They pause when the engine stops, and go
 back to their loop start when it starts again, as does the shader's time. They
 follow real time, not the tempo. A video's sound is separate: the engine plays
 the decoded file from its own position (`crates/modular_mod_core/src/samplers/media_audio.rs`),
-and nothing corrects drift between the two. A patch that must follow the picture
+and for `$v.video` nothing corrects drift between the two. A patch that must follow the picture
 reads `_playhead`, which the renderer sends to the engine each frame it draws.
+
+A playlist (`$v.videoPlaylist`) is one source with several files.
+`PlaylistClips.ts` holds two elements, the file that shows and the next one,
+already loading, and moves on when the first ends. The sound of a playlist that is
+drawn follows it: `VideoRenderer.ts` reports which file shows and where in it, at each
+change of file and four times a second, and main writes that to the sound's
+`_mediaAudio`. The sound moves only when it is more than a twentieth of a second out,
+and waits in silence at the end of a file for the picture to go on. With no report for
+a second, as when the window is hidden, it plays on by itself. Both start over when
+the list changes.
 
 ## Drawing a frame
 
