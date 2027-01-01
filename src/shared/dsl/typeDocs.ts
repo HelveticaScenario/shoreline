@@ -469,7 +469,7 @@ export const TYPE_DOCS: Record<DslTypeName, TypeDocumentation> = {
             "_pad$2: $sine('c4:M7')  // Muted, on channels 2 and 3",
             'S_click$4m: $noise()             // Soloed, mono on channel 4',
             'kick$drums: $tr808.kick($`x ~ x ~`)\nhats$drums: $tr808.hiHat($`x*8`)\ndrums: $group((mix) => mix.comp())  // Both drums through one compressor',
-            "kick: $tr808.kick($`x ~ x ~`)\nbass: $saw('c2').amp($motionFollower(kick).range(5, 0))  // Ducks under the kick",
+            "kick: $tr808.kick($`x ~ x ~`)\nbass: $saw('c2').amp($envFollower(kick).range(5, 0))  // Ducks under the kick",
             'back: $v.osc(10, $v.time).hsv()\nshape: $v.hsv(0.6).mask($v.polygon(5))  // Over the stripes',
             'back: $v.osc(10, $v.time).hsv()\nglow: back.blur().mask($v.shape(0.3, 0.2))  // Blurs the track back in a circle',
             'loop$1: $v.src(1).scale(1.03).mult(0.95).add($v.shape(0.1))  // Picture 1, which builds on its last frame\nshow: $v.src(1).hsv()',

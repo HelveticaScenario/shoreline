@@ -73,9 +73,9 @@ fn minimal_params(module_type: &str) -> serde_json::Value {
         "$mulHz" => json!({ "input": 0.0, "factor": 1.0 }),
         "$curve" => json!({ "input": 0.0, "exp": 1.0 }),
         "$cycle" => json!({ "pattern": mini_payload("0") }),
-        "$lpg" | "$slew" | "$hold" | "$motionFollower" | "$quantizer" | "$unison" | "$rising"
-        | "$falling" | "$setLanes" | "$mono" | "$left" | "$right" | "$mid" | "$side" | "$pan"
-        | "$stereoFold" => {
+        "$lpg" | "$slew" | "$hold" | "$envFollower" | "$motionFollower" | "$quantizer"
+        | "$unison" | "$rising" | "$falling" | "$setLanes" | "$mono" | "$left" | "$right"
+        | "$mid" | "$side" | "$pan" | "$stereoFold" => {
             json!({ "input": 0.0 })
         }
         "$stereo" => json!({ "left": 0.0, "right": 0.0 }),

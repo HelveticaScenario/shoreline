@@ -20,6 +20,7 @@ pub mod coin_flip;
 pub mod crossfade;
 pub mod curve;
 pub mod delay;
+pub mod env_follower;
 pub mod erratic;
 pub mod gain;
 pub mod hold;
@@ -73,6 +74,7 @@ pub fn install_constructors(map: &mut HashMap<String, SampleableConstructor>) {
     scan::Scan::install_constructor(map);
     curve::Curve::install_constructor(map);
     delay::DelayRead::install_constructor(map);
+    env_follower::EnvFollower::install_constructor(map);
     erratic::Erratic::install_constructor(map);
     hold::Hold::install_constructor(map);
     lag::LagProcessor::install_constructor(map);
@@ -122,6 +124,7 @@ pub fn install_params_deserializers(map: &mut HashMap<String, ParamsDeserializer
     scan::Scan::install_params_deserializer(map);
     curve::Curve::install_params_deserializer(map);
     delay::DelayRead::install_params_deserializer(map);
+    env_follower::EnvFollower::install_params_deserializer(map);
     erratic::Erratic::install_params_deserializer(map);
     hold::Hold::install_params_deserializer(map);
     lag::LagProcessor::install_params_deserializer(map);
@@ -180,6 +183,7 @@ pub fn schemas() -> Vec<ModuleSchema> {
         scan::Scan::get_schema(),
         curve::Curve::get_schema(),
         delay::DelayRead::get_schema(),
+        env_follower::EnvFollower::get_schema(),
         erratic::Erratic::get_schema(),
         hold::Hold::get_schema(),
         lag::LagProcessor::get_schema(),
