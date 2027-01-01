@@ -1,5 +1,7 @@
 import { PERFORMANCE_WINDOW_NAME } from '../../shared/video/performanceWindowName';
 import { tokens } from '../design';
+import { executeCommand } from '../keybindings/commands';
+import { isCommandKey } from '../keybindings/keymap';
 import type { PerformanceCode } from '../performance/PerformanceCode';
 
 /** The pixel size of the performance window's picture. */
@@ -7,6 +9,9 @@ export interface OutputSize {
     height: number;
     width: number;
 }
+
+export const PERFORMANCE_FULLSCREEN_COMMAND =
+    'shoreline.togglePerformanceFullscreen';
 
 /** How long the code takes to fade fully in or out, in milliseconds. */
 const CODE_FADE_MS = 400;
@@ -130,6 +135,7 @@ export class PerformanceOutput {
         this.stale = true;
         this.lastMs = -1;
         child.addEventListener('resize', this.notify);
+        child.addEventListener('keydown', this.onKeyDown);
         child.addEventListener('pagehide', this.release);
         window.addEventListener('pagehide', this.close);
         // The frames are driven by the editor window, which main keeps
@@ -217,10 +223,21 @@ export class PerformanceOutput {
         for (const listener of this.compositeListeners) listener(canvas);
     };
 
+    /**
+     * Toggles fullscreen from the window itself, which the editor's keymap
+     * does not hear, so a click on it cannot strand it in fullscreen.
+     */
+    private onKeyDown = (event: KeyboardEvent): void => {
+        if (!isCommandKey(event, PERFORMANCE_FULLSCREEN_COMMAND)) return;
+        event.preventDefault();
+        if (!event.repeat) executeCommand(PERFORMANCE_FULLSCREEN_COMMAND);
+    };
+
     private release = (): void => {
         if (this.child === null) return;
         cancelAnimationFrame(this.frameHandle);
         this.child.removeEventListener('resize', this.notify);
+        this.child.removeEventListener('keydown', this.onKeyDown);
         this.child.removeEventListener('pagehide', this.release);
         window.removeEventListener('pagehide', this.close);
         this.child = null;

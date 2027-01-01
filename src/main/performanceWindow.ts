@@ -28,6 +28,8 @@ export function sizeForAspect(
 }
 
 let window: BrowserWindow | null = null;
+/** The editor window, which opens the performance window. */
+let editorWindow: BrowserWindow | null = null;
 let aspect: PerformanceAspect = 'free';
 /** Where to put the window in fullscreen once the editor has opened it. */
 let pendingFullscreenDisplay: number | null = null;
@@ -133,6 +135,34 @@ export function fullscreenPerformanceWindow(
 }
 
 /**
+ * Puts the performance window fullscreen on the display it is on, or leaves
+ * fullscreen. A window that is not open opens fullscreen, on a display the
+ * editor is not on when there is one, so it does not cover the code.
+ */
+export function togglePerformanceFullscreen(toggle: () => void): void {
+    const win = getPerformanceWindow();
+    if (win === null) {
+        fullscreenPerformanceWindow(audienceDisplay().id, toggle);
+    } else if (isFullscreen(win)) {
+        exitPerformanceFullscreen();
+    } else {
+        enterFullscreen(win, screen.getDisplayMatching(win.getBounds()).id);
+    }
+}
+
+/** A display the editor is not on, or the editor's when it is the only one. */
+function audienceDisplay(): Electron.Display {
+    const editorDisplay =
+        editorWindow !== null && !editorWindow.isDestroyed()
+            ? screen.getDisplayMatching(editorWindow.getBounds())
+            : screen.getPrimaryDisplay();
+    return (
+        screen.getAllDisplays().find((d) => d.id !== editorDisplay.id) ??
+        editorDisplay
+    );
+}
+
+/**
  * Follows the performance window the editor opens with `window.open`, which
  * main sees as a created window of the editor.
  */
@@ -140,6 +170,7 @@ export function trackPerformanceWindow(
     editor: BrowserWindow,
     onClosed: () => void,
 ): void {
+    editorWindow = editor;
     editor.webContents.on('did-create-window', (created, details) => {
         if (details.frameName !== PERFORMANCE_WINDOW_NAME) return;
         window = created;
@@ -155,12 +186,22 @@ export function trackPerformanceWindow(
     });
 }
 
-/** View-menu entries that put the performance window fullscreen on each display. */
+/**
+ * View-menu entries that toggle the performance window's fullscreen, with
+ * `shortcut` beside them, and that put it fullscreen on each display.
+ */
 export function performanceFullscreenMenu(
     toggle: () => void,
+    shortcut: MenuItemConstructorOptions,
 ): MenuItemConstructorOptions[] {
     const displays = screen.getAllDisplays();
     return [
+        {
+            ...shortcut,
+            click: () => togglePerformanceFullscreen(toggle),
+            label: 'Toggle Fullscreen',
+        },
+        { type: 'separator' as const },
         ...displays.map((display, index) => ({
             click: () => fullscreenPerformanceWindow(display.id, toggle),
             label: `Fullscreen on ${index + 1}: ${display.label || 'Display'} (${display.size.width}×${display.size.height})`,

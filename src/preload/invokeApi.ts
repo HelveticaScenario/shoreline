@@ -107,6 +107,8 @@ const INVOKE_METHODS = {
     performanceWindow: {
         /** Tells the main process whether the performance window is open, so it keeps this window painting. */
         setOpen: 'VIDEO_SET_OUTPUT_OPEN',
+        /** Fills the display with the performance window, opening it if needed, or leaves fullscreen. */
+        toggleFullscreen: 'PERFORMANCE_TOGGLE_FULLSCREEN',
     },
     video: {
         getShader: 'VIDEO_GET_SHADER',

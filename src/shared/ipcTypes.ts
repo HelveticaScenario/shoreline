@@ -496,6 +496,7 @@ export const IPC_CHANNELS = {
 
     // Performance window
     VIDEO_SET_OUTPUT_OPEN: 'modular:video:set-output-open',
+    PERFORMANCE_TOGGLE_FULLSCREEN: 'modular:performance:toggle-fullscreen',
     VIDEO_GET_SHADER: 'modular:video:get-shader',
     VIDEO_ON_SHADER: 'modular:video:on-shader',
     VIDEO_ON_UNIFORM: 'modular:video:on-uniform',
@@ -804,6 +805,7 @@ export interface IPCHandlers
 
     // Performance window
     [IPC_CHANNELS.VIDEO_SET_OUTPUT_OPEN]: (open: boolean) => void;
+    [IPC_CHANNELS.PERFORMANCE_TOGGLE_FULLSCREEN]: () => void;
     [IPC_CHANNELS.VIDEO_GET_SHADER]: () => VideoShaderUpdate;
     [IPC_CHANNELS.VIDEO_CV_VALUES]: (
         values: VideoCvValue[],

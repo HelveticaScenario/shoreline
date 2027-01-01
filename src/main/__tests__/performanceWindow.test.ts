@@ -4,9 +4,16 @@ import type { BrowserWindow } from 'electron';
 import { PERFORMANCE_WINDOW_NAME } from '../../shared/video/performanceWindowName';
 
 const display = { bounds: { height: 1080, width: 1920, x: 0, y: 0 }, id: 7 };
+const projector = {
+    bounds: { height: 1080, width: 1920, x: 1920, y: 0 },
+    id: 8,
+};
+let displays = [display];
 vi.mock('electron', () => ({
     screen: {
-        getAllDisplays: () => [display],
+        getAllDisplays: () => displays,
+        getDisplayMatching: ({ x }: { x: number }) =>
+            displays.findLast((d) => x >= d.bounds.x),
         getPrimaryDisplay: () => display,
     },
 }));
@@ -38,7 +45,11 @@ function fakeWindow() {
 async function setup() {
     vi.resetModules();
     const module = await import('../performanceWindow');
-    const editor = { webContents: new EventEmitter() };
+    const editor = {
+        getBounds: () => display.bounds,
+        isDestroyed: () => false,
+        webContents: new EventEmitter(),
+    };
     module.trackPerformanceWindow(
         editor as unknown as BrowserWindow,
         () => undefined,
@@ -54,7 +65,10 @@ async function setup() {
 }
 
 describe('performance window opening', () => {
-    beforeEach(() => vi.useFakeTimers());
+    beforeEach(() => {
+        vi.useFakeTimers();
+        displays = [display];
+    });
     afterEach(() => vi.useRealTimers());
 
     it('asks the editor once while an open is under way', async () => {
@@ -80,6 +94,36 @@ describe('performance window opening', () => {
         expect(create().isFullscreen()).toBe(false);
         module.togglePerformanceWindow(toggle);
         expect(toggle).toHaveBeenCalledTimes(2);
+    });
+
+    it('toggles fullscreen on the display the window is on', async () => {
+        displays = [display, projector];
+        const { create, module } = await setup();
+        const toggle = vi.fn();
+        const { isFullscreen, win } = create();
+        const windowed = { height: 720, width: 1280, x: 2000, y: 50 };
+        win.getBounds = () => windowed;
+        module.togglePerformanceFullscreen(toggle);
+        expect(isFullscreen()).toBe(true);
+        expect(win.setBounds).toHaveBeenLastCalledWith(projector.bounds);
+        module.togglePerformanceFullscreen(toggle);
+        expect(isFullscreen()).toBe(false);
+        expect(win.setBounds).toHaveBeenLastCalledWith(windowed);
+        expect(toggle).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['away from the editor', [display, projector], projector],
+        ['on the only display', [display], display],
+    ])('opens fullscreen %s', async (_name, connected, expected) => {
+        displays = connected;
+        const { create, module } = await setup();
+        const toggle = vi.fn();
+        module.togglePerformanceFullscreen(toggle);
+        expect(toggle).toHaveBeenCalledTimes(1);
+        const { isFullscreen, win } = create();
+        expect(isFullscreen()).toBe(true);
+        expect(win.setBounds).toHaveBeenLastCalledWith(expected.bounds);
     });
 
     it('closes the window through the toggle once it is open', async () => {

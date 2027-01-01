@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PERFORMANCE_WINDOW_NAME } from '../../shared/video/performanceWindowName';
-import { PerformanceOutput } from './PerformanceOutput';
+import { registerCommand, unregisterCommand } from '../keybindings/commands';
+import { installKeymap } from '../keybindings/keymap';
+import {
+    PERFORMANCE_FULLSCREEN_COMMAND,
+    PerformanceOutput,
+} from './PerformanceOutput';
 
 /** A stand-in for the window `window.open` returns, with a real document to build in. */
 function fakeChild() {
@@ -24,7 +29,7 @@ function fakeChild() {
         }
         return element;
     }) as typeof document.createElement;
-    const listeners = new Map<string, () => void>();
+    const listeners = new Map<string, (event?: unknown) => void>();
     const child = {
         addEventListener: (type: string, listener: () => void) =>
             listeners.set(type, listener),
@@ -92,6 +97,34 @@ describe('PerformanceOutput', () => {
         expect(output.isOpen).toBe(true);
         expect(window.focus).toHaveBeenCalled();
         expect(made.child.document.querySelector('canvas')).not.toBeNull();
+    });
+
+    it('toggles fullscreen from its own window with the bound key', () => {
+        const toggleFullscreen = vi.fn();
+        registerCommand(PERFORMANCE_FULLSCREEN_COMMAND, toggleFullscreen);
+        const keymap = installKeymap([
+            {
+                command: PERFORMANCE_FULLSCREEN_COMMAND,
+                key: 'Control+Shift+j',
+            },
+        ]);
+        new PerformanceOutput().open();
+        const press = (init: KeyboardEventInit) => {
+            const event = new KeyboardEvent('keydown', {
+                cancelable: true,
+                ctrlKey: true,
+                shiftKey: true,
+                ...init,
+            });
+            made.listeners.get('keydown')?.(event);
+            return event.defaultPrevented;
+        };
+        expect(press({ key: 'F' })).toBe(false);
+        expect(press({ key: 'J' })).toBe(true);
+        expect(press({ key: 'J', repeat: true })).toBe(true);
+        expect(toggleFullscreen).toHaveBeenCalledTimes(1);
+        keymap.dispose();
+        unregisterCommand(PERFORMANCE_FULLSCREEN_COMMAND);
     });
 
     it('reports the size of the window in device pixels', () => {
