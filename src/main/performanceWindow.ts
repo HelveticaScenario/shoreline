@@ -145,6 +145,10 @@ export function togglePerformanceFullscreen(toggle: () => void): void {
         fullscreenPerformanceWindow(audienceDisplay().id, toggle);
     } else if (isFullscreen(win)) {
         exitPerformanceFullscreen();
+    } else if (win.isFullScreen()) {
+        // On macOS the window's own green button fills a Space, which is
+        // apart from simple fullscreen and restores the bounds itself.
+        win.setFullScreen(false);
     } else {
         enterFullscreen(win, screen.getDisplayMatching(win.getBounds()).id);
     }

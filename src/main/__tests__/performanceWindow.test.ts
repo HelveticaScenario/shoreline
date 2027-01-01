@@ -69,7 +69,10 @@ describe('performance window opening', () => {
         vi.useFakeTimers();
         displays = [display];
     });
-    afterEach(() => vi.useRealTimers());
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
 
     it('asks the editor once while an open is under way', async () => {
         const { module } = await setup();
@@ -110,6 +113,18 @@ describe('performance window opening', () => {
         expect(isFullscreen()).toBe(false);
         expect(win.setBounds).toHaveBeenLastCalledWith(windowed);
         expect(toggle).not.toHaveBeenCalled();
+    });
+
+    it('leaves the fullscreen of the macOS green button', async () => {
+        vi.stubGlobal('process', { ...process, platform: 'darwin' });
+        const { create, module } = await setup();
+        const { win } = create();
+        win.isSimpleFullScreen = () => false;
+        win.setFullScreen(true);
+        win.setBounds.mockClear();
+        module.togglePerformanceFullscreen(vi.fn());
+        expect(win.isFullScreen()).toBe(false);
+        expect(win.setBounds).not.toHaveBeenCalled();
     });
 
     it.each([
