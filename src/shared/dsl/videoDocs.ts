@@ -492,6 +492,36 @@ export const VIDEO_DOCS: VideoDoc[] = [
         ],
     },
     {
+        name: 'videoPlaylist',
+        group: 'Generators',
+        description:
+            "Recordings from the workspace folder as one color, played one after another; after the last, the first plays again. The files are of the kinds `$v.video` plays and can differ in size. The next one loads while the current one plays. The picture is muted; the sound of the files, in the same order, is its `.audio` property, an audio signal you route like any other. Reading `.audio` when one of the files has no sound is an error. While the picture plays, the sound keeps to it: a file's sound starts with its picture, after a short silence while the picture changes. When nothing draws the picture, the sound plays by itself, with no gap between files. Its `._playhead` property is an audio signal giving the playback position in seconds within the file that is playing.\n\nThe playlist plays while the patch plays, holds its frame when the patch is stopped, and starts over from the first file when the patch starts. Changing `speed` and running the patch again keeps it playing from where it is; changing the files starts it over. A file whose format the app can't play is reported and passed over.",
+        params: [
+            {
+                name: 'paths',
+                description:
+                    "Files to play in order, from the workspace folder: `['/clips/a.mp4', '/clips/b.mp4']`. A file can appear more than once",
+            },
+            {
+                name: 'config.fit',
+                description:
+                    "How a picture of another shape fills the frame: `'cover'` (default), `'contain'` or `'stretch'`, as for `$v.video`",
+            },
+            {
+                name: 'config.speed',
+                description:
+                    'Playback rate of every file from 0 to 16: 1 is normal speed, 0.5 half speed, 0 holds the current frame (default 1)',
+            },
+        ],
+        examples: [
+            "clip: $v.videoPlaylist([\n  '/clips/intro.mp4',\n  '/clips/loop.mp4',\n])",
+            "const clips = $v.videoPlaylist(\n  ['/clips/intro.mp4', '/clips/loop.mp4'],\n  { speed: 0.5 },\n)\npicture: clips.kaleid(6)\nsoundtrack: clips.audio",
+        ],
+        declarations: [
+            "videoPlaylist(\n    paths: readonly string[],\n    config?: { fit?: 'cover' | 'contain' | 'stretch'; speed?: number },\n): VideoFile;",
+        ],
+    },
+    {
         name: 'camera',
         group: 'Generators',
         description:

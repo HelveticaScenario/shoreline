@@ -41,6 +41,13 @@ function isWavRef(value: unknown): boolean {
     );
 }
 
+/** The files in the lists among `params`, such as `_mediaAudio`'s `files`. */
+function listedWavRefs(params: Record<string, unknown>): unknown[] {
+    return Object.values(params).flatMap((value) =>
+        Array.isArray(value) ? value.filter(isWavRef) : [],
+    );
+}
+
 /**
  * What a `derived` module carries: stereo when a file it plays has two
  * channels, mono when every file's channel count is known, and otherwise
@@ -518,9 +525,12 @@ export class DSLContext {
                             : schema.stereo === 'stereo'
                               ? 'stereo'
                               : schema.stereo === 'derived'
-                                ? fileChannels(
-                                      wavParamNames.map((name) => params[name]),
-                                  )
+                                ? fileChannels([
+                                      ...wavParamNames.map(
+                                          (name) => params[name],
+                                      ),
+                                      ...listedWavRefs(params),
+                                  ])
                                 : this.builder.liftedChannelsOf(
                                       Object.values(params),
                                   );

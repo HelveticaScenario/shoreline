@@ -143,19 +143,45 @@ export interface VideoPreviewSite {
     sourceLocation?: PatchLocation;
 }
 
-/** A value the video renderer writes to a backing audio module. */
-export interface VideoCvValue {
-    id: string;
-    value: number;
-    /** `'cv'` writes a 0..1 `$signal`; `'playhead'` writes an f64 `_videoPlayhead`. */
-    kind: 'cv' | 'playhead';
+/** Where a playlist's picture is. */
+export interface PlaylistPosition {
+    /** Which of the playlist's files shows. */
+    file: number;
+    /** Seconds into that file. */
+    seconds: number;
 }
+
+/** What the video renderer writes to a backing audio module. */
+export type VideoCvValue =
+    | {
+          id: string;
+          value: number;
+          /** `'cv'` writes a 0..1 `$signal`; `'playhead'` writes an f64 `_videoPlayhead`. */
+          kind: 'cv' | 'playhead';
+      }
+    | (PlaylistPosition & {
+          id: string;
+          /** Tells a `_mediaAudio` where the picture it follows is. */
+          kind: 'sound';
+          /** Playback rate of the picture. */
+          speed: number;
+          /** When the picture was there, as `Date.now()` gives it. */
+          at: number;
+      });
 
 /** A video source whose playback position, in seconds, feeds an f64 audio signal. */
 export interface VideoPlayhead {
     /** Module id of the `_videoPlayhead` the playback position is written to. */
     id: string;
     /** Index into the graph's `sources` of the video being tracked. */
+    source: number;
+}
+
+/** The sound of a playlist whose picture plays, which follows that picture. */
+export interface VideoSound {
+    /** Module id of the `_mediaAudio` the picture's position is written to. */
+    id: string;
+    /** Index into the graph's `sources` of the playlist. */
     source: number;
 }
 
@@ -290,6 +316,8 @@ interface VideoPlan<P> {
     sampledSourceCount: number;
     /** Videos whose playback positions feed `_videoPlayhead` modules. */
     playheads: VideoPlayhead[];
+    /** The playlists' sounds that follow their pictures. */
+    sounds: VideoSound[];
     /** The XY scopes the passes sample, drawn before them. */
     scopes: VideoScope[];
 }
@@ -348,16 +376,18 @@ export const SCOPE_SETTING_RANGES = {
 /** Most traces one XY scope draws. */
 export const MAX_SCOPE_TRACES = 32;
 
-/** A picture, recording, camera or screen that a patch draws from. */
+/** A picture, recording, playlist of recordings, camera or screen that a patch draws from. */
 export interface VideoSourceDef {
-    kind: 'image' | 'video' | 'camera' | 'screen';
-    /** Path relative to the workspace folder; empty for a camera or a screen. */
+    kind: 'image' | 'video' | 'playlist' | 'camera' | 'screen';
+    /** Path relative to the workspace folder; empty for a playlist, a camera or a screen. */
     path: string;
+    /** For a playlist, the paths of its videos in the order they play; at least one. */
+    paths?: string[];
     /** For a camera, part of its name, matched without regard to case; the first camera when absent. */
     device?: string;
     /** For a screen, which display, counting from 1; the first when absent. */
     display?: number;
-    /** Playback rate of a video, 1 being normal speed and 0 paused. */
+    /** Playback rate of a video or a playlist, 1 being normal speed and 0 paused. */
     speed?: number;
     /** Seconds into a video where playback loops back to; 0 when absent. */
     loopStart?: number;
@@ -365,10 +395,16 @@ export interface VideoSourceDef {
     loopEnd?: number;
 }
 
+/** Whether two definitions name the same files, in the same order. */
+export const samePaths = (a: VideoSourceDef, b: VideoSourceDef): boolean =>
+    a.path === b.path &&
+    a.paths?.length === b.paths?.length &&
+    (a.paths ?? []).every((path, i) => path === b.paths?.[i]);
+
 /** Whether two definitions name the same media with the same settings. */
 export const sameSource = (a: VideoSourceDef, b: VideoSourceDef): boolean =>
     a.kind === b.kind &&
-    a.path === b.path &&
+    samePaths(a, b) &&
     a.device === b.device &&
     a.display === b.display &&
     a.speed === b.speed &&

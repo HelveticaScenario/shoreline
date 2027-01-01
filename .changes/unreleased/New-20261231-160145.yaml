@@ -1,0 +1,3 @@
+kind: New
+body: '`$v.videoPlaylist` plays a list of videos one after another, then starts over: `` clips: $v.videoPlaylist([''/clips/intro.mp4'', ''/clips/loop.mp4'']) ``. Like `$v.video`, it takes `fit` and `speed`, and gives the sound of the videos as `.audio`, which stays in time with the picture.'
+time: 2026-12-31T16:01:45.734962-05:00

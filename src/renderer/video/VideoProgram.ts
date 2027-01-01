@@ -6,6 +6,7 @@ import type {
     VideoHistory,
     VideoLevelSignals,
     VideoPlayhead,
+    VideoSound,
     VideoScope,
     VideoSetting,
     VideoSourceDef,
@@ -78,6 +79,7 @@ export class VideoProgram {
     readonly sources: VideoSourceDef[];
     readonly sampledSourceCount: number;
     readonly playheads: VideoPlayhead[];
+    readonly sounds: VideoSound[];
     readonly scopes: VideoScope[];
     /** Each tap slot's signal stamp, when the main process has set them. */
     readonly tapStamps: number[] | undefined;
@@ -131,6 +133,7 @@ export class VideoProgram {
         this.sources = compiled.sources;
         this.sampledSourceCount = compiled.sampledSourceCount;
         this.playheads = compiled.playheads;
+        this.sounds = compiled.sounds;
         this.scopes = compiled.scopes;
         this.tapStamps = compiled.tapStamps;
         this.tapSlots = compiled.uniforms.flatMap((u) =>

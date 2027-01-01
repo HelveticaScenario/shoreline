@@ -203,6 +203,138 @@ describe('SourceTextures', () => {
         expect(onError).not.toHaveBeenCalled();
     });
 
+    describe('playlist', () => {
+        const playlist = (...names: string[]) => ({
+            kind: 'playlist' as const,
+            path: '',
+            paths: names.map((name) => `${name}.mp4`),
+        });
+        const srcs = () =>
+            videos.map(
+                (v) => /(\w+)\.mp4$/.exec(v.getAttribute('src') ?? '')?.[1],
+            );
+        const open = (...names: string[]) => {
+            const onError = vi.fn();
+            const sources = new SourceTextures(fakeDevice(), onError);
+            sources.sync([playlist(...names)]);
+            return { onError, sources };
+        };
+        const end = (i: number) => videos[i].dispatchEvent(new Event('ended'));
+        const breakAt = (i: number) =>
+            videos[i].dispatchEvent(new Event('error'));
+
+        it('plays its files in order and starts over, loading one ahead', () => {
+            open('a', 'b', 'c');
+            expect(srcs()).toEqual(['a', 'b']);
+            expect(play.mock.contexts).toEqual([videos[0]]);
+
+            end(0);
+            expect(srcs()).toEqual([undefined, 'b', 'c']);
+            expect(play.mock.contexts.at(-1)).toBe(videos[1]);
+            end(1);
+            end(2);
+            expect(srcs()).toEqual([undefined, undefined, undefined, 'a', 'b']);
+            expect(play.mock.contexts.at(-1)).toBe(videos[3]);
+        });
+
+        it('gives the position in the file that shows', () => {
+            const { sources } = open('a', 'b');
+            videos[0].currentTime = 3;
+            expect(sources.currentTime(0)).toBe(3);
+            end(0);
+            videos[1].currentTime = 0.5;
+            expect(sources.currentTime(0)).toBe(0.5);
+        });
+
+        it('gives which file shows and where, once the file has shown a frame', () => {
+            const { sources } = open('a', 'b');
+            const showFrame = (i: number) => {
+                const onFrame = (
+                    videos[i].requestVideoFrameCallback as ReturnType<
+                        typeof vi.fn
+                    >
+                ).mock.lastCall![0] as () => void;
+                onFrame();
+            };
+            expect(sources.playlistPosition(0)).toBeNull();
+            showFrame(0);
+            videos[0].currentTime = 3;
+            expect(sources.playlistPosition(0)).toEqual({
+                file: 0,
+                seconds: 3,
+                speed: 1,
+            });
+
+            end(0);
+            expect(sources.playlistPosition(0)).toBeNull();
+            showFrame(1);
+            expect(sources.playlistPosition(0)).toMatchObject({
+                file: 1,
+                seconds: 0,
+            });
+        });
+
+        it('keeps its place when only the speed changes, and uses it from then on', () => {
+            const { sources } = open('a', 'b', 'c');
+            end(0);
+            sources.sync([{ ...playlist('a', 'b', 'c'), speed: 2 }]);
+            expect(videos).toHaveLength(3);
+            expect(videos[1].playbackRate).toBe(2);
+            end(1);
+            expect(videos[2].playbackRate).toBe(2);
+        });
+
+        it('starts over when its files change', () => {
+            const { sources } = open('a', 'b');
+            end(0);
+            sources.sync([playlist('a', 'b', 'c')]);
+            expect(srcs().slice(-2)).toEqual(['a', 'b']);
+            expect(srcs().filter(Boolean)).toHaveLength(2);
+        });
+
+        it('starts from the first file when the engine starts', () => {
+            const { sources } = open('a', 'b', 'c');
+            end(0);
+            sources.pause();
+            sources.restart();
+            expect(srcs().filter(Boolean)).toEqual(['a', 'b']);
+            expect(play.mock.contexts.at(-1)).toBe(videos.at(-2));
+
+            videos.at(-2)!.currentTime = 2;
+            sources.restart();
+            expect(videos.at(-2)!.currentTime).toBe(0);
+        });
+
+        it('reports a file that fails and passes over it', () => {
+            const { onError } = open('a', 'b', 'c');
+            breakAt(1);
+            expect(onError).toHaveBeenCalledWith(
+                expect.stringContaining('video "b.mp4"'),
+            );
+            expect(srcs().filter(Boolean)).toEqual(['a', 'c']);
+            // The file that shows fails: the next takes its place.
+            breakAt(0);
+            expect(srcs().filter(Boolean)).toEqual(['c', 'c']);
+            expect(play.mock.contexts.at(-1)).toBe(videos[2]);
+        });
+
+        it('stops loading once every file has failed', () => {
+            const { onError } = open('a', 'b');
+            breakAt(0);
+            breakAt(1);
+            const { length } = videos;
+            breakAt(length - 1);
+            expect(videos.length).toBeLessThanOrEqual(4);
+            expect(onError).toHaveBeenCalled();
+        });
+
+        it('unloads both of its elements when it is dropped', () => {
+            const { sources } = open('a', 'b');
+            sources.sync([]);
+            expect(srcs()).toEqual([undefined, undefined]);
+        });
+    });
+
     describe('currentTime', () => {
         it('returns a video element playback position in seconds and wraps at or past loopEnd', () => {
             const sources = new SourceTextures(fakeDevice(), vi.fn());

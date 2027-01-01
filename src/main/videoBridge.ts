@@ -1,9 +1,11 @@
 import type { VideoMixState } from '@modular/core';
 import type { WebContents } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipcTypes';
+import type { ParamOp } from '../shared/paramOps';
 import type {
     CompiledVideoShader,
     VideoPull,
+    VideoCvValue,
     VideoRestart,
     VideoShaderUpdate,
     VideoTapSamples,
@@ -90,6 +92,26 @@ function track(applied: number): void {
 export function isLiveVideoUpdate(updateId: number, applied: number): boolean {
     track(applied);
     return updateId === liveUpdateId;
+}
+
+/**
+ * The edit that tells a playlist's sound where its picture is at `now`, moving
+ * the report on by the time it took to arrive.
+ */
+export function pictureReport(
+    { at, file, seconds, speed }: Extract<VideoCvValue, { kind: 'sound' }>,
+    now: number,
+): ParamOp[] {
+    const elapsed = Math.max(0, now - at) / 1000;
+    return [
+        { op: 'set', path: ['pictureReport'], value: at },
+        { op: 'set', path: ['pictureFile'], value: file },
+        {
+            op: 'set',
+            path: ['pictureSeconds'],
+            value: seconds + elapsed * speed,
+        },
+    ];
 }
 
 /**

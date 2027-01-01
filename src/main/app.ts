@@ -92,6 +92,7 @@ import {
 import {
     getVideoShader,
     isLiveVideoUpdate,
+    pictureReport,
     pullVideo,
     setVideoControl,
     setVideoMix,
@@ -1250,7 +1251,20 @@ registerIPCHandler('VIDEO_CV_VALUES', (values, updateId) => {
         cvSent.updateId = applied;
         cvSent.values.clear();
     }
-    for (const { id, kind, value } of values) {
+    for (const report of values) {
+        if (report.kind === 'sound') {
+            try {
+                synth.setModuleParam(
+                    report.id,
+                    '_mediaAudio',
+                    pictureReport(report, Date.now()),
+                );
+            } catch {
+                // Skip a module that was removed by a concurrent patch swap.
+            }
+            continue;
+        }
+        const { id, kind, value } = report;
         if (cvSent.values.get(id) === value) continue;
         try {
             if (kind === 'playhead') {

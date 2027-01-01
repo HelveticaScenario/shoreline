@@ -89,18 +89,20 @@ const BUILTIN_SUGGESTIONS: readonly PathSuggestion[] = [
 
 /**
  * The kind of file `string` names, when it is an argument of a call that takes
- * one. A module's chain form reads the value before it as argument 0.
+ * one, or an entry of a list that is an argument of a call that takes a list. A module's chain form reads the value before it as argument 0.
  */
 function expectedKind(
     { ancestors, value }: StringAtCursor,
     schemas: readonly ModuleSchema[],
     scopes: ScopeIndex,
 ): AssetKind | undefined {
-    const call = ancestors.at(-1);
+    const parent = ancestors.at(-1);
+    const list = parent?.type === 'ArrayExpression' ? parent : null;
+    const call = list ? ancestors.at(-2) : parent;
     if (call?.type !== 'CallExpression') {
         return undefined;
     }
-    const index = (call.arguments as unknown[]).indexOf(value);
+    const index = (call.arguments as unknown[]).indexOf(list ?? value);
     if (index === -1) {
         return undefined;
     }
@@ -108,7 +110,11 @@ function expectedKind(
     const called = calledModule(call.callee, scopes, (name, receiver) =>
         receiver && !modules[name]?.chainable ? null : own(assets, name),
     );
-    return called?.module[index + (called.receiver ? 1 : 0)];
+    const wanted = called?.module[index + (called.receiver ? 1 : 0)];
+    if (typeof wanted === 'object') {
+        return list ? wanted.listOf : undefined;
+    }
+    return list ? undefined : wanted;
 }
 
 /**

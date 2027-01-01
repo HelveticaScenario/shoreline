@@ -1,6 +1,12 @@
 /// <reference types="@webgpu/types" />
-import { sameSource, type VideoSourceDef } from '../../shared/video/videoGraph';
+import {
+    type PlaylistPosition,
+    samePaths,
+    sameSource,
+    type VideoSourceDef,
+} from '../../shared/video/videoGraph';
 import { mediaUrl } from '../../shared/video/mediaUrl';
+import { PlaylistClips, unloadVideo } from './PlaylistClips';
 
 const FORMAT: GPUTextureFormat = 'rgba8unorm';
 
@@ -13,20 +19,29 @@ interface Entry {
     sampled: boolean;
     texture: GPUTexture | null;
     view: GPUTextureView;
+    /** The element whose picture shows. */
     video: HTMLVideoElement | null;
+    /** The files of a playlist, which take turns to be `video`. */
+    clips: PlaylistClips | null;
     /** What a camera or screen is showing; stopped when the entry is dropped. */
     stream: MediaStream | null;
     /** True when the video has a frame the texture has not been given yet. */
     fresh: boolean;
+    /** Whether `video` has shown a frame since it became the picture. */
+    hasShown: boolean;
     disposed: boolean;
 }
 
 const isLive = (def: VideoSourceDef) =>
     def.kind === 'camera' || def.kind === 'screen';
 
-/** The same file, whatever its playback settings; a camera or screen has none. */
+/** Whether a source plays files from the workspace, and so has a position. */
+const isRecording = (def: VideoSourceDef) =>
+    def.kind === 'video' || def.kind === 'playlist';
+
+/** The same files, whatever their playback settings; a camera or screen has none. */
 const sameFile = (a: VideoSourceDef, b: VideoSourceDef) =>
-    !isLive(a) && a.kind === b.kind && a.path === b.path;
+    !isLive(a) && a.kind === b.kind && samePaths(a, b);
 
 const stopStream = (stream: MediaStream) => {
     for (const track of stream.getTracks()) track.stop();
@@ -115,7 +130,10 @@ export class SourceTextures {
     restart(): void {
         this.playing = true;
         for (const entry of this.order) {
-            if (entry.video !== null && !isLive(entry.def)) {
+            if (entry.clips !== null) {
+                entry.clips.rewind();
+                if (entry.video !== entry.clips.video) this.showClip(entry);
+            } else if (entry.video !== null && !isLive(entry.def)) {
                 entry.video.currentTime = entry.def.loopStart ?? 0;
             }
             this.syncPlayback(entry);
@@ -126,12 +144,15 @@ export class SourceTextures {
         return this.order[index]?.view ?? this.placeholder;
     }
 
-    /** Current playback position of source `index` in seconds, or null if not a video. */
+    /**
+     * Current playback position of source `index` in seconds, within the file
+     * that shows for a playlist, or null if it plays no file.
+     */
     currentTime(index: number): number | null {
         const entry = this.order[index];
         if (
             entry === undefined ||
-            entry.def.kind !== 'video' ||
+            !isRecording(entry.def) ||
             entry.video === null
         ) {
             return null;
@@ -142,6 +163,24 @@ export class SourceTextures {
         }
         const time = entry.video.currentTime;
         return Number.isFinite(time) ? time : null;
+    }
+
+    /**
+     * Which file of playlist `index` shows and where in it the picture is, or
+     * null until that file has shown a frame.
+     */
+    playlistPosition(
+        index: number,
+    ): (PlaylistPosition & { speed: number }) | null {
+        const entry = this.order[index];
+        if (!entry?.clips || !entry.hasShown) return null;
+        const seconds = this.currentTime(index);
+        if (seconds === null) return null;
+        return {
+            file: entry.clips.index,
+            seconds,
+            speed: entry.def.speed ?? 1,
+        };
     }
 
     /** Copies the newest frame of each playing, sampled video into its texture. */
@@ -184,9 +223,11 @@ export class SourceTextures {
 
     private create(def: VideoSourceDef, sampled: boolean): Entry {
         const entry: Entry = {
+            clips: null,
             def,
             disposed: false,
             fresh: false,
+            hasShown: false,
             sampled,
             stream: null,
             texture: null,
@@ -195,6 +236,7 @@ export class SourceTextures {
         };
         if (def.kind === 'image') void this.loadImage(entry);
         else if (def.kind === 'video') this.loadVideo(entry);
+        else if (def.kind === 'playlist') this.loadPlaylist(entry);
         else this.loadLive(entry);
         return entry;
     }
@@ -221,18 +263,16 @@ export class SourceTextures {
     }
 
     /**
-     * Gives `entry` a muted video element that marks the entry fresh on each
-     * new frame and returns to the loop start at the loop end. Errors are
-     * reported with `fallback` when the element gives no message.
+     * Shows `video` as the picture of `entry`: each new frame marks the entry
+     * fresh and returns to the loop start at the loop end.
      */
-    private createVideo(entry: Entry, fallback: string): HTMLVideoElement {
-        const video = document.createElement('video');
-        video.muted = true;
-        video.playsInline = true;
+    private show(entry: Entry, video: HTMLVideoElement): void {
         entry.video = video;
+        entry.hasShown = false;
         const onFrame = () => {
-            if (entry.disposed) return;
+            if (entry.disposed || entry.video !== video) return;
             entry.fresh = true;
+            entry.hasShown = true;
             const { loopStart = 0, loopEnd } = entry.def;
             if (loopEnd !== undefined && video.currentTime >= loopEnd) {
                 video.currentTime = loopStart;
@@ -240,18 +280,43 @@ export class SourceTextures {
             video.requestVideoFrameCallback(onFrame);
         };
         video.requestVideoFrameCallback(onFrame);
-        video.addEventListener('error', () =>
-            this.fail(entry, video.error?.message || fallback),
-        );
+    }
+
+    /** A muted video element of `entry` that reports its errors, naming the file `path`. */
+    private createVideo(
+        entry: Entry,
+        fallback: string,
+        path: string,
+    ): HTMLVideoElement {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.addEventListener('error', () => {
+            this.fail(entry, video.error?.message || fallback, path);
+            if (!entry.disposed && entry.clips?.fail(video)) {
+                this.showClip(entry);
+            }
+        });
         return video;
     }
 
-    private loadVideo(entry: Entry): void {
-        const video = this.createVideo(entry, 'the file could not be played');
+    /** A video element of `entry` that loads the workspace file `path`. */
+    private openFile(entry: Entry, path: string): HTMLVideoElement {
+        const video = this.createVideo(
+            entry,
+            'the file could not be played',
+            path,
+        );
         video.crossOrigin = 'anonymous';
-        // Without a loop end the file plays to its end, then returns to the loop start.
+        video.preload = 'auto';
+        // Without a loop end the file plays to its end, then a playlist goes on
+        // to its next file and a video returns to the loop start.
         video.addEventListener('ended', () => {
-            if (entry.disposed) return;
+            if (entry.disposed || entry.video !== video) return;
+            if (entry.clips !== null) {
+                if (entry.clips.advance()) this.showClip(entry);
+                return;
+            }
             video.currentTime = entry.def.loopStart ?? 0;
             this.syncPlayback(entry);
         });
@@ -259,17 +324,48 @@ export class SourceTextures {
         // an error and reports no frame size.
         video.addEventListener('loadedmetadata', () => {
             if (video.videoWidth === 0) {
-                this.fail(entry, 'the file has no picture the app can decode');
+                this.fail(
+                    entry,
+                    'the file has no picture the app can decode',
+                    path,
+                );
             }
-            this.applyPlayback(entry);
+            if (entry.video === video) this.applyPlayback(entry);
         });
-        video.src = mediaUrl(entry.def.path);
+        video.src = mediaUrl(path);
+        return video;
+    }
+
+    private loadVideo(entry: Entry): void {
+        this.show(entry, this.openFile(entry, entry.def.path));
+        this.applyPlayback(entry);
+    }
+
+    private loadPlaylist(entry: Entry): void {
+        entry.clips = new PlaylistClips(entry.def.paths ?? [], (path) =>
+            this.openFile(entry, path),
+        );
+        this.showClip(entry);
+    }
+
+    /**
+     * Shows and plays the file a playlist has come to. The texture keeps the
+     * last frame of the file before it until the new one has a frame.
+     */
+    private showClip(entry: Entry): void {
+        if (entry.clips === null) return;
+        this.show(entry, entry.clips.video);
         this.applyPlayback(entry);
     }
 
     /** Shows a camera or a screen: a video element with a stream for a source. */
     private loadLive(entry: Entry): void {
-        const video = this.createVideo(entry, 'the picture could not be shown');
+        const video = this.createVideo(
+            entry,
+            'the picture could not be shown',
+            '',
+        );
+        this.show(entry, video);
         if (this.openStream === undefined) {
             this.fail(entry, 'live sources are not available here');
             return;
@@ -302,7 +398,8 @@ export class SourceTextures {
         if (video === null) return;
         const { speed = 1, loopStart = 0, loopEnd } = entry.def;
         video.playbackRate = speed;
-        video.loop = loopStart === 0 && loopEnd === undefined;
+        video.loop =
+            entry.clips === null && loopStart === 0 && loopEnd === undefined;
         const outside =
             video.currentTime < loopStart ||
             (loopEnd !== undefined && video.currentTime >= loopEnd);
@@ -320,6 +417,8 @@ export class SourceTextures {
                 if (error instanceof Error && error.name === 'AbortError') {
                     return;
                 }
+                // A playlist that has moved on has already passed over the file.
+                if (entry.clips !== null && entry.video !== video) return;
                 this.fail(entry, error);
             });
         } else {
@@ -341,28 +440,28 @@ export class SourceTextures {
         this.generation++;
     }
 
-    private fail(entry: Entry, error: unknown): void {
+    /** Reports an error of `entry`, about the file `path` where it plays one. */
+    private fail(
+        entry: Entry,
+        error: unknown,
+        path = entry.clips?.path ?? entry.def.path,
+    ): void {
         if (entry.disposed) return;
         const detail = error instanceof Error ? error.message : String(error);
-        const hint =
-            entry.def.kind === 'video'
-                ? ' (the app plays H.264, HEVC, VP8/VP9 and AV1; ProRes, Motion JPEG and other codecs need converting)'
-                : '';
+        const hint = isRecording(entry.def)
+            ? ' (the app plays H.264, HEVC, VP8/VP9 and AV1; ProRes, Motion JPEG and other codecs need converting)'
+            : '';
         const label = isLive(entry.def)
             ? entry.def.kind
-            : `${entry.def.kind} "${entry.def.path}"`;
+            : `${entry.def.kind === 'image' ? 'image' : 'video'} "${path}"`;
         this.onError(`${label}: ${detail}${hint}`);
     }
 
     private dispose(entry: Entry): void {
         entry.disposed = true;
         if (entry.stream !== null) stopStream(entry.stream);
-        if (entry.video !== null) {
-            entry.video.pause();
-            entry.video.srcObject = null;
-            entry.video.removeAttribute('src');
-            entry.video.load();
-        }
+        if (entry.clips !== null) entry.clips.unload();
+        else if (entry.video !== null) unloadVideo(entry.video);
         entry.texture?.destroy();
     }
 }

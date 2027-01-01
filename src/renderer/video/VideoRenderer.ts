@@ -12,6 +12,7 @@ import { StripSheet } from './StripSheet';
 import { requestVideoDevice } from './videoDevice';
 import type { VideoProgram } from './VideoProgram';
 import type {
+    PlaylistPosition,
     VideoCvValue,
     VideoPreviewFrame,
     VideoPull,
@@ -30,6 +31,9 @@ export interface ShaderResult {
 
 const OUT_OF_MEMORY =
     "The picture needs more graphics memory than this machine has. Use fewer video tracks, or lower the Performance Window's resolution.";
+
+/** Longest time between reports of a playlist's picture to its sound, in milliseconds. */
+const SOUND_REPORT_MS = 250;
 
 /**
  * Draws the patch's picture to a canvas every animation frame, in step with
@@ -71,6 +75,11 @@ export class VideoRenderer {
     private previewSink: ((frame: VideoPreviewFrame) => void) | null = null;
     private cvSink:
         ((values: VideoCvValue[], updateId: number) => void) | null = null;
+    /** The last report each playlist's sound was sent, by its module id. */
+    private readonly soundReports = new Map<
+        string,
+        PlaylistPosition & { at: number; program: VideoProgram }
+    >();
     private readonly painter: PicturePainter;
     private readonly sheet: StripSheet;
     private errorSink: ((message: string) => void) | null = null;
@@ -346,15 +355,35 @@ export class VideoRenderer {
         }
     }
 
-    /** Sends each tracked video's playback position in seconds to the audio graph. */
+    /**
+     * Sends the engine each tracked video's playback position in seconds, and
+     * the sound of each playlist where its picture is: when the file changes,
+     * and every so often within it.
+     */
     private publishPlayheads(program: VideoProgram): void {
-        if (this.cvSink === null || program.playheads.length === 0) return;
+        if (this.cvSink === null) return;
         const values: VideoCvValue[] = [];
         for (const { id, source } of program.playheads) {
             const value = this.painter.sources.currentTime(source);
             if (value !== null) {
                 values.push({ id, kind: 'playhead', value });
             }
+        }
+        for (const { id, source } of program.sounds) {
+            const position = this.painter.sources.playlistPosition(source);
+            const at = Date.now();
+            const sent = this.soundReports.get(id);
+            if (
+                position === null ||
+                (sent?.program === program &&
+                    sent.file === position.file &&
+                    sent.seconds <= position.seconds &&
+                    at - sent.at < SOUND_REPORT_MS)
+            ) {
+                continue;
+            }
+            this.soundReports.set(id, { ...position, at, program });
+            values.push({ ...position, at, id, kind: 'sound' });
         }
         if (values.length > 0) this.cvSink(values, this.programUpdateId);
     }
@@ -363,6 +392,7 @@ export class VideoRenderer {
         if (running === this.running) return;
         this.running = running;
         if (running) {
+            this.soundReports.clear();
             this.timeOriginMs = performance.now();
             if (this.gate.swapping) {
                 this.pendingSourceRestart = true;

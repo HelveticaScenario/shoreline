@@ -50,6 +50,11 @@ describe('extractPreloadAssetTargets', () => {
         ["const { audio } = $v.video('/a.mp4')", true],
         ["a: $scope(clip := $v.video('/a.mp4')).mul(clip.audio)", true],
         ["$v.video('/a.mp4'); $v.video('/b.mp4').audio", false],
+        ["$v.videoPlaylist(['/a.mp4', '/b.mp4'])", false],
+        ["$v.videoPlaylist(['/b.mp4', '/a.mp4']).audio", true],
+        ["$v.video('/a.mp4'); $v.videoPlaylist(['/b.mp4']).audio", false],
+        ["const l = ['/a.mp4']; $v.videoPlaylist(l).audio", true],
+        ["$v.video('/a.mp4'); $v.videoPlaylist([...l]).audio", true],
         // Which video a list entry holds is only known while the patch runs.
         ["const clips = [$v.video('/a.mp4')]; clips[0].audio", true],
     ])(
