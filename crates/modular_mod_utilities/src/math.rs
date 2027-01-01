@@ -1,6 +1,4 @@
 use deserr::{DeserializeError, Deserr, ErrorKind, IntoValue, ValuePointerRef};
-use fasteval::{Compiler, Evaler, Instruction};
-use modular_dsp_common::utils::{hz_to_voct_f64, voct_to_hz_f64};
 use modular_runtime::module_docs::{DocExample, DocSection, DocTable, ModuleDocs};
 use modular_runtime::napi::Result;
 use modular_runtime::poly::{PolyOutput, PolySignal, PolySignalExt};
@@ -9,22 +7,9 @@ use modular_runtime::types::{ClockMessages, Connect};
 use schemars::JsonSchema;
 use std::sync::Arc;
 
-/// Compiled fasteval expression data. Wrapped in `Arc` so that
-/// `MathExpressionParam` can derive `Clone` cheaply (Arc clone)
-/// without requiring `Slab`/`Instruction` to implement `Clone`.
-struct MathCompiled {
-    slab: fasteval::Slab,
-    instruction: Instruction,
-}
+mod expression;
 
-impl Default for MathCompiled {
-    fn default() -> Self {
-        Self {
-            slab: fasteval::Slab::new(),
-            instruction: Instruction::default(),
-        }
-    }
-}
+use expression::{Expression, Variables};
 
 #[derive(Clone, Default, JsonSchema)]
 #[serde(transparent)]
@@ -35,7 +20,7 @@ struct MathExpressionParam {
 
     #[serde(skip)]
     #[schemars(skip)]
-    compiled: Arc<MathCompiled>,
+    compiled: Arc<Expression>,
 }
 
 impl Connect for MathExpressionParam {
@@ -57,18 +42,12 @@ impl Connect for MathExpressionParam {
 impl MathExpressionParam {
     /// Parse a math expression string into a MathExpressionParam.
     fn parse(source: String) -> std::result::Result<Self, String> {
-        let mut slab = fasteval::Slab::new();
-        let parser = fasteval::Parser::new();
-        let instruction = match parser.parse(&source, &mut slab.ps) {
-            Err(e) => {
-                return Err(format!("Failed to parse expression: {}", e));
-            }
-            Ok(expression) => expression.from(&slab.ps).compile(&slab.ps, &mut slab.cs),
-        };
+        let expression =
+            Expression::parse(&source).map_err(|e| format!("Failed to parse expression: {}", e))?;
 
         Ok(MathExpressionParam {
             source,
-            compiled: Arc::new(MathCompiled { slab, instruction }),
+            compiled: Arc::new(expression),
         })
     }
 }
@@ -206,40 +185,26 @@ impl Math {
         }
 
         for lane in 0..self.lane_count() {
-            let value = self.eval(lane).unwrap_or(0.0) as f32;
+            let value = self.eval(lane) as f32;
             // PolyOutput::set sanitizes non-finite results, so an expression
             // like 0/0 puts 0.0 on the cable rather than NaN.
             self.outputs.output.set(lane, value);
         }
     }
 
-    fn eval(&mut self, lane: usize) -> std::result::Result<f64, fasteval::Error> {
-        let x = self.params.x.value_or_zero(lane) as f64;
-        let y = self.params.y.value_or_zero(lane) as f64;
-        let z = self.params.z.value_or_zero(lane) as f64;
-        let t = self.state.phase as f64 + self.state.loop_index as f64;
-
-        let mut cb = |name: &str, args: Vec<f64>| -> Option<f64> {
-            match name {
-                "x" => Some(x),
-                "y" => Some(y),
-                "z" => Some(z),
-                "t" => Some(t),
-                "vToHz" => args.first().map(|v| voct_to_hz_f64(*v)),
-                "hzToV" => args.first().map(|v| hz_to_voct_f64(*v)),
-                // A wildcard to handle all undefined names:
-                _ => None,
-            }
+    /// The expression's value for `lane`, 0 where it has none.
+    fn eval(&self, lane: usize) -> f64 {
+        let variables = Variables {
+            x: self.params.x.value_or_zero(lane) as f64,
+            y: self.params.y.value_or_zero(lane) as f64,
+            z: self.params.z.value_or_zero(lane) as f64,
+            t: self.state.phase as f64 + self.state.loop_index as f64,
         };
-
-        Ok({
-            let evaler = &self.params.expression.compiled.instruction;
-            if let fasteval::IConst(c) = evaler {
-                *c
-            } else {
-                evaler.eval(&self.params.expression.compiled.slab, &mut cb)?
-            }
-        })
+        self.params
+            .expression
+            .compiled
+            .eval(&variables)
+            .unwrap_or(0.0)
     }
 
     fn on_clock_message(&mut self, m: &ClockMessages) -> Result<()> {
