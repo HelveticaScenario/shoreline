@@ -148,7 +148,7 @@ fn apf_swept_modules(lanes: usize) -> Vec<(String, &'static str, Value)> {
             "$apf",
             json!({
                 "input": poly_cable("src", "output", lanes),
-                "cutoff": poly_cable("lfo", "output", lanes),
+                "cutoff": poly_cable("lfo", "sin", lanes),
                 "stages": 50.0,
                 "resonance": 2.0,
             }),
@@ -493,7 +493,7 @@ fn wavetables(lanes: usize) -> BenchPatch {
         let position = if i % 2 == 0 {
             json!(2.0)
         } else {
-            poly_cable("lfo", "output", lanes)
+            poly_cable("lfo", "sin", lanes)
         };
         modules.push((
             format!("wt{i}"),
@@ -525,7 +525,7 @@ fn eqs(lanes: usize) -> BenchPatch {
         let sweep = if i % 2 == 0 {
             json!(1.0)
         } else {
-            json!([{ "type": "cable", "module": "lfo", "port": "output", "lane": 0 }])
+            json!([{ "type": "cable", "module": "lfo", "port": "sin", "lane": 0 }])
         };
         modules.push((
             id.clone(),
@@ -597,7 +597,7 @@ fn erratic_chain(lanes: usize, modulated: bool) -> BenchPatch {
             "amount": 0.5, "speed": 2.5, "bias": 1.0,
         });
         if modulated {
-            params["speed"] = poly_cable("lfo", "output", lanes);
+            params["speed"] = poly_cable("lfo", "sin", lanes);
             params["trigger"] = poly_cable("gate", "output", lanes);
         }
         modules.push((format!("e{i}"), "$erratic", params));

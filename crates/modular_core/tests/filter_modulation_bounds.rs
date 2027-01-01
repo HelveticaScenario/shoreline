@@ -10,15 +10,15 @@ use common::{finite_peak, render_ports};
 const SAMPLE_RATE: f32 = 48_000.0;
 const FRAMES: usize = 24_000;
 
-fn cable(module: &str) -> Value {
-    json!({ "type": "cable", "module": module, "port": "output", "lane": 0 })
+fn cable(module: &str, port: &str) -> Value {
+    json!({ "type": "cable", "module": module, "port": port, "lane": 0 })
 }
 
 fn filter_params(module_type: &str, freq: Value) -> Value {
     match module_type {
-        "$bpf" => json!({ "input": cable("src"), "center": freq, "resonance": 4.5 }),
-        "$xover" => json!({ "input": cable("src"), "lowMidFreq": freq }),
-        _ => json!({ "input": cable("src"), "cutoff": freq, "resonance": 4.5 }),
+        "$bpf" => json!({ "input": cable("src", "sin"), "center": freq, "resonance": 4.5 }),
+        "$xover" => json!({ "input": cable("src", "sin"), "lowMidFreq": freq }),
+        _ => json!({ "input": cable("src", "sin"), "cutoff": freq, "resonance": 4.5 }),
     }
 }
 
@@ -44,11 +44,11 @@ fn filters_stay_bounded_under_frequency_modulation() {
             .into_iter()
             .map(|v| peak(module_type, json!(v), None))
             .fold(5.0f32, f32::max);
-        for (name, modulator) in [
-            ("stepped", ("$pulse", json!({ "freq": -2.0 }))),
-            ("audio-rate", ("$sine", json!({ "freq": 0.0 }))),
+        for (name, modulator, port) in [
+            ("stepped", ("$pulse", json!({ "freq": -2.0 })), "output"),
+            ("audio-rate", ("$sine", json!({ "freq": 0.0 })), "sin"),
         ] {
-            let p = peak(module_type, cable("mod"), Some(modulator));
+            let p = peak(module_type, cable("mod", port), Some(modulator));
             assert!(
                 p <= ceiling * 1.5,
                 "{module_type} {name} modulation peaked at {p} V (fixed-frequency ceiling {ceiling} V)"

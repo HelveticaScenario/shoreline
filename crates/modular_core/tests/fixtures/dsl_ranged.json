@@ -17,7 +17,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-1",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -60,7 +60,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-2",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -87,7 +87,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-3",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -135,7 +135,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-4",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -178,7 +178,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-5",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -220,7 +220,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-6",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -247,7 +247,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-7",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -331,7 +331,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-8",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -425,7 +425,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-9",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -468,7 +468,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-10",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -511,7 +511,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-11",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -587,7 +587,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-12",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -614,7 +614,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-13",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -672,13 +672,13 @@
                     {
                         "lane": 0,
                         "module": "$sine-14",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     },
                     {
                         "lane": 1,
                         "module": "$sine-14",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -727,7 +727,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-15",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -770,7 +770,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-16",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -795,7 +795,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-17",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -835,7 +835,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-18",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -878,7 +878,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-19",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -921,7 +921,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-20",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -981,7 +981,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-21",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1008,7 +1008,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-22",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1033,7 +1033,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-23",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1075,7 +1075,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-24",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1117,7 +1117,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-25",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1169,7 +1169,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-26",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1196,7 +1196,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-27",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1246,7 +1246,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-28",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1320,7 +1320,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-29",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1435,7 +1435,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-30",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1501,7 +1501,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-31",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1607,7 +1607,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-32",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],
@@ -1634,13 +1634,13 @@
                     {
                         "lane": 0,
                         "module": "$sine-33",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     },
                     {
                         "lane": 1,
                         "module": "$sine-33",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ]
@@ -1663,7 +1663,7 @@
                     {
                         "lane": 0,
                         "module": "$sine-34",
-                        "port": "output",
+                        "port": "sin",
                         "type": "cable"
                     }
                 ],

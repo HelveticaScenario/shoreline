@@ -33,7 +33,7 @@ fn profiler_attributes_work_to_both_modules() {
                 "value": {
                     "type": "cable",
                     "module": "osc",
-                    "port": "output",
+                    "port": "sin",
                     "lane": 0,
                 }
             }),

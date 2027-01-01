@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn a_gate_driven_by_a_moving_signal_is_left_alone() {
-        let lfo = json!([{ "type": "cable", "module": "lfo", "port": "output", "lane": 0 }]);
+        let lfo = json!([{ "type": "cable", "module": "lfo", "port": "sin", "lane": 0 }]);
         let modules = vec![
             spec("lfo", "$sine", json!({ "freq": 0.0 })),
             spec("g", TRACK_GATE, json!({ "input": 1.0, "gate": lfo })),

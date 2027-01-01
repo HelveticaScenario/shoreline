@@ -70,11 +70,11 @@ test.describe('output resolution hints', () => {
     }) => {
         await setSource(
             window,
-            `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\nout: $sine(seqs).amp($perc(seqs))`,
+            `const seqs = []\nfor (let i = 0; i < 5; i++) {\n    seqs.push($('c e g'))\n}\nout: $saw(seqs).amp($perc(seqs))`,
         );
         await expect
             .poll(() => renderedText(window), { timeout: 20_000 })
-            .toContain('out: $sine(seqs._cv).amp($perc(seqs._trig))');
+            .toContain('out: $saw(seqs._cv).amp($perc(seqs._trig))');
     });
 
     test('an untyped helper parameter is hinted once the patch has run', async ({

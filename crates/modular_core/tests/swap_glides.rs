@@ -13,8 +13,17 @@ use serde_json::{Value, json};
 
 const SAMPLE_RATE: f32 = 48000.0;
 
+/// The default output of `module`: the `$sine`s here are all named `lfo…`.
+fn port(module: &str) -> &'static str {
+    if module.starts_with("lfo") {
+        "sin"
+    } else {
+        "output"
+    }
+}
+
 fn cable(module: &str) -> Value {
-    json!({ "type": "cable", "module": module, "port": "output", "lane": 0 })
+    json!({ "type": "cable", "module": module, "port": port(module), "lane": 0 })
 }
 
 /// A `$remap` whose output equals `out_max` (input sits at `in_max`), so the
@@ -34,7 +43,7 @@ fn build(g: &PatchGraph) -> Patch {
 }
 
 fn out(patch: &Patch, id: &str) -> f32 {
-    patch.sampleables[id].get_value_at("output", 0, 0)
+    patch.sampleables[id].get_value_at(port(id), 0, 0)
 }
 
 /// Swap `old` for a patch built from `g`, as the audio thread does.

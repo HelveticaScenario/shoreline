@@ -14,6 +14,8 @@ use serde_json::Value;
 
 pub(crate) const SAMPLE_RATE: f32 = 48000.0;
 pub(crate) const DEFAULT_PORT: &str = "output";
+/// `$sine`'s default output.
+pub(crate) const SINE_PORT: &str = "sin";
 /// Block size the module and patch helpers construct with. The per-sample
 /// helpers walk every slot of a block between `start_block` calls.
 pub(crate) const TEST_BLOCK_SIZE: usize = 1;
@@ -241,13 +243,18 @@ pub(crate) fn collect_samples(module: &dyn Sampleable, n: usize) -> Vec<f32> {
     collect_lane(module, 0, n)
 }
 
-/// Collect N samples from a specific lane.
+/// Collect N samples from a specific lane of `output`.
 pub(crate) fn collect_lane(module: &dyn Sampleable, lane: usize, n: usize) -> Vec<f32> {
+    collect_port(module, DEFAULT_PORT, lane, n)
+}
+
+/// Collect N samples from a specific lane of `port`.
+pub(crate) fn collect_port(module: &dyn Sampleable, port: &str, lane: usize, n: usize) -> Vec<f32> {
     let mut s = Stepper::new();
     (0..n)
         .map(|_| {
             let slot = s.tick(module);
-            module.get_value_at(DEFAULT_PORT, lane, slot)
+            module.get_value_at(port, lane, slot)
         })
         .collect()
 }

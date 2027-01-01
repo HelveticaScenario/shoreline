@@ -34,6 +34,10 @@ fn cable(module: &str, lane: usize) -> Value {
     json!({ "type": "cable", "module": module, "port": "output", "lane": lane })
 }
 
+fn sine(module: &str, lane: usize) -> Value {
+    json!({ "type": "cable", "module": module, "port": "sin", "lane": lane })
+}
+
 /// The effect `fx`'s left and right sides over `FRAMES` samples, fed by
 /// `modules`.
 fn render(modules: &[(&str, &str, Value)]) -> (Vec<f32>, Vec<f32>) {
@@ -68,7 +72,7 @@ fn hard_left(effect: &str, params: Value) -> (Vec<f32>, Vec<f32>) {
         (
             "st",
             "$stereo",
-            json!({ "left": cable("src", 0), "right": 0.0 }),
+            json!({ "left": sine("src", 0), "right": 0.0 }),
         ),
         ("fx", effect, fx),
     ])
@@ -110,7 +114,7 @@ fn every_lane_of_a_poly_input_is_summed_at_its_own_level() {
             (
                 "fx",
                 effect,
-                json!({ "input": [cable("src", 0), cable("src", 1)] }),
+                json!({ "input": [sine("src", 0), sine("src", 1)] }),
             ),
         ]);
         let (sum_left, sum_right) = render(&[
@@ -118,7 +122,7 @@ fn every_lane_of_a_poly_input_is_summed_at_its_own_level() {
             (
                 "sum",
                 "$mix",
-                json!({ "inputs": [cable("src", 0), cable("src", 1)] }),
+                json!({ "inputs": [sine("src", 0), sine("src", 1)] }),
             ),
             ("fx", effect, json!({ "input": cable("sum", 0) })),
         ]);

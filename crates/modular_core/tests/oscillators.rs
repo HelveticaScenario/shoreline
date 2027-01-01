@@ -15,7 +15,7 @@ fn sine_produces_bipolar_output() {
     let osc = make_module("$sine", "sine-1", json!({ "freq": 0.0 }));
     // 0 V/oct ≈ C4 (261.63 Hz)
 
-    let samples = collect_samples(osc.as_ref(), 1000);
+    let samples = collect_port(osc.as_ref(), SINE_PORT, 0, 1000);
     let (mn, mx) = min_max(&samples);
 
     // Sine output should swing ±5 V
@@ -37,7 +37,7 @@ fn rising_zero_crossings(samples: &[f32]) -> Vec<f32> {
 #[test]
 fn sine_at_0v_repeats_at_c4() {
     let osc = make_module("$sine", "sine-1", json!({ "freq": 0.0 }));
-    let crossings = rising_zero_crossings(&collect_samples(osc.as_ref(), 10_000));
+    let crossings = rising_zero_crossings(&collect_port(osc.as_ref(), SINE_PORT, 0, 10_000));
     let periods = (crossings.len() - 1) as f32;
     let period = (crossings[crossings.len() - 1] - crossings[0]) / periods;
     // 48 kHz / 261.6256 Hz
@@ -53,7 +53,7 @@ fn sine_polyphonic() {
     for _ in 0..SAMPLE_RATE as usize {
         let slot = s.tick(osc.as_ref());
         for (lane, samples) in lanes.iter_mut().enumerate() {
-            samples.push(osc.get_value_at(DEFAULT_PORT, lane, slot));
+            samples.push(osc.get_value_at(SINE_PORT, lane, slot));
         }
     }
 

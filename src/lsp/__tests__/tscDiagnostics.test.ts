@@ -61,7 +61,7 @@ describe('type errors', () => {
             [2554, 'f', 'Expected 1 arguments, but got 0.'],
         ],
         [
-            'kick: $sine(1).lpff(2)',
+            'kick: $saw(1).lpff(2)',
             [
                 2551,
                 'lpff',
