@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Moving a control of the audio mixer writes its value in your code after you take out a `.track(...)` by hand, without waiting for an update. Resetting one on a track that spreads its options, as in `.track({ ...quiet, gain: 3 })`, writes the normal value, so it no longer jumps to the one in `quiet`.'
-time: 2026-12-28T14:09:26.861651-05:00

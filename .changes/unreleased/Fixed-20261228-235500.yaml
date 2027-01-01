@@ -1,3 +1,0 @@
-kind: Fixed
-body: In a live session, switching to another song on the bar no longer risks starting it with the slider and module settings of the song before it. That could happen when another update landed at the same moment.
-time: 2026-12-28T23:55:00.000000-05:00

@@ -1,3 +1,0 @@
-kind: Fixed
-body: Moving a control or fader, or clicking mute or solo, no longer risks an audio dropout in patches of certain sizes.
-time: 2026-12-31T23:11:13.328813546Z

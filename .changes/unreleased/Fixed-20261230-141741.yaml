@@ -1,3 +1,0 @@
-kind: Fixed
-body: The editor completes and accepts `$wavMeta(...).channels`, the number of channels in the file.
-time: 2026-12-30T14:17:41.018595-05:00

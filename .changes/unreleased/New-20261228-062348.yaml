@@ -1,3 +1,0 @@
-kind: New
-body: 'Label a picture to show it, as you label a sound: `back: $v.osc(10).hsv()`. You can label several, and each covers the ones on the lines above it, except where it is transparent. Put `_` in front of a label to hide its picture and `S_` to show it without the others. The guide has a new Video chapter.'
-time: 2026-12-28T06:23:48.577292-05:00
