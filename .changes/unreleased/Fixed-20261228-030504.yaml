@@ -1,3 +1,0 @@
-kind: Fixed
-body: Renaming a file or folder in the explorer shows the new name at once, without the old one flashing back.
-time: 2026-12-28T03:05:04.741624-05:00

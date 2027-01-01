@@ -1,3 +1,0 @@
-kind: New
-body: '`.struct`, `.fast`, `.slow`, `.beat`, `.glide` and `.trans` take a pattern as well as a string, so you can name a rhythm, share it and shape it before using it: `` const rhythm = $`x ~ x x`.fast(2) `` then `` $`c2`.struct(rhythm) ``. `.struct` also takes the rhythm of a melody, a kit or one of its hits: `` $`c2`.struct(drums.k.bd) `` plays with the kick.'
-time: 2026-12-27T01:21:14.946818-06:00

@@ -1,3 +1,0 @@
-kind: New
-body: '`$sampler`, `$grains`, `$granularSampler`, `$convolve`, `$wavetable` and `$wavMeta` read AIFF, FLAC, MP3, Ogg Vorbis and Opus files as well as WAV, so long samples can take far less disk space: `$sampler(''/wavs/ocean.mp3'', 5)`.'
-time: 2026-12-30T12:37:10.491729-05:00

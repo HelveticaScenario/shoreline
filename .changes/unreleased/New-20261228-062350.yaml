@@ -1,3 +1,0 @@
-kind: New
-body: 'Group pictures to work on them as one: end their labels in `$shapes`, as in `dot$shapes: $v.hsv(0.6).mask($v.shape(0.1))`, and process them with `shapes: $v.group((mix) => mix.bloom())`. Groups can go inside groups.'
-time: 2026-12-28T06:23:50.577292-05:00

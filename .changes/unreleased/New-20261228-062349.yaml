@@ -1,3 +1,0 @@
-kind: New
-body: 'A labelled picture''s name is that picture, so any other track can build on it: `glow: back.blur().hue(0.2)`. While the track is muted, its name gives nothing. In its own line, the name is the picture one frame ago, so a track can build on itself: `trail: trail.scale(1.03).mult(0.95).layer($v.hsv(0.6).mask($v.shape(0.1)))` makes a trail that fades out to nothing. Two tracks can read each other too.'
-time: 2026-12-28T06:23:49.577292-05:00

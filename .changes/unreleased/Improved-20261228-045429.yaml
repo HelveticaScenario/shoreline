@@ -1,3 +1,0 @@
-kind: Improved
-body: The audio mixer's faders and knobs work from the keyboard. Press Tab to reach one, then use the arrow keys for small steps, Page Up and Page Down for larger ones, and Home and End for its limits. Holding a key down is one undo step, and undo works right after you drag or reset a control too.
-time: 2026-12-28T04:54:29.88206-05:00

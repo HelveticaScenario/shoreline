@@ -1,3 +1,0 @@
-kind: New
-body: 'End a labelled picture with `.track({ ... })` to set how it mixes with the pictures under it: `opacity`, one of 12 `blend` modes such as `''add''` or `''multiply''`, its place with `x`, `y` and `zoom`, and its `hue` and `saturation`. Each but `blend` can follow a slider or an audio signal, as in `shape: $v.polygon(5).track({ blend: ''screen'', zoom: $sine(''0.2hz'').range(0.5, 1) })`.'
-time: 2026-12-28T08:02:17.263033-05:00

@@ -1,3 +1,0 @@
-kind: Improved
-body: Frame delays and XY scope trails keep their picture when you add or reorder other video code. Each picture you label can hold back seven frames with `$v.frameDelay`, where the whole patch had seven, and delays that nothing shows no longer count.
-time: 2026-12-28T23:45:00.000000-05:00
